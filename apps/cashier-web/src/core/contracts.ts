@@ -338,6 +338,21 @@ export interface FloorSectionDto {
   assignedWaiterName?: string | null;
 }
 
+export interface ReservationSummaryDto {
+  id: string;
+  customerName: string;
+  customerPhone?: string;
+  guestCount?: number;
+  startDate: string;
+  endDate: string;
+  startTime: string;
+  endTime: string;
+  startAt: string;
+  endAt: string;
+  source?: string;
+  slotLabel: string;
+}
+
 export interface DiningTableDto {
   id: string;
   tenantId: string;
@@ -355,6 +370,11 @@ export interface DiningTableDto {
   reservationName?: string;
   reservationPhone?: string;
   reservationTime?: string;
+  reservationStartDate?: string;
+  reservationEndDate?: string;
+  reservationStartTime?: string;
+  reservationEndTime?: string;
+  upcomingReservations?: ReservationSummaryDto[];
 }
 
 export interface OrderItemSnapshotDto {

@@ -1,7 +1,18 @@
 import { useMemo, useState } from 'react';
-import { ArrowRightLeft, Calendar, QrCode, RefreshCw } from 'lucide-react';
+import { ArrowRightLeft, Calendar, Clock, QrCode, RefreshCw } from 'lucide-react';
 import type { DiningTableDto, FloorSectionDto, OrderDto } from './core/contracts';
 import { formatMoneyMinor } from './core/permissions';
+import {
+  createDefaultReservationSchedule,
+  formatReservationSlotPreview,
+  toLocalDateString,
+  updateReservationEndDate,
+  updateReservationEndTime,
+  updateReservationStartDate,
+  updateReservationStartTime,
+  validateReservationSchedule,
+  type ReservationScheduleState,
+} from './core/reservationSchedule';
 import { Modal } from './core/ui';
 
 export interface TableDraftSummary {
@@ -35,6 +46,8 @@ export function TableViewScreen({
   onStartPickUp,
   onAddTable,
   onReserveTable,
+  onCancelReservation,
+  onSeatReservation,
   onClearTable,
   onMoveTableOrOrder,
 }: {
@@ -50,7 +63,25 @@ export function TableViewScreen({
   onStartDelivery: () => void;
   onStartPickUp: () => void;
   onAddTable: (payload: { sectionId: string; tableNumber: string; capacity: number }) => Promise<void>;
-  onReserveTable: (tableId: string, payload: { reservationName: string; reservationPhone: string; reservationTime: string; guestCount: number }) => Promise<void>;
+  onReserveTable: (
+    tableId: string,
+    payload: {
+      reservationName: string;
+      reservationPhone: string;
+      reservationTime: string;
+      reservationStartDate: string;
+      reservationEndDate: string;
+      reservationStartTime: string;
+      reservationEndTime: string;
+      guestCount: number;
+    }
+  ) => Promise<void>;
+  onCancelReservation?: (reservationId: string) => Promise<void>;
+  onSeatReservation?: (
+    reservationId: string,
+    table: DiningTableDto,
+    guest?: { customerName?: string; customerPhone?: string; guestCount?: number }
+  ) => Promise<void>;
   onClearTable: (tableId: string) => Promise<void>;
   onMoveTableOrOrder: (payload: MoveKotPayload) => Promise<void>;
 }) {
@@ -67,7 +98,9 @@ export function TableViewScreen({
   const [selectedAreaId, setSelectedAreaId] = useState<string>('ALL');
   const [addTableOpen, setAddTableOpen] = useState(false);
   const [reserveOpen, setReserveOpen] = useState(false);
-  const [reservedActionTable, setReservedActionTable] = useState<DiningTableDto | null>(null);
+  const [reserveError, setReserveError] = useState('');
+  const [reserveBusy, setReserveBusy] = useState(false);
+  const [reservedActionTableId, setReservedActionTableId] = useState<string | null>(null);
   const [contactlessOpen, setContactlessOpen] = useState(false);
   const [chairPickerTable, setChairPickerTable] = useState<DiningTableDto | null>(null);
   const [pickedChairs, setPickedChairs] = useState<number[]>([]);
@@ -77,13 +110,43 @@ export function TableViewScreen({
     tableNumber: '',
     capacity: 4,
   });
-  const [reserveForm, setReserveForm] = useState({
+  const [reserveForm, setReserveForm] = useState<
+    {
+      tableId: string;
+      reservationName: string;
+      reservationPhone: string;
+      guestCount: number;
+    } & ReservationScheduleState
+  >(() => ({
     tableId: tables.find((t) => t.status === 'AVAILABLE')?.id ?? tables[0]?.id ?? '',
     reservationName: '',
     reservationPhone: '',
-    reservationTime: '20:00',
     guestCount: 4,
-  });
+    ...createDefaultReservationSchedule(),
+  }));
+
+  const reservedActionTable = useMemo(
+    () => (reservedActionTableId ? tables.find((t) => t.id === reservedActionTableId) ?? null : null),
+    [reservedActionTableId, tables]
+  );
+
+  const openReserveDialog = (preferredTableId?: string) => {
+    const targetId =
+      preferredTableId ??
+      tables.find((t) => t.status === 'AVAILABLE')?.id ??
+      tables[0]?.id ??
+      '';
+    const picked = tables.find((t) => t.id === targetId);
+    setReserveForm({
+      tableId: targetId,
+      reservationName: '',
+      reservationPhone: '',
+      guestCount: picked?.capacity ?? 4,
+      ...createDefaultReservationSchedule(),
+    });
+    setReserveError('');
+    setReserveOpen(true);
+  };
 
   const ordersByTableId = useMemo(() => {
     const map = new Map<string, OrderDto[]>();
@@ -140,7 +203,14 @@ export function TableViewScreen({
       return { cls: 'paid', label: 'Paid', orders: [], drafts: [] };
     }
     if (t.status === 'RESERVED' && activeOrders.length === 0 && localDrafts.length === 0) {
-      return { cls: 'reserved', label: t.reservationTime || 'Reserved', orders: [], drafts: [] };
+      const count = t.upcomingReservations?.length ?? 0;
+      return {
+        cls: 'reserved',
+        label: t.upcomingReservations?.[0]?.slotLabel || t.reservationTime || 'Reserved',
+        subLabel: count > 1 ? `+${count - 1} more slot${count - 1 > 1 ? 's' : ''}` : undefined,
+        orders: [],
+        drafts: [],
+      };
     }
     if (activeOrders.length > 0 || localDrafts.length > 0) {
       const serverTotal = activeOrders.reduce((s, o) => s + o.totals.totalMinor, 0);
@@ -220,7 +290,7 @@ export function TableViewScreen({
       return;
     }
     if (t.status === 'RESERVED' && state.orders.length === 0 && state.drafts.length === 0) {
-      setReservedActionTable(t);
+      setReservedActionTableId(t.id);
       return;
     }
     const isChairSplit =
@@ -275,16 +345,7 @@ export function TableViewScreen({
           <button
             type="button"
             className="pp-btn-red"
-            onClick={() => {
-              setReserveForm({
-                tableId: tables.find((t) => t.status === 'AVAILABLE')?.id ?? tables[0]?.id ?? '',
-                reservationName: '',
-                reservationPhone: '',
-                reservationTime: '20:00',
-                guestCount: 4,
-              });
-              setReserveOpen(true);
-            }}
+            onClick={() => openReserveDialog()}
           >
             <Calendar size={14} /> + Table Reservation
           </button>
@@ -453,119 +514,346 @@ export function TableViewScreen({
         )}
       </Modal>
 
-      <Modal open={reserveOpen} title="Table Reservation" onClose={() => setReserveOpen(false)}>
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            await onReserveTable(reserveForm.tableId, {
-              reservationName: reserveForm.reservationName,
-              reservationPhone: reserveForm.reservationPhone,
-              reservationTime: reserveForm.reservationTime,
-              guestCount: reserveForm.guestCount,
-            });
-            setReserveOpen(false);
-          }}
-        >
-          <div className="k-field">
-            <label className="k-label">Select Table</label>
-            <select
-              className="k-select"
-              value={reserveForm.tableId}
-              onChange={(e) => setReserveForm({ ...reserveForm, tableId: e.target.value })}
+      <Modal
+        open={reserveOpen}
+        title="Table Reservation (Date & Time Slot)"
+        onClose={() => {
+          if (!reserveBusy) setReserveOpen(false);
+        }}
+      >
+        {(() => {
+          const pickedTable = tables.find((t) => t.id === reserveForm.tableId);
+          const existingSlots = pickedTable?.upcomingReservations ?? [];
+          const todayStr = toLocalDateString(new Date());
+          const slotPreview = formatReservationSlotPreview(reserveForm);
+          return (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setReserveError('');
+                const validationErr = validateReservationSchedule(reserveForm);
+                if (validationErr) {
+                  setReserveError(validationErr);
+                  return;
+                }
+                setReserveBusy(true);
+                try {
+                  await onReserveTable(reserveForm.tableId, {
+                    reservationName: reserveForm.reservationName,
+                    reservationPhone: reserveForm.reservationPhone,
+                    reservationTime: slotPreview || `${reserveForm.startTime}–${reserveForm.endTime}`,
+                    reservationStartDate: reserveForm.startDate,
+                    reservationEndDate: reserveForm.endDate,
+                    reservationStartTime: reserveForm.startTime,
+                    reservationEndTime: reserveForm.endTime,
+                    guestCount: reserveForm.guestCount,
+                  });
+                  setReserveOpen(false);
+                } catch (err) {
+                  setReserveError(err instanceof Error ? err.message : 'Unable to reserve selected date/time slot.');
+                } finally {
+                  setReserveBusy(false);
+                }
+              }}
             >
-              {tables.map((t) => (
-                <option key={t.id} value={t.id}>
-                  Table {t.tableNumber} ({t.sectionName} · {t.status})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="k-grid k-grid-2">
-            <div className="k-field">
-              <label className="k-label">Guest Name</label>
-              <input
-                className="k-input"
-                required
-                value={reserveForm.reservationName}
-                onChange={(e) => setReserveForm({ ...reserveForm, reservationName: e.target.value })}
-              />
-            </div>
-            <div className="k-field">
-              <label className="k-label">Phone</label>
-              <input
-                className="k-input"
-                value={reserveForm.reservationPhone}
-                onChange={(e) => setReserveForm({ ...reserveForm, reservationPhone: e.target.value })}
-              />
-            </div>
-          </div>
-          <div className="k-grid k-grid-2">
-            <div className="k-field">
-              <label className="k-label">Time</label>
-              <input
-                className="k-input"
-                value={reserveForm.reservationTime}
-                onChange={(e) => setReserveForm({ ...reserveForm, reservationTime: e.target.value })}
-              />
-            </div>
-            <div className="k-field">
-              <label className="k-label">Pax / Guests</label>
-              <input
-                className="k-input"
-                type="number"
-                min={1}
-                value={reserveForm.guestCount}
-                onChange={(e) => setReserveForm({ ...reserveForm, guestCount: Number(e.target.value) })}
-              />
-            </div>
-          </div>
-          <button type="submit" className="pp-btn-red">Confirm Reservation</button>
-        </form>
+              {reserveError && (
+                <div className="k-banner k-banner-warning" style={{ marginBottom: 12, color: '#991b1b', background: '#fef2f2', borderColor: '#fecaca' }}>
+                  {reserveError}
+                </div>
+              )}
+
+              <div className="k-field">
+                <label className="k-label">Select Table</label>
+                <select
+                  className="k-select"
+                  value={reserveForm.tableId}
+                  onChange={(e) => {
+                    const nextTbl = tables.find((t) => t.id === e.target.value);
+                    setReserveError('');
+                    setReserveForm({
+                      ...reserveForm,
+                      tableId: e.target.value,
+                      guestCount: nextTbl?.capacity ?? reserveForm.guestCount,
+                    });
+                  }}
+                >
+                  {tables.map((t) => {
+                    const resCount = t.upcomingReservations?.length ?? 0;
+                    const suffix = resCount > 0 ? `${resCount} booked slot${resCount > 1 ? 's' : ''}` : t.status;
+                    return (
+                      <option key={t.id} value={t.id}>
+                        Table {t.tableNumber} ({t.sectionName} · {t.capacity} Ch · {suffix})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              {existingSlots.length > 0 && (
+                <div className="k-banner k-banner-warning" style={{ marginBottom: 12, fontSize: 12 }}>
+                  <strong>Already Reserved on Table {pickedTable?.tableNumber}:</strong>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 4 }}>
+                    {existingSlots.map((slot) => (
+                      <span key={slot.id}>• {slot.slotLabel} — {slot.customerName}</span>
+                    ))}
+                  </div>
+                  <div style={{ marginTop: 4, opacity: 0.85 }}>Pick any other free date or non-overlapping time slot below.</div>
+                </div>
+              )}
+
+              <div className="k-grid k-grid-2">
+                <div className="k-field">
+                  <label className="k-label">Guest Name</label>
+                  <input
+                    className="k-input"
+                    required
+                    value={reserveForm.reservationName}
+                    onChange={(e) => setReserveForm({ ...reserveForm, reservationName: e.target.value })}
+                  />
+                </div>
+                <div className="k-field">
+                  <label className="k-label">Phone</label>
+                  <input
+                    className="k-input"
+                    value={reserveForm.reservationPhone}
+                    onChange={(e) => setReserveForm({ ...reserveForm, reservationPhone: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="k-grid k-grid-2">
+                <div className="k-field">
+                  <label className="k-label">Start Date (कधी पासून)</label>
+                  <input
+                    className="k-input"
+                    type="date"
+                    min={todayStr}
+                    required
+                    value={reserveForm.startDate}
+                    onChange={(e) => {
+                      setReserveError('');
+                      setReserveForm((prev) => ({
+                        ...prev,
+                        ...updateReservationStartDate(prev, e.target.value),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="k-field">
+                  <label className="k-label">End Date (कधी पर्यंत)</label>
+                  <input
+                    className="k-input"
+                    type="date"
+                    min={reserveForm.startDate || todayStr}
+                    required
+                    value={reserveForm.endDate}
+                    onChange={(e) => {
+                      setReserveError('');
+                      setReserveForm((prev) => ({
+                        ...prev,
+                        ...updateReservationEndDate(prev, e.target.value),
+                      }));
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="k-grid k-grid-2">
+                <div className="k-field">
+                  <label className="k-label">Start Time</label>
+                  <input
+                    className="k-input"
+                    type="time"
+                    required
+                    value={reserveForm.startTime}
+                    onChange={(e) => {
+                      setReserveError('');
+                      setReserveForm((prev) => ({
+                        ...prev,
+                        ...updateReservationStartTime(prev, e.target.value),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="k-field">
+                  <label className="k-label">End Time (Auto +1 hr, editable)</label>
+                  <input
+                    className="k-input"
+                    type="time"
+                    required
+                    value={reserveForm.endTime}
+                    onChange={(e) => {
+                      setReserveError('');
+                      setReserveForm((prev) => ({
+                        ...prev,
+                        ...updateReservationEndTime(prev, e.target.value),
+                      }));
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="k-grid k-grid-2" style={{ alignItems: 'end' }}>
+                <div className="k-field">
+                  <label className="k-label">Pax / Guests</label>
+                  <input
+                    className="k-input"
+                    type="number"
+                    min={1}
+                    max={pickedTable?.capacity || 100}
+                    value={reserveForm.guestCount}
+                    onChange={(e) => setReserveForm({ ...reserveForm, guestCount: Number(e.target.value) })}
+                  />
+                </div>
+                {slotPreview && (
+                  <div className="k-field">
+                    <div style={{ padding: '8px 10px', borderRadius: 6, background: '#f5f3ff', color: '#5b21b6', fontSize: 12, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Clock size={14} /> {slotPreview}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="k-row" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
+                <button type="button" className="pp-btn-outline" disabled={reserveBusy} onClick={() => setReserveOpen(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="pp-btn-red" disabled={reserveBusy}>
+                  {reserveBusy ? 'Reserving...' : 'Confirm Reservation'}
+                </button>
+              </div>
+            </form>
+          );
+        })()}
       </Modal>
 
       <Modal
         open={Boolean(reservedActionTable)}
         title={`Reserved Table ${reservedActionTable?.tableNumber ?? ''}`}
-        onClose={() => setReservedActionTable(null)}
+        onClose={() => setReservedActionTableId(null)}
       >
-        {reservedActionTable && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ fontSize: 13.5, lineHeight: 1.6 }}>
-              <div><strong>Guest:</strong> {reservedActionTable.reservationName || 'Reserved Guest'}</div>
-              {reservedActionTable.reservationPhone && (
-                <div><strong>Phone:</strong> {reservedActionTable.reservationPhone}</div>
+        {reservedActionTable && (() => {
+          const slots = reservedActionTable.upcomingReservations ?? [];
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {slots.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 280, overflowY: 'auto' }}>
+                  {slots.map((r) => (
+                    <div
+                      key={r.id}
+                      style={{
+                        border: '1px solid #ddd6fe',
+                        background: '#faf5ff',
+                        borderRadius: 8,
+                        padding: 10,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                      }}
+                    >
+                      <div className="k-between" style={{ fontSize: 13 }}>
+                        <strong>{r.customerName}</strong>
+                        <span style={{ color: '#6d28d9', fontWeight: 700, fontSize: 12 }}>{r.slotLabel}</span>
+                      </div>
+                      <div style={{ fontSize: 12, color: '#4b5563' }}>
+                        {r.customerPhone ? `Phone: ${r.customerPhone} · ` : ''}
+                        Guests: {r.guestCount ?? reservedActionTable.capacity}
+                      </div>
+                      <div className="k-row" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="pp-btn-outline"
+                          style={{ padding: '4px 10px', fontSize: 11.5 }}
+                          onClick={async () => {
+                            if (onCancelReservation) {
+                              await onCancelReservation(r.id);
+                            } else {
+                              await onClearTable(reservedActionTable.id);
+                              setReservedActionTableId(null);
+                            }
+                          }}
+                        >
+                          Cancel Slot
+                        </button>
+                        <button
+                          type="button"
+                          className="pp-btn-red"
+                          style={{ padding: '4px 10px', fontSize: 11.5 }}
+                          onClick={async () => {
+                            const tbl = reservedActionTable;
+                            setReservedActionTableId(null);
+                            if (onSeatReservation) {
+                              await onSeatReservation(r.id, tbl, {
+                                customerName: r.customerName,
+                                customerPhone: r.customerPhone,
+                                guestCount: r.guestCount,
+                              });
+                            } else {
+                              onSelectBlankTable(tbl, []);
+                            }
+                          }}
+                        >
+                          Seat &amp; Take Order
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ fontSize: 13.5, lineHeight: 1.6 }}>
+                  <div><strong>Guest:</strong> {reservedActionTable.reservationName || 'Reserved Guest'}</div>
+                  {reservedActionTable.reservationPhone && (
+                    <div><strong>Phone:</strong> {reservedActionTable.reservationPhone}</div>
+                  )}
+                  {reservedActionTable.reservationTime && (
+                    <div><strong>Slot:</strong> {reservedActionTable.reservationTime}</div>
+                  )}
+                  <div><strong>Chairs / Pax:</strong> {reservedActionTable.guestCount ?? reservedActionTable.capacity}</div>
+                </div>
               )}
-              {reservedActionTable.reservationTime && (
-                <div><strong>Time:</strong> {reservedActionTable.reservationTime}</div>
-              )}
-              <div><strong>Chairs / Pax:</strong> {reservedActionTable.guestCount ?? reservedActionTable.capacity}</div>
+
+              <div className="k-between" style={{ paddingTop: 10, borderTop: '1px solid #e5e7eb', flexWrap: 'wrap', gap: 8 }}>
+                <button
+                  type="button"
+                  className="pp-btn-outline"
+                  onClick={() => {
+                    const tid = reservedActionTable.id;
+                    setReservedActionTableId(null);
+                    openReserveDialog(tid);
+                  }}
+                >
+                  <Calendar size={13} /> + Book Another Time / Date
+                </button>
+                <div className="k-row" style={{ gap: 6 }}>
+                  {slots.length === 0 && (
+                    <button
+                      type="button"
+                      className="pp-btn-outline"
+                      onClick={async () => {
+                        const tid = reservedActionTable.id;
+                        setReservedActionTableId(null);
+                        await onClearTable(tid);
+                      }}
+                    >
+                      Cancel Reservation
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="pp-btn-dark"
+                    onClick={() => {
+                      const tbl = reservedActionTable;
+                      setReservedActionTableId(null);
+                      onSelectBlankTable(tbl, []);
+                    }}
+                  >
+                    Walk-in Order Now
+                  </button>
+                </div>
+              </div>
             </div>
-            <div className="k-between" style={{ paddingTop: 10, borderTop: '1px solid #e5e7eb' }}>
-              <button
-                type="button"
-                className="pp-btn-outline"
-                onClick={async () => {
-                  const tid = reservedActionTable.id;
-                  setReservedActionTable(null);
-                  await onClearTable(tid);
-                }}
-              >
-                Cancel Reservation
-              </button>
-              <button
-                type="button"
-                className="pp-btn-red"
-                onClick={() => {
-                  const tbl = reservedActionTable;
-                  setReservedActionTable(null);
-                  onSelectBlankTable(tbl);
-                }}
-              >
-                Seat Guest &amp; Take Order
-              </button>
-            </div>
-          </div>
-        )}
+          );
+        })()}
       </Modal>
 
       <Modal

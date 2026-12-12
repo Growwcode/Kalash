@@ -130,6 +130,10 @@ public class CustomerService {
             String customerName,
             String customerPhone,
             String reservationTime,
+            String reservationStartDate,
+            String reservationEndDate,
+            String reservationStartTime,
+            String reservationEndTime,
             Integer guestCount) {}
 
     public Map<String, Object> publicTables(String slug, String branchId) {
@@ -143,6 +147,10 @@ public class CustomerService {
                 req.tableId(),
                 req.customerName(),
                 req.customerPhone(),
+                req.reservationStartDate(),
+                req.reservationEndDate(),
+                req.reservationStartTime(),
+                req.reservationEndTime(),
                 req.reservationTime(),
                 req.guestCount(),
                 customer

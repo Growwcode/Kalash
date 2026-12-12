@@ -18,6 +18,7 @@ public class MenuTableService {
     private final BranchRepository branchRepo;
     private final OutboxService outboxService;
     private final AuditService auditService;
+    private final TableSeatService tableSeatService;
 
     public MenuTableService(
             MenuCategoryRepository categoryRepo,
@@ -26,7 +27,8 @@ public class MenuTableService {
             DiningTableRepository tableRepo,
             BranchRepository branchRepo,
             OutboxService outboxService,
-            AuditService auditService) {
+            AuditService auditService,
+            TableSeatService tableSeatService) {
         this.categoryRepo = categoryRepo;
         this.menuItemRepo = menuItemRepo;
         this.sectionRepo = sectionRepo;
@@ -34,6 +36,7 @@ public class MenuTableService {
         this.branchRepo = branchRepo;
         this.outboxService = outboxService;
         this.auditService = auditService;
+        this.tableSeatService = tableSeatService;
     }
 
     public List<MenuCategory> listCategories(String tenantId) {
@@ -204,7 +207,8 @@ public class MenuTableService {
     }
 
     public List<DiningTable> listTables(String tenantId, String branchId) {
-        return tableRepo.findByTenantIdAndBranchIdOrderByTableNumberAsc(tenantId, branchId);
+        List<DiningTable> tables = tableRepo.findByTenantIdAndBranchIdOrderByTableNumberAsc(tenantId, branchId);
+        return tableSeatService.hydrateTablesWithReservations(tenantId, branchId, tables, null);
     }
 
     public DiningTable createTable(TenantPrincipal actor, String branchId, DiningTable req) {
@@ -250,8 +254,48 @@ public class MenuTableService {
             String reservationName,
             String reservationPhone,
             String reservationTime) {
+        return assignTable(actor, tableId, waiterId, waiterName, status, guestCount,
+                reservationName, reservationPhone, reservationTime, null, null, null, null);
+    }
+
+    public DiningTable assignTable(
+            TenantPrincipal actor,
+            String tableId,
+            String waiterId,
+            String waiterName,
+            String status,
+            Integer guestCount,
+            String reservationName,
+            String reservationPhone,
+            String reservationTime,
+            String reservationStartDate,
+            String reservationEndDate,
+            String reservationStartTime,
+            String reservationEndTime) {
         DiningTable table = tableRepo.findByIdAndTenantId(tableId, actor.tenantId())
                 .orElseThrow(() -> ApiException.notFound("TABLE_NOT_FOUND", "Table not found."));
+        if ("RESERVED".equals(status)) {
+            DiningTable saved = tableSeatService.createReservation(
+                    actor.tenantId(),
+                    table.getBranchId(),
+                    tableId,
+                    reservationName,
+                    reservationPhone,
+                    guestCount,
+                    reservationStartDate,
+                    reservationEndDate,
+                    reservationStartTime,
+                    reservationEndTime,
+                    reservationTime,
+                    actor,
+                    "STAFF",
+                    false
+            );
+            auditService.record(actor, actor.tenantId(), table.getBranchId(), "TABLE_RESERVED", "DiningTable", tableId,
+                    "Reserved table slot " + (saved.getReservationTime() != null ? saved.getReservationTime() : ""),
+                    table.getStatus(), "RESERVED");
+            return saved;
+        }
         String oldWaiter = table.getAssignedWaiterName();
         if (waiterId != null) {
             table.setAssignedWaiterId(waiterId);
@@ -268,10 +312,7 @@ public class MenuTableService {
                 table.setOccupiedSince(null);
                 table.setActiveOrderId(null);
                 table.setGuestCount(null);
-                table.setReservationName(null);
-                table.setReservationPhone(null);
-                table.setReservationTime(null);
-                table.setReservedByCustomerId(null);
+                tableSeatService.cancelAllConfirmedReservationsForTable(actor.tenantId(), table);
             }
         }
         if (guestCount != null) table.setGuestCount(guestCount);

@@ -1208,9 +1208,51 @@ export default function App() {
             await loadData();
           }}
           onReserveTable={async (tableId, payload) => {
-            await api.post(`/api/v1/tables/${tableId}/assign`, { status: 'RESERVED', ...payload });
-            pushToast('Table reserved', 'success');
-            await loadData();
+            try {
+              await api.post(`/api/v1/tables/${tableId}/assign`, { status: 'RESERVED', ...payload });
+              pushToast('Table reserved for selected date & time', 'success');
+              await loadData();
+            } catch (err) {
+              pushToast(err instanceof Error ? err.message : 'Unable to reserve table', 'error');
+              throw err;
+            }
+          }}
+          onCancelReservation={async (reservationId) => {
+            try {
+              await api.post(`/api/v1/tables/reservations/${reservationId}/cancel`, {});
+              pushToast('Reservation slot cancelled', 'info');
+              await loadData();
+            } catch (err) {
+              pushToast(err instanceof Error ? err.message : 'Unable to cancel reservation', 'error');
+            }
+          }}
+          onSeatReservation={async (reservationId, tbl, guest) => {
+            try {
+              await api.post(`/api/v1/tables/reservations/${reservationId}/seat`, {});
+              await loadData();
+            } catch {
+              // proceed to seat even if reservation already seated
+            }
+            const key = buildSlotKey('DINE_IN', tbl.id, []);
+            switchOrderSlot('DINE_IN', tbl.id, [], false);
+            if (guest && !draftsBySlotRef.current[key]) {
+              setDraftsBySlot((prev) => ({
+                ...prev,
+                [key]: {
+                  orderType: 'DINE_IN',
+                  tableId: tbl.id,
+                  chairNumbers: [],
+                  cart: [],
+                  meta: {
+                    ...defaultOrderMeta(),
+                    customerName: guest.customerName ?? '',
+                    customerPhone: guest.customerPhone ?? '',
+                    paxCount: guest.guestCount ?? tbl.capacity ?? 2,
+                  },
+                },
+              }));
+            }
+            setView('billing');
           }}
           onClearTable={async (tableId) => {
             await api.post(`/api/v1/tables/${tableId}/assign`, { status: 'AVAILABLE' });

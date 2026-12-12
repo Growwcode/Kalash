@@ -6,6 +6,7 @@ import com.kalas.hospitality.security.TenantAccessGuard;
 import com.kalas.hospitality.security.TenantPrincipal;
 import com.kalas.hospitality.service.BusinessService;
 import com.kalas.hospitality.service.MenuTableService;
+import com.kalas.hospitality.service.TableSeatService;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -16,11 +17,17 @@ import java.util.Map;
 public class BusinessController {
     private final BusinessService businessService;
     private final MenuTableService menuTableService;
+    private final TableSeatService tableSeatService;
     private final TenantAccessGuard guard;
 
-    public BusinessController(BusinessService businessService, MenuTableService menuTableService, TenantAccessGuard guard) {
+    public BusinessController(
+            BusinessService businessService,
+            MenuTableService menuTableService,
+            TableSeatService tableSeatService,
+            TenantAccessGuard guard) {
         this.businessService = businessService;
         this.menuTableService = menuTableService;
+        this.tableSeatService = tableSeatService;
         this.guard = guard;
     }
 
@@ -175,7 +182,11 @@ public class BusinessController {
             Integer guestCount,
             String reservationName,
             String reservationPhone,
-            String reservationTime) {}
+            String reservationTime,
+            String reservationStartDate,
+            String reservationEndDate,
+            String reservationStartTime,
+            String reservationEndTime) {}
 
     @PostMapping("/tables/{tableId}/assign")
     public ApiResponse<DiningTable> assignTable(@PathVariable String tableId, @RequestBody AssignTableBody body) {
@@ -189,8 +200,24 @@ public class BusinessController {
                 body.guestCount(),
                 body.reservationName(),
                 body.reservationPhone(),
-                body.reservationTime()
+                body.reservationTime(),
+                body.reservationStartDate(),
+                body.reservationEndDate(),
+                body.reservationStartTime(),
+                body.reservationEndTime()
         ));
+    }
+
+    @PostMapping("/tables/reservations/{reservationId}/cancel")
+    public ApiResponse<DiningTable> cancelReservation(@PathVariable String reservationId) {
+        TenantPrincipal actor = guard.requireAnyTenantPermission("tables.assign", "tables.manage");
+        return ApiResponse.ok(tableSeatService.cancelReservation(actor, reservationId));
+    }
+
+    @PostMapping("/tables/reservations/{reservationId}/seat")
+    public ApiResponse<DiningTable> seatReservation(@PathVariable String reservationId) {
+        TenantPrincipal actor = guard.requireAnyTenantPermission("tables.assign", "tables.manage");
+        return ApiResponse.ok(tableSeatService.seatReservation(actor, reservationId));
     }
 
     @GetMapping({"/reports/sales", "/finance/summary"})

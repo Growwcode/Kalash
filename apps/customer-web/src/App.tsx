@@ -370,24 +370,29 @@ export default function App() {
           }}
           onBookFullTable={async (payload) => {
             if (!selectedRestaurant) return;
-            const endpoint = user ? '/api/v1/customer/tables/book' : '/api/v1/customer/tables/book/guest';
-            const reserved = await api.post<{ tableNumber: string; reservationTime: string; guestCount: number }>(endpoint, {
-              tenantId: selectedRestaurant.tenantId,
-              branchId: selectedRestaurant.branchId,
-              ...payload,
-            });
-            setBookedTable({
-              tableNumber: reserved.tableNumber,
-              reservationTime: reserved.reservationTime || payload.reservationTime,
-              guestCount: reserved.guestCount || payload.guestCount,
-            });
-            if (user) {
-              setSelectedTableId(payload.tableId);
-              setSelectedChairNumbers([]);
-              setOrderType('DINE_IN');
+            try {
+              const endpoint = user ? '/api/v1/customer/tables/book' : '/api/v1/customer/tables/book/guest';
+              const reserved = await api.post<{ tableNumber: string; reservationTime: string; guestCount: number }>(endpoint, {
+                tenantId: selectedRestaurant.tenantId,
+                branchId: selectedRestaurant.branchId,
+                ...payload,
+              });
+              setBookedTable({
+                tableNumber: reserved.tableNumber,
+                reservationTime: reserved.reservationTime || payload.reservationTime,
+                guestCount: reserved.guestCount || payload.guestCount,
+              });
+              if (user) {
+                setSelectedTableId(payload.tableId);
+                setSelectedChairNumbers([]);
+                setOrderType('DINE_IN');
+              }
+              pushToast(`Table ${reserved.tableNumber} booked!`, 'success');
+              await loadRestaurantTables(selectedRestaurant);
+            } catch (err) {
+              pushToast(err instanceof Error ? err.message : 'Unable to book table slot', 'error');
+              throw err;
             }
-            pushToast(`Table ${reserved.tableNumber} booked!`, 'success');
-            await loadRestaurantTables(selectedRestaurant);
           }}
           onGoDiscover={() => setSection('discover')}
         />

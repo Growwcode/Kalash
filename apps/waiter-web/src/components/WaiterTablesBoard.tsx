@@ -95,7 +95,9 @@ export function WaiterTablesBoard({
                         ? hasFull
                           ? `${activeOrders[0].status} · Full`
                           : `${activeOrders.length} Ord · ${occupiedChairs.size}/${t.capacity} Ch`
-                        : t.status}
+                        : t.status === 'RESERVED' && (t.upcomingReservations?.[0]?.slotLabel || t.reservationTime)
+                          ? t.upcomingReservations?.[0]?.slotLabel || t.reservationTime
+                          : t.status}
                     </span>
                   </button>
                   {showChairBtn && (
@@ -137,9 +139,21 @@ export function WaiterTablesBoard({
 
           return (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              {tbl.status === 'RESERVED' && activeOrders.length === 0 && (
+              {((tbl.upcomingReservations && tbl.upcomingReservations.length > 0) ||
+                (tbl.status === 'RESERVED' && activeOrders.length === 0)) && (
                 <div className="k-banner k-banner-warning" style={{ marginBottom: 0 }}>
-                  Reserved for <strong>{tbl.reservationName || 'Guest'}</strong> ({tbl.reservationTime || 'Booked'})
+                  {tbl.upcomingReservations && tbl.upcomingReservations.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <strong>Upcoming Reservations:</strong>
+                      {tbl.upcomingReservations.map((r) => (
+                        <span key={r.id}>
+                          • {r.customerName} ({r.slotLabel})
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <>Reserved for <strong>{tbl.reservationName || 'Guest'}</strong> ({tbl.reservationTime || 'Booked'})</>
+                  )}
                 </div>
               )}
 

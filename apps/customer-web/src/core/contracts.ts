@@ -632,6 +632,18 @@ export interface PublicRestaurantDto {
   pickupEnabled: boolean;
 }
 
+export interface PublicReservationSlotDto {
+  id: string;
+  startDate: string;
+  endDate: string;
+  startTime: string;
+  endTime: string;
+  startAt: string;
+  endAt: string;
+  guestCount?: number;
+  slotLabel: string;
+}
+
 export interface PublicTableAvailabilityDto {
   id: string;
   sectionId: string;
@@ -640,6 +652,12 @@ export interface PublicTableAvailabilityDto {
   capacity: number;
   status: TableStatus;
   reservationTime?: string | null;
+  reservationStartDate?: string | null;
+  reservationEndDate?: string | null;
+  reservationStartTime?: string | null;
+  reservationEndTime?: string | null;
+  upcomingReservations?: PublicReservationSlotDto[];
+  canInstantDineIn?: boolean;
   fullTableOccupied: boolean;
   occupiedChairs: number[];
   freeChairs: number[];

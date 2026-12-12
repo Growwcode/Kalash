@@ -1,7 +1,18 @@
 import { useMemo, useState } from 'react';
-import { Armchair, ArrowLeft, ArrowRight, Layers, MapPin, Plus } from 'lucide-react';
+import { Armchair, ArrowLeft, ArrowRight, Clock, Layers, MapPin, Plus } from 'lucide-react';
 import { EmptyState, Modal, PageHeader, StatusBadge } from '../core/ui';
 import type { KalasApiClient } from '../core/api';
+import {
+  createDefaultReservationSchedule,
+  formatReservationSlotPreview,
+  toLocalDateString,
+  updateReservationEndDate,
+  updateReservationEndTime,
+  updateReservationStartDate,
+  updateReservationStartTime,
+  validateReservationSchedule,
+  type ReservationScheduleState,
+} from '../core/reservationSchedule';
 import type { DiningTableDto, FloorSectionDto, StaffMemberDto } from '../core/contracts';
 
 function getTableTheme(status: string) {
@@ -104,7 +115,19 @@ export function TablesFloorPage({
   const [reserveTarget, setReserveTarget] = useState<DiningTableDto | null>(null);
   const [newAreaName, setNewAreaName] = useState('');
   const [newTable, setNewTable] = useState({ sectionId: '', tableNumber: '', capacity: 4 });
-  const [resForm, setResForm] = useState({ reservationName: '', reservationPhone: '', reservationTime: '20:00', guestCount: 4 });
+  const [resForm, setResForm] = useState<
+    {
+      reservationName: string;
+      reservationPhone: string;
+      guestCount: number;
+    } & ReservationScheduleState
+  >(() => ({
+    reservationName: '',
+    reservationPhone: '',
+    guestCount: 4,
+    ...createDefaultReservationSchedule(),
+  }));
+  const [resError, setResError] = useState('');
   const [saving, setSaving] = useState(false);
 
   const areaStats = useMemo(() => {
@@ -174,8 +197,34 @@ export function TablesFloorPage({
                   <TableVisualGraphic table={t} />
                   <div className="k-between" style={{ marginBottom: 8, fontSize: 12.5 }}>
                     <span className="k-badge k-badge-neutral"><Armchair size={13} /> {t.capacity} {t.capacity === 1 ? 'Chair' : 'Chairs'}</span>
-                    {t.reservationName && <span className="k-muted">Res: {t.reservationName}</span>}
+                    {t.reservationName && !(t.upcomingReservations && t.upcomingReservations.length > 0) && (
+                      <span className="k-muted">Res: {t.reservationName}</span>
+                    )}
                   </div>
+                  {t.upcomingReservations && t.upcomingReservations.length > 0 && (
+                    <div style={{ marginBottom: 10, padding: '6px 8px', background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: 6, fontSize: 11.5, color: '#5b21b6' }}>
+                      <strong>Reservations ({t.upcomingReservations.length}):</strong>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
+                        {t.upcomingReservations.map((r) => (
+                          <div key={r.id} className="k-between" style={{ gap: 6 }}>
+                            <span>{r.customerName} · {r.slotLabel}</span>
+                            <button
+                              type="button"
+                              style={{ border: 'none', background: 'transparent', color: '#dc2626', fontWeight: 700, cursor: 'pointer', fontSize: 11 }}
+                              title="Cancel this reservation slot"
+                              onClick={async () => {
+                                await api.post(`/api/v1/tables/reservations/${r.id}/cancel`, {});
+                                pushToast('Reservation slot cancelled', 'info');
+                                await onReload();
+                              }}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <div className="k-field" style={{ marginBottom: 10 }}>
                     <label className="k-label">Assigned Waiter</label>
                     <select
@@ -211,10 +260,15 @@ export function TablesFloorPage({
                     <button
                       type="button"
                       className="k-btn k-btn-sm"
-                      disabled={t.status === 'RESERVED' || t.status === 'OCCUPIED'}
                       onClick={() => {
+                        setResError('');
                         setReserveTarget(t);
-                        setResForm({ reservationName: '', reservationPhone: '', reservationTime: '20:00', guestCount: t.capacity || 4 });
+                        setResForm({
+                          reservationName: '',
+                          reservationPhone: '',
+                          guestCount: t.capacity || 4,
+                          ...createDefaultReservationSchedule(),
+                        });
                       }}
                     >
                       Reserve
@@ -356,26 +410,133 @@ export function TablesFloorPage({
         </form>
       </Modal>
 
-      <Modal open={Boolean(reserveTarget)} title={`Reserve Table ${reserveTarget?.tableNumber ?? ''}`} onClose={() => setReserveTarget(null)}>
-        {reserveTarget && (
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              await api.post(`/api/v1/tables/${reserveTarget.id}/assign`, { status: 'RESERVED', ...resForm });
-              pushToast(`Table ${reserveTarget.tableNumber} reserved`, 'success');
-              setReserveTarget(null);
-              await onReload();
-            }}
-          >
-            <div className="k-grid k-grid-2">
-              <div className="k-field"><label className="k-label">Guest Name</label><input className="k-input" required value={resForm.reservationName} onChange={(e) => setResForm({ ...resForm, reservationName: e.target.value })} /></div>
-              <div className="k-field"><label className="k-label">Phone</label><input className="k-input" value={resForm.reservationPhone} onChange={(e) => setResForm({ ...resForm, reservationPhone: e.target.value })} /></div>
-              <div className="k-field"><label className="k-label">Time</label><input className="k-input" value={resForm.reservationTime} onChange={(e) => setResForm({ ...resForm, reservationTime: e.target.value })} /></div>
-              <div className="k-field"><label className="k-label">Guests</label><input className="k-input" type="number" min={1} value={resForm.guestCount} onChange={(e) => setResForm({ ...resForm, guestCount: Number(e.target.value) })} /></div>
-            </div>
-            <button type="submit" className="k-btn k-btn-primary">Confirm Reservation</button>
-          </form>
-        )}
+      <Modal open={Boolean(reserveTarget)} title={`Reserve Table ${reserveTarget?.tableNumber ?? ''}`} onClose={() => { if (!saving) setReserveTarget(null); }}>
+        {reserveTarget && (() => {
+          const todayStr = toLocalDateString(new Date());
+          const slotPreview = formatReservationSlotPreview(resForm);
+          const existingSlots = reserveTarget.upcomingReservations ?? [];
+          return (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setResError('');
+                const validationErr = validateReservationSchedule(resForm);
+                if (validationErr) {
+                  setResError(validationErr);
+                  return;
+                }
+                setSaving(true);
+                try {
+                  await api.post(`/api/v1/tables/${reserveTarget.id}/assign`, {
+                    status: 'RESERVED',
+                    reservationName: resForm.reservationName,
+                    reservationPhone: resForm.reservationPhone,
+                    reservationTime: slotPreview || `${resForm.startTime}–${resForm.endTime}`,
+                    reservationStartDate: resForm.startDate,
+                    reservationEndDate: resForm.endDate,
+                    reservationStartTime: resForm.startTime,
+                    reservationEndTime: resForm.endTime,
+                    guestCount: resForm.guestCount,
+                  });
+                  pushToast(`Table ${reserveTarget.tableNumber} reserved`, 'success');
+                  setReserveTarget(null);
+                  await onReload();
+                } catch (err) {
+                  setResError(err instanceof Error ? err.message : 'Unable to reserve selected slot.');
+                } finally {
+                  setSaving(false);
+                }
+              }}
+            >
+              {resError && (
+                <div className="k-banner k-banner-warning" style={{ marginBottom: 12, color: '#991b1b', background: '#fef2f2', borderColor: '#fecaca' }}>
+                  {resError}
+                </div>
+              )}
+
+              {existingSlots.length > 0 && (
+                <div className="k-banner k-banner-warning" style={{ marginBottom: 12, fontSize: 12 }}>
+                  <strong>Existing Booked Slots on Table {reserveTarget.tableNumber}:</strong>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 }}>
+                    {existingSlots.map((s) => (
+                      <span key={s.id}>• {s.slotLabel} — {s.customerName}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="k-grid k-grid-2">
+                <div className="k-field"><label className="k-label">Guest Name</label><input className="k-input" required value={resForm.reservationName} onChange={(e) => setResForm({ ...resForm, reservationName: e.target.value })} /></div>
+                <div className="k-field"><label className="k-label">Phone</label><input className="k-input" value={resForm.reservationPhone} onChange={(e) => setResForm({ ...resForm, reservationPhone: e.target.value })} /></div>
+                <div className="k-field">
+                  <label className="k-label">Start Date</label>
+                  <input
+                    className="k-input"
+                    type="date"
+                    min={todayStr}
+                    required
+                    value={resForm.startDate}
+                    onChange={(e) => {
+                      setResError('');
+                      setResForm((prev) => ({ ...prev, ...updateReservationStartDate(prev, e.target.value) }));
+                    }}
+                  />
+                </div>
+                <div className="k-field">
+                  <label className="k-label">End Date</label>
+                  <input
+                    className="k-input"
+                    type="date"
+                    min={resForm.startDate || todayStr}
+                    required
+                    value={resForm.endDate}
+                    onChange={(e) => {
+                      setResError('');
+                      setResForm((prev) => ({ ...prev, ...updateReservationEndDate(prev, e.target.value) }));
+                    }}
+                  />
+                </div>
+                <div className="k-field">
+                  <label className="k-label">Start Time</label>
+                  <input
+                    className="k-input"
+                    type="time"
+                    required
+                    value={resForm.startTime}
+                    onChange={(e) => {
+                      setResError('');
+                      setResForm((prev) => ({ ...prev, ...updateReservationStartTime(prev, e.target.value) }));
+                    }}
+                  />
+                </div>
+                <div className="k-field">
+                  <label className="k-label">End Time (Auto +1 hr, editable)</label>
+                  <input
+                    className="k-input"
+                    type="time"
+                    required
+                    value={resForm.endTime}
+                    onChange={(e) => {
+                      setResError('');
+                      setResForm((prev) => ({ ...prev, ...updateReservationEndTime(prev, e.target.value) }));
+                    }}
+                  />
+                </div>
+                <div className="k-field"><label className="k-label">Guests</label><input className="k-input" type="number" min={1} max={reserveTarget.capacity || 100} value={resForm.guestCount} onChange={(e) => setResForm({ ...resForm, guestCount: Number(e.target.value) })} /></div>
+                {slotPreview && (
+                  <div className="k-field" style={{ display: 'flex', alignItems: 'end' }}>
+                    <div style={{ width: '100%', padding: '8px 10px', borderRadius: 6, background: '#f5f3ff', color: '#5b21b6', fontSize: 12, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Clock size={14} /> {slotPreview}
+                    </div>
+                  </div>
+                )}
+              </div>
+              <button type="submit" className="k-btn k-btn-primary" disabled={saving}>
+                {saving ? 'Saving...' : 'Confirm Reservation'}
+              </button>
+            </form>
+          );
+        })()}
       </Modal>
     </>
   );

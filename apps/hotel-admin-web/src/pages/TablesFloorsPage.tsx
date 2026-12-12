@@ -461,11 +461,17 @@ export function TablesFloorsPage({
                       Waiter: {t.assignedWaiterName}
                     </div>
                   ) : null}
-                  {t.reservationName && (
+                  {t.upcomingReservations && t.upcomingReservations.length > 0 ? (
+                    <div style={{ marginTop: 6, fontSize: 11.5, color: '#5b21b6', background: '#f5f3ff', padding: '5px 8px', borderRadius: 6 }}>
+                      {t.upcomingReservations.map((r) => (
+                        <div key={r.id}>Reserved: {r.customerName} ({r.slotLabel})</div>
+                      ))}
+                    </div>
+                  ) : t.reservationName ? (
                     <div className="k-muted" style={{ marginTop: 4, fontSize: 12 }}>
                       Reserved: {t.reservationName} {t.reservationTime ? `(${t.reservationTime})` : ''}
                     </div>
-                  )}
+                  ) : null}
                 </div>
               ))}
             </div>

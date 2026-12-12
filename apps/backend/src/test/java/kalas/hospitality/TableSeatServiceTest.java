@@ -4,11 +4,13 @@ import com.kalas.hospitality.common.ApiException;
 import com.kalas.hospitality.domain.Branch;
 import com.kalas.hospitality.domain.DiningTable;
 import com.kalas.hospitality.domain.Order;
+import com.kalas.hospitality.domain.TableReservation;
 import com.kalas.hospitality.domain.Tenant;
 import com.kalas.hospitality.repository.BranchRepository;
 import com.kalas.hospitality.repository.DiningTableRepository;
 import com.kalas.hospitality.repository.FloorSectionRepository;
 import com.kalas.hospitality.repository.OrderRepository;
+import com.kalas.hospitality.repository.TableReservationRepository;
 import com.kalas.hospitality.repository.TenantRepository;
 import com.kalas.hospitality.service.OutboxService;
 import com.kalas.hospitality.service.TableSeatService;
@@ -18,8 +20,20 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import org.springframework.beans.factory.config.BeanDefinition;
+import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
+import org.springframework.core.type.filter.AnnotationTypeFilter;
+import org.springframework.data.mongodb.core.convert.MongoCustomConversions;
+import org.springframework.data.mongodb.core.index.MongoPersistentEntityIndexResolver;
+import org.springframework.data.mongodb.core.mapping.Document;
+import org.springframework.data.mongodb.core.mapping.MongoMappingContext;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -33,6 +47,7 @@ class TableSeatServiceTest {
     @Mock private FloorSectionRepository sectionRepo;
     @Mock private TenantRepository tenantRepo;
     @Mock private BranchRepository branchRepo;
+    @Mock private TableReservationRepository reservationRepo;
     @Mock private OutboxService outboxService;
 
     private TableSeatService seatService;
@@ -40,7 +55,7 @@ class TableSeatServiceTest {
 
     @BeforeEach
     void setUp() {
-        seatService = new TableSeatService(tableRepo, orderRepo, sectionRepo, tenantRepo, branchRepo, outboxService);
+        seatService = new TableSeatService(tableRepo, orderRepo, sectionRepo, tenantRepo, branchRepo, reservationRepo, outboxService);
         tableT3 = new DiningTable();
         tableT3.setId("tbl-3");
         tableT3.setTenantId("ten-1");
@@ -108,30 +123,93 @@ class TableSeatServiceTest {
     }
 
     @Test
-    void allowsCustomerFullTableBookingAndBlocksDoubleReservation() {
+    void allowsNonOverlappingDateTimeBookingsAndRejectsConflictsOrInvalidRange() {
         Tenant tenant = new Tenant();
         tenant.setId("ten-1");
         tenant.setStatus("ACTIVE");
         Branch branch = new Branch();
         branch.setId("br-1");
         branch.setTenantId("ten-1");
+        branch.setTimezone("Asia/Kolkata");
 
+        List<TableReservation> savedRes = new ArrayList<>();
         when(tenantRepo.findById("ten-1")).thenReturn(Optional.of(tenant));
         when(branchRepo.findByIdAndTenantId("br-1", "ten-1")).thenReturn(Optional.of(branch));
         when(tableRepo.findByIdAndTenantId("tbl-3", "ten-1")).thenReturn(Optional.of(tableT3));
         when(tableRepo.save(any(DiningTable.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(reservationRepo.save(any(TableReservation.class))).thenAnswer(inv -> {
+            TableReservation r = inv.getArgument(0);
+            savedRes.removeIf(x -> x.getId().equals(r.getId()));
+            savedRes.add(r);
+            return r;
+        });
+        when(reservationRepo.findByTenantIdAndBranchIdAndTableIdAndStatusAndEndAtAfterOrderByStartAtAsc(
+                eq("ten-1"), eq("br-1"), eq("tbl-3"), eq("CONFIRMED"), any(Instant.class)))
+                .thenAnswer(inv -> List.copyOf(savedRes));
         when(orderRepo.findByTenantIdAndBranchIdAndTableIdAndStatusNotIn(
                 eq("ten-1"), eq("br-1"), eq("tbl-3"), eq(TableSeatService.INACTIVE_ORDER_STATUSES)))
                 .thenReturn(List.of());
 
+        String tomorrow = LocalDate.now().plusDays(1).toString();
+        String dayAfter = LocalDate.now().plusDays(2).toString();
+
+        // 1. Reserve 20:00 -> 21:00 tomorrow
         DiningTable reserved = seatService.bookFullTableForCustomer(
-                "ten-1", "br-1", "tbl-3", "Asha", "9876543210", "20:30", 4, null);
+                "ten-1", "br-1", "tbl-3", "Asha", "9876543210",
+                tomorrow, tomorrow, "20:00", "21:00", null, 4, null);
         assertEquals("RESERVED", reserved.getStatus());
         assertEquals("Asha", reserved.getReservationName());
-        assertEquals(4, reserved.getGuestCount());
+        assertEquals(tomorrow, reserved.getReservationStartDate());
+        assertEquals("20:00", reserved.getReservationStartTime());
+        assertEquals("21:00", reserved.getReservationEndTime());
+        assertEquals(1, reserved.getUpcomingReservations().size());
 
-        ApiException secondBooking = assertThrows(ApiException.class, () -> seatService.bookFullTableForCustomer(
-                "ten-1", "br-1", "tbl-3", "Rohan", "9111111111", "21:00", 2, null));
-        assertEquals("TABLE_NOT_AVAILABLE", secondBooking.getCode());
+        // 2. Overlapping slot 20:30 -> 21:30 on same date is rejected
+        ApiException conflict = assertThrows(ApiException.class, () -> seatService.bookFullTableForCustomer(
+                "ten-1", "br-1", "tbl-3", "Rohan", "9111111111",
+                tomorrow, tomorrow, "20:30", "21:30", null, 2, null));
+        assertEquals("RESERVATION_TIME_CONFLICT", conflict.getCode());
+
+        // 3. Another non-overlapping slot 18:00 -> 19:00 on the same table succeeds!
+        DiningTable bothSlots = seatService.bookFullTableForCustomer(
+                "ten-1", "br-1", "tbl-3", "Rohan", "9111111111",
+                tomorrow, tomorrow, "18:00", "19:00", null, 2, null);
+        assertEquals(2, bothSlots.getUpcomingReservations().size());
+
+        // 4. Multi-day overnight booking 23:00 tomorrow -> 01:00 dayAfter succeeds!
+        DiningTable multiDay = seatService.bookFullTableForCustomer(
+                "ten-1", "br-1", "tbl-3", "Meera", "9222222222",
+                tomorrow, dayAfter, "23:00", "01:00", null, 3, null);
+        assertEquals(3, multiDay.getUpcomingReservations().size());
+
+        // 5. End time <= Start time rejected
+        ApiException badRange = assertThrows(ApiException.class, () -> seatService.bookFullTableForCustomer(
+                "ten-1", "br-1", "tbl-3", "Bad", "9333333333",
+                tomorrow, tomorrow, "15:00", "14:00", null, 2, null));
+        assertEquals("INVALID_RESERVATION_RANGE", badRange.getCode());
+    }
+
+    @Test
+    void mongoMappingContextInitializesAllDomainEntitiesAndIndexesCleanly() throws Exception {
+        ClassPathScanningCandidateComponentProvider scanner = new ClassPathScanningCandidateComponentProvider(false);
+        scanner.addIncludeFilter(new AnnotationTypeFilter(Document.class));
+        Set<Class<?>> entities = new HashSet<>();
+        for (BeanDefinition bd : scanner.findCandidateComponents("com.kalas.hospitality.domain")) {
+            entities.add(Class.forName(bd.getBeanClassName()));
+        }
+        assertTrue(entities.contains(TableReservation.class));
+        assertTrue(entities.contains(DiningTable.class));
+
+        MongoCustomConversions conversions = new MongoCustomConversions(List.of());
+        MongoMappingContext mappingContext = new MongoMappingContext();
+        mappingContext.setSimpleTypeHolder(conversions.getSimpleTypeHolder());
+        mappingContext.setInitialEntitySet(entities);
+        mappingContext.initialize();
+
+        MongoPersistentEntityIndexResolver indexResolver = new MongoPersistentEntityIndexResolver(mappingContext);
+        for (Class<?> entity : entities) {
+            assertNotNull(mappingContext.getPersistentEntity(entity));
+            assertNotNull(indexResolver.resolveIndexFor(entity));
+        }
     }
 }
