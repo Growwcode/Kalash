@@ -304,7 +304,9 @@ export default function App() {
           pushToast={pushToast}
         />
       )}
-      {section === 'orders' && <OrdersFeedPage orders={orders} />}
+      {section === 'orders' && (
+        <OrdersFeedPage api={api} orders={orders} onReload={loadData} pushToast={pushToast} />
+      )}
       {section === 'billing' && (
         <BillingPage
           api={api}

@@ -20,7 +20,7 @@ import {
   useToast,
 } from './core/ui';
 import { VariationAddonModal, type WaiterSelectedLine } from './VariationAddonModal';
-import type { DiningTableDto, MenuCategoryDto, MenuItemDto, OrderDto } from './core/contracts';
+import type { DiningTableDto, MenuCategoryDto, MenuItemDto, OrderDto, WaiterCallDto } from './core/contracts';
 import { MyTablesPage } from './pages/MyTablesPage';
 import { FloorPlanPage } from './pages/FloorPlanPage';
 import { NewOrderPage, type WaiterDraftLine } from './pages/NewOrderPage';
@@ -67,7 +67,8 @@ export default function App() {
   const [categories, setCategories] = useState<MenuCategoryDto[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItemDto[]>([]);
   const [orders, setOrders] = useState<OrderDto[]>([]);
-  const [notifications, setNotifications] = useState<{ id: string; text: string; time: string }[]>([]);
+  const [waiterCalls, setWaiterCalls] = useState<WaiterCallDto[]>([]);
+  const [notifications, setNotifications] = useState<{ id: string; text: string; time: string; kind?: 'call' | 'kitchen' | 'order' }[]>([]);
 
   const [selectedTableId, setSelectedTableId] = useState('');
   const [selectedChairNumbers, setSelectedChairNumbers] = useState<number[]>([]);
@@ -89,16 +90,18 @@ export default function App() {
   const loadData = useCallback(async () => {
     if (!user || !activeBranchId) return;
     try {
-      const [tbls, cats, items, ords] = await Promise.all([
+      const [tbls, cats, items, ords, calls] = await Promise.all([
         api.get<DiningTableDto[]>(`/api/v1/waiter/tables?branchId=${activeBranchId}`),
         api.get<MenuCategoryDto[]>('/api/v1/menu/categories'),
         api.get<MenuItemDto[]>('/api/v1/menu/items'),
         api.get<OrderDto[]>(`/api/v1/orders/assigned?branchId=${activeBranchId}`),
+        api.get<WaiterCallDto[]>(`/api/v1/waiter/calls?branchId=${activeBranchId}`),
       ]);
       setTables(tbls);
       setCategories(cats);
       setMenuItems(items);
       setOrders(ords);
+      setWaiterCalls(calls);
       localStorage.removeItem('kalas:waiter:cachedMenu');
       localStorage.removeItem('kalas:waiter:cachedTables');
       if (!selectedTableId && tbls.length > 0) {
@@ -126,9 +129,20 @@ export default function App() {
     branchId: activeBranchId || null,
     topics: ['orders', 'kitchen'],
     onEvent: (msg) => {
-      if (msg.eventType === 'KitchenItemReady' || msg.eventType === 'KitchenTicketCompleted') {
+      if (msg.eventType === 'WaiterCalled') {
+        const seat = String(msg.payload.seatLabel ?? (msg.payload.tableNumber ? `Table ${msg.payload.tableNumber}` : 'A table'));
+        const text = `${seat} is calling you`;
+        setNotifications((prev) => [{ id: msg.eventId, text, time: msg.occurredAt, kind: 'call' }, ...prev.slice(0, 20)]);
+        pushToast(text, 'info');
+        setSection('notifications');
+      } else if (msg.eventType === 'OrderCreated' && String(msg.payload.status ?? '') === 'PENDING_WAITER') {
+        const table = msg.payload.tableNumber ? ` · Table ${String(msg.payload.tableNumber)}` : '';
+        const text = `New customer order ${String(msg.payload.orderNumber ?? '')}${table} — confirm to send kitchen`;
+        setNotifications((prev) => [{ id: msg.eventId, text, time: msg.occurredAt, kind: 'order' }, ...prev.slice(0, 20)]);
+        pushToast(text, 'info');
+      } else if (msg.eventType === 'KitchenItemReady' || msg.eventType === 'KitchenTicketCompleted') {
         const text = `Kitchen ready: ${String(msg.payload.orderNumber ?? msg.payload.ticketNumber ?? msg.aggregateId)}`;
-        setNotifications((prev) => [{ id: msg.eventId, text, time: msg.occurredAt }, ...prev.slice(0, 20)]);
+        setNotifications((prev) => [{ id: msg.eventId, text, time: msg.occurredAt, kind: 'kitchen' }, ...prev.slice(0, 20)]);
         pushToast(text, 'success');
       }
       void loadData();
@@ -245,6 +259,8 @@ export default function App() {
 
   const myTables = tables.filter((t) => !t.assignedWaiterId || t.assignedWaiterId === user.id || user.activeRole !== 'WAITER');
   const readyOrders = orders.filter((o) => o.status === 'READY' || o.items.some((i) => i.kitchenStatus === 'READY'));
+  const pendingCustomerOrders = orders.filter((o) => o.status === 'PENDING_WAITER');
+  const alertCount = waiterCalls.length + pendingCustomerOrders.length;
 
   const handleSelectTable = (tableId: string, existingOrder: OrderDto | null, chairNumbers: number[] = []) => {
     setSelectedTableId(tableId);
@@ -267,11 +283,13 @@ export default function App() {
         badge:
           n.id === 'ready'
             ? readyOrders.length
-            : n.id === 'notifications'
-              ? notifications.length
-              : n.id === 'profile'
-                ? offline.queue.length
-                : undefined,
+            : n.id === 'active'
+              ? pendingCustomerOrders.length || undefined
+              : n.id === 'notifications'
+                ? alertCount || notifications.length || undefined
+                : n.id === 'profile'
+                  ? offline.queue.length
+                  : undefined,
       }))}
       activeSection={section}
       onSelectSection={(id) => setSection(id as WaiterRoute)}
@@ -327,7 +345,15 @@ export default function App() {
       {section === 'bill-req' && (
         <BillRequestPage api={api} orders={orders} tables={tables} onAddItems={handleAddItems} onReload={loadData} pushToast={pushToast} />
       )}
-      {section === 'notifications' && <NotificationsPage notifications={notifications} />}
+      {section === 'notifications' && (
+        <NotificationsPage
+          notifications={notifications}
+          waiterCalls={waiterCalls}
+          api={api}
+          onReload={loadData}
+          pushToast={pushToast}
+        />
+      )}
       {section === 'profile' && (
         <ShiftProfilePage
           user={user}

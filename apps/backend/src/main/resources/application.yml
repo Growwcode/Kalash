@@ -10,10 +10,16 @@ spring:
     mongodb:
       uri: ${MONGODB_URI}
       auto-index-creation: true
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
 
 app:
   node-mode: CLOUD
   env: ${BACKEND_ENV:development}
+  upload:
+    dir: ${APP_UPLOAD_DIR:uploads}
   seed:
     enabled: ${APP_SEED_ENABLED:true}
   security:

@@ -140,7 +140,9 @@ public class MenuTableService {
         if (patch.variants() != null) item.setVariants(patch.variants());
         if (patch.modifiers() != null) item.setModifiers(patch.modifiers());
         if (patch.addonGroups() != null) item.setAddonGroups(patch.addonGroups());
-        if (patch.imageUrl() != null) item.setImageUrl(patch.imageUrl());
+        if (patch.imageUrl() != null) {
+            item.setImageUrl(patch.imageUrl().isBlank() ? null : patch.imageUrl().trim());
+        }
         normalizeIds(item);
         item.touch();
         MenuItem saved = menuItemRepo.save(item);

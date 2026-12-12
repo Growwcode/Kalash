@@ -27,6 +27,8 @@ export interface ApiErrorEnvelope {
 export type OrderType = 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY' | 'ONLINE_PICKUP';
 export type OrderStatus =
   | 'DRAFT'
+  | 'HOLD'
+  | 'PENDING_WAITER'
   | 'CONFIRMED'
   | 'IN_KITCHEN'
   | 'READY'

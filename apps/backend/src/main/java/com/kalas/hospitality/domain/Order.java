@@ -16,7 +16,7 @@ public class Order extends BaseTenantDocument {
     private List<Integer> chairNumbers = new ArrayList<>();
     private String customerId;
     private String customerName;
-    private String status; // DRAFT, CONFIRMED, IN_KITCHEN, READY, SERVED, BILL_REQUESTED, BILLED, PAID, CANCELLED
+    private String status; // DRAFT, HOLD, PENDING_WAITER, CONFIRMED, IN_KITCHEN, READY, SERVED, BILL_REQUESTED, BILLED, PAID, CANCELLED
     private List<OrderItemSnapshot> items = new ArrayList<>();
     private OrderTotals totals = new OrderTotals();
     private int discountPercentApplied;

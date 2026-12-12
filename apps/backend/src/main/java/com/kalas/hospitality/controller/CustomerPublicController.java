@@ -5,10 +5,12 @@ import com.kalas.hospitality.domain.CustomerProfile;
 import com.kalas.hospitality.domain.DiningTable;
 import com.kalas.hospitality.domain.FeedbackRecord;
 import com.kalas.hospitality.domain.Order;
+import com.kalas.hospitality.domain.WaiterCall;
 import com.kalas.hospitality.security.TenantAccessGuard;
 import com.kalas.hospitality.security.TenantPrincipal;
 import com.kalas.hospitality.service.CustomerService;
 import com.kalas.hospitality.service.IdempotencyService;
+import com.kalas.hospitality.service.WaiterCallService;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
@@ -20,14 +22,17 @@ import java.util.Map;
 @RequestMapping("/api/v1")
 public class CustomerPublicController {
     private final CustomerService customerService;
+    private final WaiterCallService waiterCallService;
     private final IdempotencyService idempotencyService;
     private final TenantAccessGuard guard;
 
     public CustomerPublicController(
             CustomerService customerService,
+            WaiterCallService waiterCallService,
             IdempotencyService idempotencyService,
             TenantAccessGuard guard) {
         this.customerService = customerService;
+        this.waiterCallService = waiterCallService;
         this.idempotencyService = idempotencyService;
         this.guard = guard;
     }
@@ -49,6 +54,11 @@ public class CustomerPublicController {
             @PathVariable String slug,
             @RequestParam(required = false) String branchId) {
         return ApiResponse.ok(customerService.publicTables(slug, branchId));
+    }
+
+    @GetMapping("/public/table-qr/{tableId}")
+    public ApiResponse<Map<String, Object>> tableQr(@PathVariable String tableId) {
+        return ApiResponse.ok(customerService.resolveTableQr(tableId));
     }
 
     @PostMapping("/customer/tables/book/guest")
@@ -126,6 +136,20 @@ public class CustomerPublicController {
     public ApiResponse<FeedbackRecord> submitFeedback(@RequestBody FeedbackRecord feedback) {
         TenantPrincipal customer = guard.requireTenantPermission("customer.feedback.create");
         return ApiResponse.ok(customerService.submitFeedback(customer, feedback));
+    }
+
+    @PostMapping("/customer/waiter-calls/guest")
+    public ApiResponse<WaiterCall> callWaiterGuest(@RequestBody WaiterCallService.CreateWaiterCallRequest req) {
+        return ApiResponse.ok(waiterCallService.createCall(req, optionalPrincipal()));
+    }
+
+    @PostMapping("/customer/waiter-calls")
+    public ApiResponse<WaiterCall> callWaiter(@RequestBody WaiterCallService.CreateWaiterCallRequest req) {
+        TenantPrincipal customer = optionalPrincipal();
+        if (customer == null) {
+            return ApiResponse.ok(waiterCallService.createCall(req, null));
+        }
+        return ApiResponse.ok(waiterCallService.createCall(req, customer));
     }
 
     private TenantPrincipal optionalPrincipal() {

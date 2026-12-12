@@ -153,6 +153,7 @@ public class DataSeeder implements CommandLineRunner {
         syncRoleDefaultPermissions();
         ensureExtraDemoKots();
         ensureFullOperationalSeed();
+        ensureMenuItemImages();
         log.info(
                 "DATABASE_SEED_READY tenants={} branches={} users={} menuItems={} orders={} kitchenTickets={} invoices={} payments={} expenses={} stockMovements={} auditLogs={}",
                 tenantRepo.count(), branchRepo.count(), userRepo.count(), menuItemRepo.count(),
@@ -406,27 +407,32 @@ public class DataSeeder implements CommandLineRunner {
                 "Char-grilled cottage cheese marinated in Kashmiri chili and hung curd", 34000, "TANDOOR", true, "VEG", "PT1", true, 14,
                 List.of(new MenuItem.MenuVariant("v-reg", "Regular (6 pcs)", 0), new MenuItem.MenuVariant("v-platter", "Platter (10 pcs)", 18000)),
                 List.of(new MenuItem.MenuModifier("mod-mint", "Extra Mint Chutney", 2500, true), new MenuItem.MenuModifier("mod-cheese", "Malai Glaze", 4500, true)),
-                List.of());
+                List.of(),
+                seededDishImage("paneer-tikka"));
 
         MenuItem mMurgh = createMenuItem("item-murgh", saffron.getId(), catStarters.getId(), "Tandoori Murgh Malai",
                 "Creamy cardamom-infused chicken skewers roasted over charcoal", 42000, "TANDOOR", false, "NON_VEG", "TM1", true, 16,
                 List.of(new MenuItem.MenuVariant("v-half", "Half", 0), new MenuItem.MenuVariant("v-full", "Full", 32000)),
                 List.of(new MenuItem.MenuModifier("mod-mint", "Extra Mint Chutney", 2500, true)),
-                List.of());
+                List.of(),
+                seededDishImage("tandoori-chicken"));
 
         createMenuItem("item-omelette", saffron.getId(), catStarters.getId(), "Masala Omelette (3 Eggs)",
                 "Fluffy spiced three-egg omelette with green chili and coriander", 15000, "MAIN_KITCHEN", false, "EGG", "OM3", false, 8,
-                List.of(), List.of(), List.of());
+                List.of(), List.of(), List.of(),
+                seededDishImage("masala-omelette"));
 
         MenuItem mDal = createMenuItem("item-dal", saffron.getId(), catMains.getId(), "24-Hour Dal Makhani",
                 "Slow-simmered black lentils finished with white butter and cream", 38000, "MAIN_KITCHEN", true, "VEG", "DM1", true, 12,
-                List.of(), List.of(new MenuItem.MenuModifier("mod-butter", "Extra White Butter", 3500, true)), List.of());
+                List.of(), List.of(new MenuItem.MenuModifier("mod-butter", "Extra White Butter", 3500, true)), List.of(),
+                seededDishImage("dal-makhani"));
 
         MenuItem mBiryani = createMenuItem("item-biryani", saffron.getId(), catMains.getId(), "Awadhi Dum Biryani",
                 "Fragrant aged basmati cooked on dum with saffron and whole spices", 46000, "MAIN_KITCHEN", false, "NON_VEG", "AB1", true, 18,
                 List.of(new MenuItem.MenuVariant("v-veg", "Subz Vegetable", -6000), new MenuItem.MenuVariant("v-chicken", "Chicken", 0), new MenuItem.MenuVariant("v-mutton", "Gosht Mutton", 14000)),
                 List.of(new MenuItem.MenuModifier("mod-raita", "Burani Raita", 4000, true)),
-                List.of());
+                List.of(),
+                seededDishImage("dum-biryani"));
 
         createMenuItem("item-pizza-mfh", saffron.getId(), catPizza.getId(), "Mexican Farm House",
                 "Hand-tossed stone-baked pizza with peppers, olives, jalapenos and mozzarella", 22000, "MAIN_KITCHEN", true, "VEG", "MFH", true, 15,
@@ -452,29 +458,35 @@ public class DataSeeder implements CommandLineRunner {
                                 new MenuItem.AddonOption("opt-jal", "Jalapeno", 0, Map.of(), true),
                                 new MenuItem.AddonOption("opt-pap", "Red Paprika", 0, Map.of(), true)
                         ))
-                ));
+                ),
+                seededDishImage("farmhouse-pizza"));
 
         MenuItem mNaan = createMenuItem("item-naan", saffron.getId(), catBreads.getId(), "Truffle Garlic Naan",
                 "Hand-stretched tandoor flatbread brushed with roasted garlic butter", 11000, "TANDOOR", true, "VEG", "TGN", true, 6,
-                List.of(), List.of(), List.of());
+                List.of(), List.of(), List.of(),
+                seededDishImage("garlic-naan"));
 
         MenuItem mLassi = createMenuItem("item-lassi", saffron.getId(), catBeverages.getId(), "Saffron Pistachio Lassi",
                 "Chilled churned yogurt topped with Kashmiri saffron strands", 16000, "BEVERAGES", true, "VEG", "SPL", true, 5,
-                List.of(), List.of(new MenuItem.MenuModifier("mod-less-sugar", "Less Sugar", 0, true)), List.of());
+                List.of(), List.of(new MenuItem.MenuModifier("mod-less-sugar", "Less Sugar", 0, true)), List.of(),
+                seededDishImage("pistachio-lassi"));
 
         MenuItem mCola = createMenuItem("item-fizz", saffron.getId(), catBeverages.getId(), "Kokum & Mint Cooler",
                 "Sparkling coastal kokum cooler with fresh crushed mint", 14000, "BEVERAGES", true, "VEG", "KMC", false, 4,
-                List.of(), List.of(), List.of());
+                List.of(), List.of(), List.of(),
+                seededDishImage("mint-cooler"));
 
         MenuItem mJamun = createMenuItem("item-jamun", saffron.getId(), catDesserts.getId(), "Warm Gulab Jamun Tart",
                 "Caramelized khoya dumplings served with vanilla bean rabri", 22000, "DESSERTS", true, "VEG", "GJT", true, 8,
-                List.of(), List.of(new MenuItem.MenuModifier("mod-icecream", "Vanilla Scoop", 5500, true)), List.of());
+                List.of(), List.of(new MenuItem.MenuModifier("mod-icecream", "Vanilla Scoop", 5500, true)), List.of(),
+                seededDishImage("gulab-jamun"));
 
         // Coastal Spice Menu Item (for tenant isolation & public discovery!)
         MenuCategory catCoastal = createCategory("cat-coastal", coastal.getId(), "Coastal Specials", 1);
         createMenuItem("item-coastal-curry", coastal.getId(), catCoastal.getId(), "Malabar Prawn Curry",
                 "Coconut milk & curry leaf simmered coastal tiger prawns", 48000, "MAIN_KITCHEN", false, "NON_VEG", "MPC", true, 16,
-                List.of(), List.of(), List.of());
+                List.of(), List.of(), List.of(),
+                seededDishImage("prawn-curry"));
 
         // 9. Inventory, Recipes, Suppliers & Expenses
         Ingredient ingPaneer = createIngredient("ing-paneer", saffron.getId(), bInd.getId(), "Fresh Malai Paneer", "kg", 14.5, 5.0, 42000);
@@ -1415,6 +1427,56 @@ public class DataSeeder implements CommandLineRunner {
         return categoryRepo.save(c);
     }
 
+    /** Canonical dish images seeded into MongoDB (`MenuItem.imageUrl`). */
+    private static String seededDishImage(String dishKey) {
+        return switch (dishKey) {
+            case "paneer-tikka" -> "https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?auto=format&fit=crop&w=640&h=640&q=80";
+            case "tandoori-chicken" -> "https://images.unsplash.com/photo-1599487488170-d11ec9c172f0?auto=format&fit=crop&w=640&h=640&q=80";
+            case "masala-omelette" -> "https://images.unsplash.com/photo-1525351484163-7529414344d8?auto=format&fit=crop&w=640&h=640&q=80";
+            case "dal-makhani" -> "https://images.unsplash.com/photo-1546833999-b9f581a1996d?auto=format&fit=crop&w=640&h=640&q=80";
+            case "dum-biryani" -> "https://images.unsplash.com/photo-1563379091339-3b9485928625?auto=format&fit=crop&w=640&h=640&q=80";
+            case "farmhouse-pizza" -> "https://images.unsplash.com/photo-1513104890138-7c749659a591?auto=format&fit=crop&w=640&h=640&q=80";
+            case "garlic-naan" -> "https://images.unsplash.com/photo-1601050690597-df0568f70950?auto=format&fit=crop&w=640&h=640&q=80";
+            case "pistachio-lassi" -> "https://images.unsplash.com/photo-1577805947697-89e18249d767?auto=format&fit=crop&w=640&h=640&q=80";
+            case "mint-cooler" -> "https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?auto=format&fit=crop&w=640&h=640&q=80";
+            case "gulab-jamun" -> "https://images.unsplash.com/photo-1571115177098-24ec42ed204d?auto=format&fit=crop&w=640&h=640&q=80";
+            case "prawn-curry" -> "https://images.unsplash.com/photo-1455619452474-d2be8b1e70cd?auto=format&fit=crop&w=640&h=640&q=80";
+            default -> null;
+        };
+    }
+
+    /** Backfill imageUrl on already-seeded menu items (idempotent). */
+    private void ensureMenuItemImages() {
+        Map<String, String> bySeedKey = Map.ofEntries(
+                Map.entry("item-paneer", seededDishImage("paneer-tikka")),
+                Map.entry("item-murgh", seededDishImage("tandoori-chicken")),
+                Map.entry("item-omelette", seededDishImage("masala-omelette")),
+                Map.entry("item-dal", seededDishImage("dal-makhani")),
+                Map.entry("item-biryani", seededDishImage("dum-biryani")),
+                Map.entry("item-pizza-mfh", seededDishImage("farmhouse-pizza")),
+                Map.entry("item-naan", seededDishImage("garlic-naan")),
+                Map.entry("item-lassi", seededDishImage("pistachio-lassi")),
+                Map.entry("item-fizz", seededDishImage("mint-cooler")),
+                Map.entry("item-jamun", seededDishImage("gulab-jamun")),
+                Map.entry("item-coastal-curry", seededDishImage("prawn-curry"))
+        );
+        int updated = 0;
+        for (Map.Entry<String, String> entry : bySeedKey.entrySet()) {
+            if (entry.getValue() == null || entry.getValue().isBlank()) continue;
+            var itemOpt = menuItemRepo.findById(id(entry.getKey()));
+            if (itemOpt.isEmpty()) continue;
+            MenuItem item = itemOpt.get();
+            if (item.getImageUrl() != null && !item.getImageUrl().isBlank()) continue;
+            item.setImageUrl(entry.getValue());
+            item.touch();
+            menuItemRepo.save(item);
+            updated++;
+        }
+        if (updated > 0) {
+            log.info("Seeded imageUrl on {} menu items", updated);
+        }
+    }
+
     private MenuItem createMenuItem(
             String keyId,
             String tenantId,
@@ -1430,7 +1492,8 @@ public class DataSeeder implements CommandLineRunner {
             int prepMins,
             List<MenuItem.MenuVariant> variants,
             List<MenuItem.MenuModifier> modifiers,
-            List<MenuItem.AddonGroup> addonGroups) {
+            List<MenuItem.AddonGroup> addonGroups,
+            String imageUrl) {
         MenuItem mi = new MenuItem();
         mi.setId(id(keyId));
         mi.setTenantId(tenantId);
@@ -1449,6 +1512,7 @@ public class DataSeeder implements CommandLineRunner {
         mi.setVariants(variants);
         mi.setModifiers(modifiers);
         mi.setAddonGroups(addonGroups);
+        mi.setImageUrl(imageUrl);
         return menuItemRepo.save(mi);
     }
 

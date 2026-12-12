@@ -240,6 +240,36 @@ public class TableSeatService {
         return tableRepo.save(table);
     }
 
+    public Map<String, Object> resolvePublicTableQr(String tableId) {
+        DiningTable table = tableRepo.findById(tableId)
+                .orElseThrow(() -> ApiException.notFound("TABLE_NOT_FOUND", "Table QR is invalid or expired."));
+        Tenant tenant = tenantRepo.findById(table.getTenantId())
+                .orElseThrow(() -> ApiException.notFound("RESTAURANT_NOT_FOUND", "Restaurant not found."));
+        if ("SUSPENDED".equals(tenant.getStatus())) {
+            throw ApiException.forbidden("RESTAURANT_UNAVAILABLE", "Restaurant is currently unavailable.");
+        }
+        Branch branch = branchRepo.findByIdAndTenantId(table.getBranchId(), table.getTenantId())
+                .orElseThrow(() -> ApiException.notFound("BRANCH_NOT_FOUND", "Branch not found."));
+
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("tenantId", tenant.getId());
+        m.put("tenantName", tenant.getName());
+        m.put("slug", tenant.getSlug());
+        m.put("branchId", branch.getId());
+        m.put("branchName", branch.getName());
+        m.put("address", branch.getAddress());
+        m.put("businessHours", branch.getBusinessHours());
+        m.put("currency", "INR");
+        m.put("deliveryEnabled", branch.isDeliveryEnabled());
+        m.put("pickupEnabled", branch.isPickupEnabled());
+        m.put("tableId", table.getId());
+        m.put("tableNumber", table.getTableNumber());
+        m.put("sectionName", table.getSectionName());
+        m.put("capacity", table.getCapacity());
+        m.put("status", table.getStatus());
+        return m;
+    }
+
     public Map<String, Object> getPublicTableAvailability(String slug, String branchId) {
         Tenant tenant = tenantRepo.findBySlug(slug)
                 .orElseThrow(() -> ApiException.notFound("RESTAURANT_NOT_FOUND", "Restaurant not found."));

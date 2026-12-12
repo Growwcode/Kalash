@@ -68,7 +68,14 @@ export function WaiterOrdersBoard({
                   await onReload();
                 }}>Send Draft</button>
               )}
-              {!['BILLED', 'PAID', 'CANCELLED'].includes(o.status) && (
+              {o.status === 'PENDING_WAITER' && (
+                <button type="button" className="k-btn k-btn-sm k-btn-primary" onClick={async () => {
+                  await api.post(`/api/v1/orders/${o.id}/accept-to-kitchen`);
+                  pushToast(`Order ${o.orderNumber} confirmed — sent to kitchen`, 'success');
+                  await onReload();
+                }}>Confirm → Kitchen</button>
+              )}
+              {!['BILLED', 'PAID', 'CANCELLED', 'PENDING_WAITER'].includes(o.status) && (
                 <button type="button" className="k-btn k-btn-sm" onClick={() => onAddItems(o)}>
                   + Add Items
                 </button>

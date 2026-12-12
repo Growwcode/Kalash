@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Edit3, FolderPlus, Plus, Search, Star, Trash2 } from 'lucide-react';
+import { Edit3, FolderPlus, ImagePlus, Plus, Search, Star, Trash2 } from 'lucide-react';
 import type { KalasApiClient } from './core/api';
 import type { MenuAddonGroupDto, MenuCategoryDto, MenuItemDto } from './core/contracts';
 import { formatMoneyMinor } from './core/permissions';
@@ -33,6 +33,7 @@ interface ItemFormState {
   name: string;
   shortCode: string;
   description: string;
+  imageUrl: string;
   dineInRupees: string;
   takeawayRupees: string;
   deliveryRupees: string;
@@ -63,6 +64,7 @@ function makeEmptyForm(defaultCatId: string): ItemFormState {
     name: '',
     shortCode: '',
     description: '',
+    imageUrl: '',
     dineInRupees: '150',
     takeawayRupees: '',
     deliveryRupees: '',
@@ -112,6 +114,7 @@ function itemToForm(item: MenuItemDto): ItemFormState {
     name: item.name,
     shortCode: item.shortCode ?? '',
     description: item.description ?? '',
+    imageUrl: item.imageUrl ?? '',
     dineInRupees: toRupeesString(item.basePriceMinor),
     takeawayRupees: toRupeesString(item.takeawayPriceMinor),
     deliveryRupees: toRupeesString(item.deliveryPriceMinor),
@@ -147,6 +150,7 @@ export function MenuManagementSection({
   const [inlinePriceRupees, setInlinePriceRupees] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<ItemFormState>(() => makeEmptyForm(categories[0]?.id ?? ''));
+  const [uploadingImage, setUploadingImage] = useState(false);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -215,6 +219,22 @@ export function MenuManagementSection({
     await onReload();
   };
 
+  const handleImageUpload = async (file: File | null) => {
+    if (!file) return;
+    setUploadingImage(true);
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      const res = await api.uploadFormData<{ imageUrl: string }>('/api/v1/media/menu-image', body);
+      setForm((prev) => ({ ...prev, imageUrl: res.imageUrl }));
+      pushToast('Dish image uploaded', 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Image upload failed', 'error');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
   const handleSaveItem = async (e: React.FormEvent) => {
     e.preventDefault();
     const basePriceMinor = toMinor(form.dineInRupees, 0);
@@ -223,6 +243,7 @@ export function MenuManagementSection({
       name: form.name.trim(),
       shortCode: form.shortCode.trim().toUpperCase(),
       description: form.description.trim(),
+      imageUrl: form.imageUrl.trim(),
       basePriceMinor,
       takeawayPriceMinor: form.takeawayRupees.trim() ? toMinor(form.takeawayRupees) : basePriceMinor,
       deliveryPriceMinor: form.deliveryRupees.trim() ? toMinor(form.deliveryRupees) : basePriceMinor,
@@ -320,6 +341,57 @@ export function MenuManagementSection({
               <div className="k-field">
                 <label className="k-label">Description (Optional)</label>
                 <input className="k-input" placeholder="Short dish description for menu & customer portal" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+              </div>
+
+              <div className="k-field">
+                <label className="k-label">Dish Image</label>
+                <div className="k-row" style={{ alignItems: 'flex-start' }}>
+                  <div
+                    style={{
+                      width: 96,
+                      height: 96,
+                      borderRadius: 12,
+                      overflow: 'hidden',
+                      background: 'var(--surface-muted)',
+                      border: '1px solid var(--border)',
+                      display: 'grid',
+                      placeItems: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {form.imageUrl ? (
+                      <img src={form.imageUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : (
+                      <ImagePlus size={28} color="#9ca3af" />
+                    )}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 180 }}>
+                    <input
+                      className="k-input"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      disabled={uploadingImage}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] ?? null;
+                        void handleImageUpload(file);
+                        e.target.value = '';
+                      }}
+                    />
+                    <div className="k-muted" style={{ marginTop: 6 }}>
+                      {uploadingImage ? 'Uploading…' : 'JPG / PNG / WEBP / GIF up to 5 MB. Shown on customer menu.'}
+                    </div>
+                    {form.imageUrl && (
+                      <button
+                        type="button"
+                        className="k-btn k-btn-sm"
+                        style={{ marginTop: 8 }}
+                        onClick={() => setForm({ ...form, imageUrl: '' })}
+                      >
+                        Remove image
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
 
               <div className="k-grid k-grid-3">
@@ -690,6 +762,7 @@ export function MenuManagementSection({
           <thead>
             <tr>
               <th>Type</th>
+              <th>Image</th>
               <th>Code</th>
               <th>Item Name</th>
               <th>Category</th>
@@ -712,6 +785,17 @@ export function MenuManagementSection({
                       className={`k-diet-dot ${diet === 'NON_VEG' ? 'non-veg' : diet === 'EGG' ? 'egg' : ''}`}
                       title={diet}
                     />
+                  </td>
+                  <td>
+                    {m.imageUrl ? (
+                      <img
+                        src={m.imageUrl}
+                        alt=""
+                        style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 8, display: 'block' }}
+                      />
+                    ) : (
+                      <span className="k-muted">—</span>
+                    )}
                   </td>
                   <td className="k-mono">{m.shortCode || '-'}</td>
                   <td>

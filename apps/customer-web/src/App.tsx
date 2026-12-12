@@ -1,23 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  Award,
-  Clock,
-  CreditCard,
-  History,
-  MapPin,
-  MessageSquare,
-  ShoppingBag,
-  Store,
-  User,
-  Utensils,
-  UtensilsCrossed,
-} from 'lucide-react';
-import { AppShell, LoginView, Modal, useAuth, usePanelRoute, useToast } from './core/ui';
+import { useAuth, usePanelRoute, useToast } from './core/ui';
 import { createIdempotencyKey } from './core/permissions';
 import { VariationAddonModal, getChannelBasePriceMinor, type CustomerSelectedLine } from './VariationAddonModal';
 import { CustomerAuthGate } from './components/CustomerAuthGate';
+import { CustomerShell } from './components/CustomerShell';
 import type {
-  BranchDto,
   CartQuoteResponse,
   CustomerProfileDto,
   FloorSectionDto,
@@ -28,57 +15,48 @@ import type {
   PublicRestaurantDto,
   PublicTableAvailabilityDto,
 } from './core/contracts';
-import { DiscoverPage } from './pages/DiscoverPage';
-import { RestaurantProfilePage } from './pages/RestaurantProfilePage';
+import { HomePage } from './pages/HomePage';
+import { TableQrScanPage } from './pages/TableQrScanPage';
 import { TablesBookingPage } from './pages/TablesBookingPage';
 import { MenuPage } from './pages/MenuPage';
 import { CartPage, type CartEntry } from './pages/CartPage';
 import { CheckoutPage } from './pages/CheckoutPage';
 import { OrderTrackingPage } from './pages/OrderTrackingPage';
-import { OrderHistoryPage } from './pages/OrderHistoryPage';
-import { LoyaltyPage } from './pages/LoyaltyPage';
-import { FeedbackPage } from './pages/FeedbackPage';
-import { PreferencesPage } from './pages/PreferencesPage';
 
-const ROUTES = [
-  'discover',
-  'profile',
-  'tables',
-  'menu',
-  'cart',
-  'checkout',
-  'tracking',
-  'history',
-  'loyalty',
-  'feedback',
-  'preferences',
-] as const;
+const ROUTES = ['home', 'tables', 'menu', 'cart', 'checkout', 'tracking'] as const;
+const QR_TABLE_STORAGE_KEY = 'kalas:customer:qrTableId';
 
 type CustomerRoute = (typeof ROUTES)[number];
 
-const NAV: { id: CustomerRoute; label: string; icon: React.ReactNode }[] = [
-  { id: 'discover', label: 'Restaurant Discovery', icon: <Store size={16} /> },
-  { id: 'profile', label: 'Restaurant Profile', icon: <MapPin size={16} /> },
-  { id: 'tables', label: 'Tables & Booking', icon: <Utensils size={16} /> },
-  { id: 'menu', label: 'Menu', icon: <UtensilsCrossed size={16} /> },
-  { id: 'cart', label: 'Cart', icon: <ShoppingBag size={16} /> },
-  { id: 'checkout', label: 'Checkout', icon: <CreditCard size={16} /> },
-  { id: 'tracking', label: 'Order Tracking', icon: <Clock size={16} /> },
-  { id: 'history', label: 'Order History', icon: <History size={16} /> },
-  { id: 'loyalty', label: 'Loyalty & Offers', icon: <Award size={16} /> },
-  { id: 'feedback', label: 'Feedback', icon: <MessageSquare size={16} /> },
-  { id: 'preferences', label: 'Profile & Preferences', icon: <User size={16} /> },
-];
+type PublicTableQrDto = PublicRestaurantDto & {
+  tableId: string;
+  tableNumber: string;
+  sectionName?: string;
+  capacity?: number;
+  status?: string;
+};
+
+const SECTION_TITLE: Partial<Record<CustomerRoute, string>> = {
+  menu: 'Menu',
+  cart: 'Cart',
+  checkout: 'Checkout',
+  tables: 'Tables',
+  tracking: 'Order Tracking',
+};
+
+function readQrTableIdFromLocation(): string {
+  if (typeof window === 'undefined') return '';
+  const params = new URLSearchParams(window.location.search);
+  return (params.get('table') || params.get('tableId') || '').trim();
+}
 
 export default function App() {
-  const { api, user, loading, registerCustomer, logout } = useAuth();
+  const { api, user, loading, registerCustomer } = useAuth();
   const { pushToast } = useToast();
-  const [section, setSection] = usePanelRoute(ROUTES, 'discover');
-  const [guestMode, setGuestMode] = useState(false);
+  const [section, setSection] = usePanelRoute(ROUTES, 'home');
+  const [guestMode, setGuestMode] = useState(() => Boolean(readQrTableIdFromLocation() || sessionStorage.getItem(QR_TABLE_STORAGE_KEY)));
 
-  const [restaurants, setRestaurants] = useState<PublicRestaurantDto[]>([]);
   const [selectedRestaurant, setSelectedRestaurant] = useState<PublicRestaurantDto | null>(null);
-  const [branches, setBranches] = useState<BranchDto[]>([]);
   const [sections, setSections] = useState<FloorSectionDto[]>([]);
   const [publicTables, setPublicTables] = useState<PublicTableAvailabilityDto[]>([]);
   const [categories, setCategories] = useState<MenuCategoryDto[]>([]);
@@ -89,20 +67,85 @@ export default function App() {
   const [orderType, setOrderType] = useState<OrderType>('ONLINE_PICKUP');
   const [selectedTableId, setSelectedTableId] = useState('');
   const [selectedChairNumbers, setSelectedChairNumbers] = useState<number[]>([]);
+  const [qrTableNumber, setQrTableNumber] = useState('');
+  const [qrBound, setQrBound] = useState(false);
+  const [qrResolving, setQrResolving] = useState(() => Boolean(readQrTableIdFromLocation() || sessionStorage.getItem(QR_TABLE_STORAGE_KEY)));
   const [bookedTable, setBookedTable] = useState<{ tableNumber: string; reservationTime: string; guestCount: number } | null>(null);
   const [couponCode, setCouponCode] = useState('');
   const [redeemPoints, setRedeemPoints] = useState(0);
   const [quote, setQuote] = useState<CartQuoteResponse | null>(null);
 
   const [trackedOrder, setTrackedOrder] = useState<OrderDto | null>(null);
-  const [myOrders, setMyOrders] = useState<OrderDto[]>([]);
   const [loyalty, setLoyalty] = useState<CustomerProfileDto | null>(null);
-  const [loginModalOpen, setLoginModalOpen] = useState(false);
+
+  const bindTableFromQr = useCallback(async (tableId: string) => {
+    if (!tableId) return;
+    setQrResolving(true);
+    try {
+      const resolved = await api.get<PublicTableQrDto>(`/api/v1/public/table-qr/${encodeURIComponent(tableId)}`);
+      const restaurant: PublicRestaurantDto = {
+        tenantId: resolved.tenantId,
+        tenantName: resolved.tenantName,
+        slug: resolved.slug,
+        branchId: resolved.branchId,
+        branchName: resolved.branchName,
+        address: resolved.address,
+        businessHours: resolved.businessHours,
+        currency: resolved.currency,
+        deliveryEnabled: resolved.deliveryEnabled,
+        pickupEnabled: resolved.pickupEnabled,
+      };
+      setSelectedRestaurant(restaurant);
+      setSelectedTableId(resolved.tableId);
+      setSelectedChairNumbers([]);
+      setQrTableNumber(resolved.tableNumber);
+      setOrderType('DINE_IN');
+      setGuestMode(true);
+      setQrBound(true);
+      sessionStorage.setItem(QR_TABLE_STORAGE_KEY, resolved.tableId);
+      setSection('home');
+      pushToast(`Seated at Table ${resolved.tableNumber}. Call Waiter will notify staff for this table.`, 'success');
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        url.searchParams.set('table', resolved.tableId);
+        window.history.replaceState(null, '', `/${url.pathname.replace(/^\/+|\/+$/g, '') || 'home'}?${url.searchParams.toString()}`);
+      }
+    } catch (err) {
+      setQrBound(false);
+      setSelectedTableId('');
+      setQrTableNumber('');
+      sessionStorage.removeItem(QR_TABLE_STORAGE_KEY);
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('table');
+        url.searchParams.delete('tableId');
+        const path = `/${url.pathname.replace(/^\/+|\/+$/g, '') || 'home'}`;
+        const qs = url.searchParams.toString();
+        window.history.replaceState(null, '', qs ? `${path}?${qs}` : path);
+      }
+      pushToast(err instanceof Error ? err.message : 'Invalid table QR code', 'error');
+      throw err;
+    } finally {
+      setQrResolving(false);
+    }
+  }, [api, pushToast, setSection]);
+
+  useEffect(() => {
+    const fromUrl = readQrTableIdFromLocation();
+    const fromStore = sessionStorage.getItem(QR_TABLE_STORAGE_KEY) || '';
+    const tableId = fromUrl || fromStore;
+    if (tableId && !qrBound) {
+      void bindTableFromQr(tableId).catch(() => undefined);
+    } else if (!tableId) {
+      setQrResolving(false);
+    }
+    // Only auto-bind once from URL/storage when landing; scanner calls bind directly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const loadDiscovery = useCallback(async () => {
     try {
       const list = await api.get<PublicRestaurantDto[]>('/api/v1/public/restaurants');
-      setRestaurants(list);
       if (list.length > 0 && !selectedRestaurant) {
         setSelectedRestaurant(list[0]);
       }
@@ -127,11 +170,9 @@ export default function App() {
   const loadRestaurantMenu = useCallback(async (rest: PublicRestaurantDto) => {
     try {
       const data = await api.get<{
-        branches: BranchDto[];
         categories: MenuCategoryDto[];
         items: MenuItemDto[];
       }>(`/api/v1/public/restaurants/${rest.slug}/menu?branchId=${rest.branchId}`);
-      setBranches(data.branches);
       setCategories(data.categories);
       setMenuItems(data.items);
       await loadRestaurantTables(rest);
@@ -142,7 +183,6 @@ export default function App() {
 
   const loadCustomerAccountData = useCallback(async () => {
     if (!user) {
-      setMyOrders([]);
       setLoyalty(null);
       return;
     }
@@ -151,7 +191,6 @@ export default function App() {
         api.get<OrderDto[]>('/api/v1/customer/orders'),
         api.get<CustomerProfileDto>('/api/v1/customer/loyalty'),
       ]);
-      setMyOrders(ords);
       setLoyalty(loy);
       if (!trackedOrder && ords.length > 0) setTrackedOrder(ords[0]);
     } catch {
@@ -264,11 +303,20 @@ export default function App() {
         createIdempotencyKey('cust-ord')
       );
       setCart([]);
-      setSelectedTableId('');
-      setSelectedChairNumbers([]);
+      // Keep QR-bound table so Call Waiter still routes to the same seat.
+      if (!qrBound) {
+        setSelectedTableId('');
+        setSelectedChairNumbers([]);
+        setQrTableNumber('');
+      }
       setTrackedOrder(order);
       setSection('tracking');
-      pushToast(`Order ${order.orderNumber} placed!`, 'success');
+      pushToast(
+        order.status === 'PENDING_WAITER'
+          ? `Order ${order.orderNumber} sent — waiting for waiter confirmation before kitchen.`
+          : `Order ${order.orderNumber} placed!`,
+        'success'
+      );
       await Promise.all([loadCustomerAccountData(), loadRestaurantTables(selectedRestaurant)]);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Checkout failed', 'error');
@@ -276,13 +324,20 @@ export default function App() {
   };
 
   const selectedTableObj = publicTables.find((t) => t.id === selectedTableId) ?? null;
-  const selectedSeatLabel = selectedTableObj
+  const tableNumberLabel = selectedTableObj?.tableNumber || qrTableNumber;
+  const selectedSeatLabel = selectedTableId && tableNumberLabel
     ? selectedChairNumbers.length > 0
-      ? `Table ${selectedTableObj.tableNumber} (${selectedChairNumbers.map((c) => `C${c}`).join(', ')})`
-      : `Table ${selectedTableObj.tableNumber} (Full Table)`
+      ? `Table ${tableNumberLabel} (${selectedChairNumbers.map((c) => `C${c}`).join(', ')})`
+      : `Table ${tableNumberLabel}`
     : '';
 
   if (loading) return <div style={{ padding: 40 }}>Loading Customer Portal...</div>;
+
+  // First step: guest must open via table QR (phone camera / Lens) before using the site.
+  if (!qrBound) {
+    return <TableQrScanPage resolving={qrResolving} />;
+  }
+
   if (!user && !guestMode) {
     return (
       <CustomerAuthGate
@@ -294,58 +349,90 @@ export default function App() {
     );
   }
 
-  return (
-    <AppShell
-      brandTitle="Kalas Dining"
-      brandSubtitle="Customer Portal"
-      navItems={NAV.map((n) => ({
-        ...n,
-        badge: n.id === 'cart' ? cart.reduce((a, b) => a + b.quantity, 0) : undefined,
-      }))}
-      activeSection={section}
-      onSelectSection={(id) => setSection(id as CustomerRoute)}
-      showBranchSelector={false}
-      topbarExtra={
-        <div className="k-row">
-          {selectedRestaurant && (
-            <span className="k-badge k-badge-info">
-              {selectedRestaurant.tenantName} · {selectedRestaurant.branchName}
-            </span>
-          )}
-          {user ? (
-            <button type="button" className="k-btn k-btn-sm" onClick={() => void logout()}>
-              {user.fullName} (Sign Out)
-            </button>
-          ) : (
-            <button type="button" className="k-btn k-btn-sm k-btn-primary" onClick={() => setLoginModalOpen(true)}>
-              Sign In / Loyalty
-            </button>
-          )}
-        </div>
-      }
-    >
-      {section === 'discover' && (
-        <DiscoverPage
-          restaurants={restaurants}
-          onBrowseMenu={(r) => {
-            setSelectedRestaurant(r);
-            setCart([]);
-            setSection('menu');
-          }}
-        />
-      )}
-      {section === 'profile' && (
-        <RestaurantProfilePage
+  const cartCount = cart.reduce((a, b) => a + b.quantity, 0);
+
+  if (section === 'home') {
+    return (
+      <HomePage
+        restaurantName={selectedRestaurant?.tenantName}
+        businessHours={selectedRestaurant?.businessHours}
+        seatLabel={selectedSeatLabel || undefined}
+        popularItems={menuItems.filter((m) => m.favorite && m.available).slice(0, 3)}
+        cartCount={cartCount}
+        onOpenMenu={() => setSection('menu')}
+        onOpenCart={() => setSection('cart')}
+        onOpenItem={(item) => {
+          setSection('menu');
+          addToCart(item);
+        }}
+        onCallWaiter={async () => {
+          if (!selectedRestaurant) {
+            pushToast('Select a restaurant before calling a waiter.', 'error');
+            return;
+          }
+          if (!selectedTableId) {
+            pushToast('Scan the QR code on your table first.', 'error');
+            return;
+          }
+          try {
+            const endpoint = user ? '/api/v1/customer/waiter-calls' : '/api/v1/customer/waiter-calls/guest';
+            const callLabel = tableNumberLabel ? `Table ${tableNumberLabel}` : selectedSeatLabel || 'A table';
+            await api.post(endpoint, {
+              tenantId: selectedRestaurant.tenantId,
+              branchId: selectedRestaurant.branchId,
+              tableId: selectedTableId,
+              chairNumbers: selectedChairNumbers,
+              customerName: user?.fullName ?? 'Guest',
+              reason: 'ASSISTANCE',
+              note: `${callLabel} is calling you`,
+            });
+            pushToast(`Waiter notified: ${callLabel} is calling you.`, 'success');
+          } catch (err) {
+            pushToast(err instanceof Error ? err.message : 'Could not call waiter', 'error');
+            throw err;
+          }
+        }}
+      />
+    );
+  }
+
+  if (section === 'menu') {
+    return (
+      <>
+        <MenuPage
           selectedRestaurant={selectedRestaurant}
-          branches={branches}
-          onSelectBranch={(b) => {
-            if (!selectedRestaurant) return;
-            setSelectedRestaurant({ ...selectedRestaurant, branchId: b.id, branchName: b.name, address: b.address });
-            setSection('menu');
-          }}
-          onGoDiscover={() => setSection('discover')}
+          categories={categories}
+          menuItems={menuItems}
+          orderType={orderType}
+          selectedSeatLabel={selectedSeatLabel}
+          cartCount={cartCount}
+          onBack={() => setSection('home')}
+          onChangeOrderType={setOrderType}
+          onOpenTablePicker={() => setSection('tables')}
+          onViewCart={() => setSection('cart')}
+          onAddToCart={addToCart}
         />
-      )}
+        <VariationAddonModal
+          item={customizingItem}
+          orderType={orderType}
+          onClose={() => setCustomizingItem(null)}
+          onSave={(line) => {
+            appendCartLine(line);
+            setCustomizingItem(null);
+          }}
+        />
+      </>
+    );
+  }
+
+  return (
+    <CustomerShell
+      title={SECTION_TITLE[section]}
+      cartCount={cartCount}
+      onHome={() => setSection('home')}
+      onMenu={() => setSection('menu')}
+      onCart={() => setSection('cart')}
+    >
       {section === 'tables' && (
         <TablesBookingPage
           user={user}
@@ -394,21 +481,7 @@ export default function App() {
               throw err;
             }
           }}
-          onGoDiscover={() => setSection('discover')}
-        />
-      )}
-      {section === 'menu' && (
-        <MenuPage
-          selectedRestaurant={selectedRestaurant}
-          categories={categories}
-          menuItems={menuItems}
-          orderType={orderType}
-          selectedSeatLabel={selectedSeatLabel}
-          cartCount={cart.reduce((s, c) => s + c.quantity, 0)}
-          onChangeOrderType={setOrderType}
-          onOpenTablePicker={() => setSection('tables')}
-          onViewCart={() => setSection('cart')}
-          onAddToCart={addToCart}
+          onGoDiscover={() => setSection('home')}
         />
       )}
       {section === 'cart' && (
@@ -443,50 +516,6 @@ export default function App() {
         />
       )}
       {section === 'tracking' && <OrderTrackingPage trackedOrder={trackedOrder} />}
-      {section === 'history' && (
-        <OrderHistoryPage
-          user={user}
-          myOrders={myOrders}
-          onOpenLogin={() => setLoginModalOpen(true)}
-          onTrackOrder={(o) => {
-            setTrackedOrder(o);
-            setSection('tracking');
-          }}
-        />
-      )}
-      {section === 'loyalty' && (
-        <LoyaltyPage loyalty={loyalty} onOpenLogin={() => setLoginModalOpen(true)} />
-      )}
-      {section === 'feedback' && (
-        <FeedbackPage
-          api={api}
-          user={user}
-          selectedRestaurant={selectedRestaurant}
-          onOpenLogin={() => setLoginModalOpen(true)}
-          pushToast={pushToast}
-        />
-      )}
-      {section === 'preferences' && (
-        <PreferencesPage
-          api={api}
-          user={user}
-          loyalty={loyalty}
-          onLoyaltyUpdate={setLoyalty}
-          onOpenLogin={() => setLoginModalOpen(true)}
-          pushToast={pushToast}
-        />
-      )}
-
-      <Modal open={loginModalOpen} title="Customer Sign In" onClose={() => setLoginModalOpen(false)}>
-        <LoginView
-          panelTitle="Kalas Customer Account"
-          panelDescription="Track orders, redeem loyalty points, and manage preferences"
-          demoAccounts={[{ label: 'Demo Diner (Ananya Iyer)', email: 'customer@saffron.io', password: 'Password123!' }]}
-        />
-        <div className="k-muted" style={{ marginTop: 8, textAlign: 'center' }}>
-          Or close this dialog to continue with Guest Checkout.
-        </div>
-      </Modal>
 
       <VariationAddonModal
         item={customizingItem}
@@ -497,6 +526,6 @@ export default function App() {
           setCustomizingItem(null);
         }}
       />
-    </AppShell>
+    </CustomerShell>
   );
 }

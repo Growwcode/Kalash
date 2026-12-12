@@ -28,6 +28,7 @@ export type OrderType = 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY' | 'ONLINE_PICKUP';
 export type OrderStatus =
   | 'DRAFT'
   | 'HOLD'
+  | 'PENDING_WAITER'
   | 'CONFIRMED'
   | 'IN_KITCHEN'
   | 'READY'
@@ -36,6 +37,23 @@ export type OrderStatus =
   | 'BILLED'
   | 'PAID'
   | 'CANCELLED';
+
+export type WaiterCallDto = {
+  id: string;
+  tenantId: string;
+  branchId: string;
+  tableId?: string | null;
+  tableNumber?: string | null;
+  seatLabel?: string | null;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  reason?: string | null;
+  note?: string | null;
+  status: 'OPEN' | 'ACKNOWLEDGED' | 'CLOSED' | string;
+  acknowledgedByName?: string | null;
+  acknowledgedAt?: string | null;
+  createdAt: string;
+};
 
 export type KitchenTicketStatus = 'PENDING' | 'IN_PROGRESS' | 'READY' | 'COMPLETED' | 'RECALLED';
 export type KitchenItemStatus = 'PENDING' | 'IN_PROGRESS' | 'READY';

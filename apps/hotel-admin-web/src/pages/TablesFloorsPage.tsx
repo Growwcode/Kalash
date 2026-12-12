@@ -1,8 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Armchair, ArrowLeft, ArrowRight, Layers, MapPin, Plus, Users } from 'lucide-react';
+import { Armchair, ArrowLeft, ArrowRight, Layers, MapPin, Plus, QrCode, Users } from 'lucide-react';
 import { EmptyState, Modal, PageHeader, StatusBadge } from '../core/ui';
 import type { KalasApiClient } from '../core/api';
 import type { DiningTableDto, FloorSectionDto } from '../core/contracts';
+
+function customerPortalBase(): string {
+  const fromEnv = (import.meta.env.VITE_CUSTOMER_PORTAL_URL as string | undefined)?.trim();
+  return (fromEnv || 'http://localhost:5177').replace(/\/$/, '');
+}
+
+function tableQrUrl(tableId: string): string {
+  return `${customerPortalBase()}/home?table=${encodeURIComponent(tableId)}`;
+}
 
 interface VisualTheme {
   tableFill: string;
@@ -254,6 +263,7 @@ export function TablesFloorsPage({
   const [newTable, setNewTable] = useState({ sectionId: '', tableNumber: '', capacity: 4 });
   const [savingArea, setSavingArea] = useState(false);
   const [savingTable, setSavingTable] = useState(false);
+  const [qrTable, setQrTable] = useState<DiningTableDto | null>(null);
 
   const areaStats = useMemo(() => {
     const map = new Map<string, { tables: DiningTableDto[]; chairs: number; available: number; busy: number }>();
@@ -472,10 +482,66 @@ export function TablesFloorsPage({
                       Reserved: {t.reservationName} {t.reservationTime ? `(${t.reservationTime})` : ''}
                     </div>
                   ) : null}
+                  <button
+                    type="button"
+                    className="k-btn k-btn-sm"
+                    style={{ marginTop: 10, width: '100%' }}
+                    onClick={() => setQrTable(t)}
+                  >
+                    <QrCode size={14} /> Table QR
+                  </button>
                 </div>
               ))}
             </div>
           )}
+
+          <Modal
+            open={Boolean(qrTable)}
+            title={qrTable ? `Table ${qrTable.tableNumber} QR` : 'Table QR'}
+            onClose={() => setQrTable(null)}
+          >
+            {qrTable && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', textAlign: 'center' }}>
+                <p className="k-muted" style={{ margin: 0, fontSize: 13.5 }}>
+                  Print this QR and place it on the table. When a guest scans it, Call Waiter sends
+                  {' '}<strong>Table {qrTable.tableNumber}</strong> to the waiter panel.
+                </p>
+                <img
+                  src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(tableQrUrl(qrTable.id))}`}
+                  alt={`QR for Table ${qrTable.tableNumber}`}
+                  width={220}
+                  height={220}
+                  style={{ borderRadius: 12, border: '1px solid var(--border)', background: '#fff' }}
+                />
+                <div className="k-mono" style={{ fontSize: 12, wordBreak: 'break-all', padding: 10, background: '#f3f4f6', borderRadius: 8, width: '100%' }}>
+                  {tableQrUrl(qrTable.id)}
+                </div>
+                <div className="k-row" style={{ gap: 8 }}>
+                  <button
+                    type="button"
+                    className="k-btn k-btn-primary"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(tableQrUrl(qrTable.id));
+                        pushToast('QR link copied', 'success');
+                      } catch {
+                        pushToast('Unable to copy link', 'error');
+                      }
+                    }}
+                  >
+                    Copy link
+                  </button>
+                  <button
+                    type="button"
+                    className="k-btn"
+                    onClick={() => window.open(tableQrUrl(qrTable.id), '_blank', 'noopener,noreferrer')}
+                  >
+                    Open guest link
+                  </button>
+                </div>
+              </div>
+            )}
+          </Modal>
         </>
       ) : (
         <>

@@ -33,6 +33,7 @@ export function LiveOrdersPage({
 
   const readyCount = useMemo(() => orders.filter((o) => o.status === 'READY').length, [orders]);
   const billReqCount = useMemo(() => orders.filter((o) => o.status === 'BILL_REQUESTED').length, [orders]);
+  const pendingWaiterCount = useMemo(() => orders.filter((o) => o.status === 'PENDING_WAITER').length, [orders]);
   const inKitchenCount = useMemo(() => orders.filter((o) => ['CONFIRMED', 'IN_KITCHEN'].includes(o.status)).length, [orders]);
 
   const sourceList = useMemo(() => {
@@ -80,8 +81,8 @@ export function LiveOrdersPage({
       />
 
       <div className="k-grid k-grid-4" style={{ marginBottom: 16 }}>
-        <StatCard label="Active Orders" value={orders.length} tone="info" />
-        <StatCard label="In Kitchen" value={inKitchenCount} tone="warning" />
+        <StatCard label="Awaiting Confirm" value={pendingWaiterCount} tone="warning" />
+        <StatCard label="In Kitchen" value={inKitchenCount} tone="info" />
         <StatCard label="Ready to Serve" value={readyCount} tone="success" />
         <StatCard label="Bill Requested" value={billReqCount} />
       </div>
@@ -136,6 +137,27 @@ export function LiveOrdersPage({
                         <button type="button" className="k-btn k-btn-sm" onClick={() => setDetailOrder(o)}>
                           <Eye size={13} /> Details
                         </button>
+                        {o.status === 'PENDING_WAITER' && (
+                          <button
+                            type="button"
+                            className="k-btn k-btn-sm k-btn-primary"
+                            disabled={busyId === o.id}
+                            onClick={async () => {
+                              setBusyId(o.id);
+                              try {
+                                await api.post(`/api/v1/orders/${o.id}/accept-to-kitchen`);
+                                pushToast(`Order ${o.orderNumber} sent to kitchen`, 'success');
+                                await onReload();
+                              } catch (err) {
+                                pushToast(err instanceof Error ? err.message : 'Unable to confirm order', 'error');
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
+                          >
+                            Confirm → Kitchen
+                          </button>
+                        )}
                         {['CONFIRMED', 'IN_KITCHEN'].includes(o.status) && (
                           <button
                             type="button"

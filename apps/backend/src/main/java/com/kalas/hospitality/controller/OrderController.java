@@ -4,11 +4,13 @@ import com.kalas.hospitality.common.ApiResponse;
 import com.kalas.hospitality.domain.ApprovalRequest;
 import com.kalas.hospitality.domain.DiningTable;
 import com.kalas.hospitality.domain.Order;
+import com.kalas.hospitality.domain.WaiterCall;
 import com.kalas.hospitality.security.TenantAccessGuard;
 import com.kalas.hospitality.security.TenantPrincipal;
 import com.kalas.hospitality.service.IdempotencyService;
 import com.kalas.hospitality.service.MenuTableService;
 import com.kalas.hospitality.service.OrderService;
+import com.kalas.hospitality.service.WaiterCallService;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -18,16 +20,19 @@ import java.util.List;
 public class OrderController {
     private final OrderService orderService;
     private final MenuTableService menuTableService;
+    private final WaiterCallService waiterCallService;
     private final IdempotencyService idempotencyService;
     private final TenantAccessGuard guard;
 
     public OrderController(
             OrderService orderService,
             MenuTableService menuTableService,
+            WaiterCallService waiterCallService,
             IdempotencyService idempotencyService,
             TenantAccessGuard guard) {
         this.orderService = orderService;
         this.menuTableService = menuTableService;
+        this.waiterCallService = waiterCallService;
         this.idempotencyService = idempotencyService;
         this.guard = guard;
     }
@@ -91,6 +96,12 @@ public class OrderController {
         return ApiResponse.ok(orderService.confirmDraft(actor, orderId));
     }
 
+    @PostMapping("/orders/{orderId}/accept-to-kitchen")
+    public ApiResponse<Order> acceptToKitchen(@PathVariable String orderId) {
+        TenantPrincipal actor = guard.requireAnyTenantPermission("orders.create", "orders.update_status");
+        return ApiResponse.ok(orderService.acceptPendingOrder(actor, orderId));
+    }
+
     @PostMapping("/orders/{orderId}/items")
     public ApiResponse<Order> addItems(
             @PathVariable String orderId,
@@ -128,7 +139,7 @@ public class OrderController {
         TenantPrincipal actor = guard.requireTenantPermission("orders.read_branch");
         String bId = guard.resolveBranchId(actor, branchId);
         return ApiResponse.ok(orderService.listOrders(actor, bId, false,
-                List.of("DRAFT", "HOLD", "CONFIRMED", "IN_KITCHEN", "READY", "SERVED", "BILL_REQUESTED", "BILLED")));
+                List.of("DRAFT", "HOLD", "PENDING_WAITER", "CONFIRMED", "IN_KITCHEN", "READY", "SERVED", "BILL_REQUESTED", "BILLED")));
     }
 
     @GetMapping("/orders")
@@ -186,5 +197,20 @@ public class OrderController {
         TenantPrincipal actor = guard.requireTenantPermission("tables.read_assigned");
         String bId = guard.resolveBranchId(actor, branchId);
         return ApiResponse.ok(menuTableService.listTables(actor.tenantId(), bId));
+    }
+
+    @GetMapping("/waiter/calls")
+    public ApiResponse<List<WaiterCall>> openWaiterCalls(@RequestParam(required = false) String branchId) {
+        TenantPrincipal actor = guard.requireAnyTenantPermission(
+                "orders.read_assigned", "orders.read_branch", "orders.read_all", "tables.read_assigned");
+        String bId = guard.resolveBranchId(actor, branchId);
+        return ApiResponse.ok(waiterCallService.listOpenCalls(actor, bId));
+    }
+
+    @PostMapping("/waiter/calls/{callId}/ack")
+    public ApiResponse<WaiterCall> acknowledgeWaiterCall(@PathVariable String callId) {
+        TenantPrincipal actor = guard.requireAnyTenantPermission(
+                "orders.create", "orders.update_status", "tables.read_assigned");
+        return ApiResponse.ok(waiterCallService.acknowledge(actor, callId));
     }
 }

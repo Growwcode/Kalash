@@ -1068,10 +1068,11 @@ export function TableViewScreen({
       <Modal open={contactlessOpen} title="Contactless QR Ordering" onClose={() => setContactlessOpen(false)}>
         <div style={{ lineHeight: 1.6, fontSize: 13.5 }}>
           <p style={{ marginTop: 0 }}>
-            Customers can scan and order directly via the <strong>Customer Portal</strong> (`http://localhost:5177`), and incoming orders will automatically arrive in Live Orders & Kitchen Display.
+            Print each table QR from <strong>Hotel Admin → Tables & Floors → Table QR</strong>, place it on the table, then guests scan to open the Customer Portal seated at that table.
+            Call Waiter notifies staff with that table number.
           </p>
           <div className="k-mono" style={{ padding: 10, background: '#f3f4f6', borderRadius: 4 }}>
-            Customer Portal URL: http://localhost:5177
+            Customer Portal: http://localhost:5177/home?table=TABLE_ID
           </div>
         </div>
       </Modal>

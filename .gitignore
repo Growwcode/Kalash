@@ -9,6 +9,7 @@ target/
 .mvn/timing.properties
 !.mvn/wrapper/maven-wrapper.jar
 *.log
+uploads/
 
 # IDE / OS
 .idea/

@@ -442,6 +442,46 @@ public class OrderService {
         return savedOrder;
     }
 
+    /**
+     * Waiter/manager/owner confirms a customer order and dispatches kitchen tickets.
+     */
+    public Order acceptPendingOrder(TenantPrincipal actor, String orderId) {
+        Order order = getAuthorizedOrder(actor, orderId);
+        if (!"PENDING_WAITER".equals(order.getStatus())) {
+            throw ApiException.badRequest("ORDER_NOT_PENDING", "Only customer orders awaiting confirmation can be sent to kitchen.");
+        }
+        if (order.getTableId() != null) {
+            tableRepo.findByIdAndTenantId(order.getTableId(), actor.tenantId())
+                    .ifPresent(t -> tableSeatService.validateChairAvailability(t, order.getChairNumbers(), order.getId(), null, false));
+        }
+        order.setStatus("CONFIRMED");
+        if (order.getAssignedWaiterId() == null || order.getAssignedWaiterId().isBlank()) {
+            order.setAssignedWaiterId(actor.userId());
+            order.setAssignedWaiterName(actor.fullName());
+        }
+        order.setRevision(order.getRevision() + 1);
+        order.touch();
+        Order savedOrder = orderRepo.save(order);
+
+        if (savedOrder.getTableId() != null) {
+            tableRepo.findByIdAndTenantId(savedOrder.getTableId(), actor.tenantId())
+                    .ifPresent(t -> tableSeatService.syncTableOccupancy(actor.tenantId(), t, false));
+        }
+        dispatchKitchenTickets(savedOrder, savedOrder.getItems());
+        deductRecipeIngredients(savedOrder, savedOrder.getItems(), actor.email());
+        auditService.record(actor, actor.tenantId(), savedOrder.getBranchId(), "ORDER_ACCEPTED_TO_KITCHEN", "Order",
+                savedOrder.getId(), "Customer order confirmed and sent to kitchen", "PENDING_WAITER", "CONFIRMED");
+        outboxService.recordAndBroadcast(actor.tenantId(), savedOrder.getBranchId(), "ORDER", savedOrder.getId(), savedOrder.getRevision(),
+                "OrderAccepted", "orders",
+                Map.of(
+                        "orderNumber", savedOrder.getOrderNumber(),
+                        "status", savedOrder.getStatus(),
+                        "tableNumber", savedOrder.getTableNumber() != null ? savedOrder.getTableNumber() : "",
+                        "acceptedBy", actor.fullName() != null ? actor.fullName() : actor.userId()
+                ));
+        return savedOrder;
+    }
+
     public Order addItems(TenantPrincipal actor, String orderId, AddOrderItemsRequest req) {
         Order order = getAuthorizedOrder(actor, orderId);
         if (List.of("PAID", "CANCELLED", "BILLED").contains(order.getStatus())) {
@@ -466,11 +506,14 @@ public class OrderService {
         order.touch();
         order = orderRepo.save(order);
 
-        if (!"DRAFT".equals(order.getStatus())) {
+        if (!List.of("DRAFT", "HOLD", "PENDING_WAITER").contains(order.getStatus())) {
             dispatchKitchenTickets(order, added);
             deductRecipeIngredients(order, added, actor.email());
             outboxService.recordAndBroadcast(actor.tenantId(), order.getBranchId(), "ORDER", order.getId(), order.getRevision(), "OrderItemAdded", "orders",
                     Map.of("orderNumber", order.getOrderNumber(), "revision", order.getRevision()));
+        } else {
+            outboxService.recordAndBroadcast(actor.tenantId(), order.getBranchId(), "ORDER", order.getId(), order.getRevision(), "OrderUpdated", "orders",
+                    Map.of("orderNumber", order.getOrderNumber(), "status", order.getStatus(), "revision", order.getRevision()));
         }
         return order;
     }

@@ -16,7 +16,6 @@ public class CustomerService {
     private final MenuCategoryRepository categoryRepo;
     private final MenuItemRepository menuItemRepo;
     private final OrderRepository orderRepo;
-    private final KitchenTicketRepository ticketRepo;
     private final CustomerProfileRepository customerRepo;
     private final FeedbackRecordRepository feedbackRepo;
     private final DiningTableRepository tableRepo;
@@ -30,7 +29,6 @@ public class CustomerService {
             MenuCategoryRepository categoryRepo,
             MenuItemRepository menuItemRepo,
             OrderRepository orderRepo,
-            KitchenTicketRepository ticketRepo,
             CustomerProfileRepository customerRepo,
             FeedbackRecordRepository feedbackRepo,
             DiningTableRepository tableRepo,
@@ -42,7 +40,6 @@ public class CustomerService {
         this.categoryRepo = categoryRepo;
         this.menuItemRepo = menuItemRepo;
         this.orderRepo = orderRepo;
-        this.ticketRepo = ticketRepo;
         this.customerRepo = customerRepo;
         this.feedbackRepo = feedbackRepo;
         this.tableRepo = tableRepo;
@@ -140,6 +137,10 @@ public class CustomerService {
         return tableSeatService.getPublicTableAvailability(slug, branchId);
     }
 
+    public Map<String, Object> resolveTableQr(String tableId) {
+        return tableSeatService.resolvePublicTableQr(tableId);
+    }
+
     public DiningTable bookTable(CustomerTableBookingRequest req, TenantPrincipal customer) {
         return tableSeatService.bookFullTableForCustomer(
                 req.tenantId(),
@@ -218,7 +219,8 @@ public class CustomerService {
         order.setCustomerId(customer != null ? customer.userId() : "guest:" + UUID.randomUUID());
         order.setCustomerName(customer != null ? customer.fullName() : (req.customerName() != null ? req.customerName() : "Guest Diner"));
         order.setCustomerPhone(req.customerPhone());
-        order.setStatus("CONFIRMED");
+        // Wait for waiter/manager/owner confirmation before kitchen tickets are created.
+        order.setStatus("PENDING_WAITER");
         order.setItems(snapshots);
         order.setTotals(totals);
         order.setAppliedCoupon(req.couponCode());
@@ -231,32 +233,6 @@ public class CustomerService {
             tableSeatService.syncTableOccupancy(req.tenantId(), table, false);
         }
 
-        // Route to kitchen
-        long kSeq = ticketRepo.countByTenantIdAndBranchId(req.tenantId(), req.branchId()) + 1;
-        KitchenTicket ticket = new KitchenTicket();
-        ticket.setTenantId(req.tenantId());
-        ticket.setBranchId(req.branchId());
-        ticket.setOrderId(order.getId());
-        ticket.setOrderNumber(order.getOrderNumber());
-        ticket.setTicketNumber("KOT-" + String.format("%04d", kSeq));
-        ticket.setRevision(1);
-        ticket.setTableNumber(order.getTableNumber());
-        ticket.setOrderType(orderType);
-        ticket.setStation("MAIN_KITCHEN");
-        ticket.setStatus("PENDING");
-        ticket.setTargetPrepMinutes(18);
-        ticket.setItems(snapshots.stream().map(s -> {
-            KitchenTicket.TicketItem ti = new KitchenTicket.TicketItem();
-            ti.setLineId(s.getLineId());
-            ti.setMenuItemId(s.getMenuItemId());
-            ti.setName(s.getNameSnapshot());
-            ti.setVariantName(s.getVariantName());
-            ti.setQuantity(s.getQuantity());
-            ti.setNotes(s.getNotes());
-            return ti;
-        }).toList());
-        ticketRepo.save(ticket);
-
         if (customer != null) {
             int earnedPoints = (int) (totals.getTotalMinor() / 10_000L);
             int redeemed = req.redeemPoints() != null ? Math.max(0, req.redeemPoints()) : 0;
@@ -268,10 +244,13 @@ public class CustomerService {
             });
         }
 
-        outboxService.recordAndBroadcast(req.tenantId(), req.branchId(), "ORDER", order.getId(), 1, "OrderCreated", "orders",
-                Map.of("orderNumber", order.getOrderNumber(), "orderType", orderType));
-        outboxService.recordAndBroadcast(req.tenantId(), req.branchId(), "KITCHEN_TICKET", ticket.getId(), 1, "KitchenTicketCreated", "kitchen",
-                Map.of("ticketNumber", ticket.getTicketNumber(), "orderNumber", order.getOrderNumber()));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("orderNumber", order.getOrderNumber());
+        payload.put("orderType", orderType);
+        payload.put("status", order.getStatus());
+        payload.put("tableNumber", order.getTableNumber() != null ? order.getTableNumber() : "");
+        payload.put("sourceDeviceId", "customer-web");
+        outboxService.recordAndBroadcast(req.tenantId(), req.branchId(), "ORDER", order.getId(), 1, "OrderCreated", "orders", payload);
         return order;
     }
 

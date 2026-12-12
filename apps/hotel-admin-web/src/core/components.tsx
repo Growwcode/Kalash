@@ -48,7 +48,7 @@ export function StatusBadge({ status }: { status: string }) {
   let cls = 'k-badge-neutral';
   if (['ACTIVE', 'PAID', 'READY', 'COMPLETED', 'CAPTURED', 'OPEN', 'APPROVED', 'HEALTHY', 'UP', 'AVAILABLE', 'RECEIVED', 'RESOLVED'].includes(norm)) {
     cls = 'k-badge-success';
-  } else if (['TRIAL', 'PENDING', 'IN_PROGRESS', 'IN_KITCHEN', 'CONFIRMED', 'BILL_REQUESTED', 'OCCUPIED', 'PARTIALLY_PAID', 'REQUESTED', 'GRACE_PERIOD', 'ESCALATED', 'RESERVED'].includes(norm)) {
+  } else if (['TRIAL', 'PENDING', 'PENDING_WAITER', 'IN_PROGRESS', 'IN_KITCHEN', 'CONFIRMED', 'BILL_REQUESTED', 'OCCUPIED', 'PARTIALLY_PAID', 'REQUESTED', 'GRACE_PERIOD', 'ESCALATED', 'RESERVED', 'OPEN'].includes(norm)) {
     cls = 'k-badge-warning';
   } else if (['SUSPENDED', 'CANCELLED', 'FAILED', 'REJECTED', 'CLOSED', 'DEACTIVATED', 'OUTAGE', 'REFUNDED', 'PAST_DUE'].includes(norm)) {
     cls = 'k-badge-danger';

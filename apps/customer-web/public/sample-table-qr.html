@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kalas Sample Table QR Codes</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --red: #e31c23;
+      --ink: #111;
+      --muted: #6b7280;
+      --line: #e5e7eb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: #f6f7fb;
+      color: var(--ink);
+      padding: 28px 16px 48px;
+    }
+    .wrap { width: min(980px, 100%); margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 28px; letter-spacing: -0.03em; }
+    .sub { margin: 0 0 22px; color: var(--muted); line-height: 1.45; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 16px;
+      text-align: center;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.06);
+    }
+    .card h2 {
+      margin: 0 0 4px;
+      font-size: 20px;
+    }
+    .card p {
+      margin: 0 0 12px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .card img {
+      width: 180px;
+      height: 180px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: #fff;
+    }
+    .link {
+      display: block;
+      margin-top: 10px;
+      font-size: 11px;
+      word-break: break-all;
+      color: #374151;
+      text-decoration: none;
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      justify-content: center;
+      margin-top: 12px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      border: 0;
+      border-radius: 10px;
+      padding: 8px 12px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      color: #fff;
+      background: var(--red);
+    }
+    .btn.secondary {
+      background: #111;
+    }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .sub, .actions { display: none !important; }
+      .grid { gap: 10px; }
+      .card { break-inside: avoid; box-shadow: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Sample Table QR Codes</h1>
+    <p class="sub">
+      Saffron Heritage · Indiranagar demo tables. Print these and place them on tables,
+      or open a link / scan with the customer app camera.
+      Portal base: <strong id="portalBase"></strong>
+    </p>
+    <div class="grid" id="grid"></div>
+  </div>
+  <script>
+    // Prefer the host you opened this page with (use your Wi‑Fi IP, not localhost, on phones).
+    const portal = window.location.origin;
+    document.getElementById('portalBase').textContent = portal;
+    if (portal.includes('localhost') || portal.includes('127.0.0.1')) {
+      document.querySelector('.sub').innerHTML +=
+        '<br/><strong style="color:#b91c1c">Open this page via your Wi‑Fi IP (e.g. http://192.168.1.17:5177/sample-table-qr.html) so phone QR scans work.</strong>';
+    }
+
+    const tables = [
+      { id: '485c22e0-f5a7-3088-822e-4f7c24ee89af', number: 'T1', area: 'Main Dining' },
+      { id: 'e7905d38-27aa-34b6-bc8a-fd829e39306a', number: 'T2', area: 'Main Dining' },
+      { id: 'cd861397-b5a9-3fe0-b239-1d81e96e4617', number: 'T3', area: 'Main Dining' },
+      { id: '35068e25-b751-3039-8d70-8d89d06b341a', number: '4', area: 'Main Dining' },
+      { id: 'd05ebd87-0521-3209-bf4b-964280d64497', number: '5', area: 'Main Dining' },
+      { id: 'dd2ad3ea-0cfb-362e-a86b-4a866a53f548', number: 'P1', area: 'Patio' },
+      { id: 'b2a73db5-ed59-3071-904a-b1d1a521ee3f', number: 'P2', area: 'Patio' },
+      { id: '8843cd62-3b28-37b4-b162-167fdf4fa674', number: 'Hall 1', area: 'Banquet Hall' },
+    ];
+
+    const grid = document.getElementById('grid');
+    for (const t of tables) {
+      const url = `${portal}/home?table=${encodeURIComponent(t.id)}`;
+      const qr = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(url)}`;
+      const card = document.createElement('article');
+      card.className = 'card';
+      card.innerHTML = `
+        <h2>Table ${t.number}</h2>
+        <p>${t.area}</p>
+        <img src="${qr}" alt="QR for Table ${t.number}" width="180" height="180" />
+        <a class="link" href="${url}">${url}</a>
+        <div class="actions">
+          <a class="btn" href="${url}">Open seated</a>
+          <a class="btn secondary" href="${qr}" target="_blank" rel="noopener">QR image</a>
+        </div>
+      `;
+      grid.appendChild(card);
+    }
+  </script>
+</body>
+</html>

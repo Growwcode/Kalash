@@ -68,12 +68,15 @@ public class SecurityConfig {
                                 "/api/v1/customer/cart/quote",
                                 "/api/v1/customer/orders/guest",
                                 "/api/v1/customer/tables/book/guest",
+                                "/api/v1/customer/waiter-calls/guest",
+                                "/api/v1/customer/waiter-calls",
                                 "/api/v1/health",
                                 "/actuator/health",
                                 "/v3/api-docs/**",
                                 "/swagger-ui/**",
                                 "/swagger-ui.html",
-                                "/ws/**"
+                                "/ws/**",
+                                "/uploads/**"
                         ).permitAll()
                         .anyRequest().authenticated()
                 )
