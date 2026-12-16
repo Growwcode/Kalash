@@ -12,6 +12,7 @@ import type {
   MenuCategoryDto,
   MenuItemDto,
   OrderDto,
+  OrderItemSnapshotDto,
   OrderType,
   StaffMemberDto,
 } from './core/contracts';
@@ -77,6 +78,7 @@ export function PosBillingScreen({
   onUpdateMeta,
   onSubmitAction,
   onRemoveKotItem,
+  onRepeatSavedLine,
   onStartNewOrder,
 }: {
   categories: MenuCategoryDto[];
@@ -99,6 +101,7 @@ export function PosBillingScreen({
   onUpdateMeta: (patch: Partial<PosOrderMetaState>) => void;
   onSubmitAction: (action: PosSubmitAction) => Promise<void>;
   onRemoveKotItem?: (orderId: string, lineId: string, quantity?: number) => Promise<void>;
+  onRepeatSavedLine?: (snap: OrderItemSnapshotDto) => void;
   onStartNewOrder?: () => void;
 }) {
   const [selectedCat, setSelectedCat] = useState<string>('FAVORITES');
@@ -587,7 +590,7 @@ export function PosBillingScreen({
         </div>
 
         <div className="pp-cart-lines" ref={cartLinesRef}>
-          {editingOrder && editingOrder.items.length > 0 && cart.length > 0 && (
+          {editingOrder && editingOrder.items.length > 0 && (
             <div
               style={{
                 padding: '4px 10px',
@@ -595,12 +598,12 @@ export function PosBillingScreen({
                 fontWeight: 700,
                 textTransform: 'uppercase',
                 letterSpacing: '0.04em',
-                color: '#6b7280',
-                background: '#f3f4f6',
-                borderBottom: '1px solid #e5e7eb',
+                color: '#15803d',
+                background: '#f0fdf4',
+                borderBottom: '1px solid #bbf7d0',
               }}
             >
-              Saved in #{editingOrder.orderNumber} ({editingOrder.items.length})
+              Saved in DB · #{editingOrder.orderNumber} ({editingOrder.items.length})
             </div>
           )}
           {editingOrder && editingOrder.items.map((snap) => {
@@ -691,6 +694,15 @@ export function PosBillingScreen({
                         −
                       </button>
                       <span>{snap.quantity}</span>
+                      {onRepeatSavedLine && (
+                        <button
+                          type="button"
+                          title={`Add 1 more × ${snap.nameSnapshot}`}
+                          onClick={() => onRepeatSavedLine(snap)}
+                        >
+                          +
+                        </button>
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -703,7 +715,7 @@ export function PosBillingScreen({
             );
           })}
 
-          {editingOrder && editingOrder.items.length > 0 && cart.length > 0 && (
+          {cart.length > 0 && (
             <div
               style={{
                 padding: '4px 10px',
@@ -713,11 +725,13 @@ export function PosBillingScreen({
                 letterSpacing: '0.04em',
                 color: '#b45309',
                 background: '#fffbeb',
-                borderTop: '1px solid #fde68a',
+                borderTop: editingOrder && editingOrder.items.length > 0 ? '1px solid #fde68a' : undefined,
                 borderBottom: '1px solid #fde68a',
               }}
             >
-              New Items (Cached · Click Save to update order)
+              {editingOrder && editingOrder.items.length > 0
+                ? 'New Items (In Cache · Click Save to update order)'
+                : 'In Cache (Unsaved · Click Save to save in DB)'}
             </div>
           )}
           {cart.map((line) => (

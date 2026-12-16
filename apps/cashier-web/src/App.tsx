@@ -42,6 +42,7 @@ import type {
   MenuCategoryDto,
   MenuItemDto,
   OrderDto,
+  OrderItemSnapshotDto,
   OrderType,
   PaymentDto,
   PaymentMethod,
@@ -170,6 +171,7 @@ export default function App() {
   const [selectedChairNumbers, setSelectedChairNumbers] = useState<number[]>([]);
   const [editingOrder, setEditingOrder] = useState<OrderDto | null>(null);
   const [draftsBySlot, setDraftsBySlot] = useState<Record<string, PosSlotDraft>>({});
+  const [hydratedBranchId, setHydratedBranchId] = useState('');
 
   const currentSlotKey = buildSlotKey(orderType, selectedTableId, selectedChairNumbers, editingOrder?.id);
   const currentSlotDraft = draftsBySlot[currentSlotKey];
@@ -377,9 +379,8 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [activeBranchId, loadData, user]);
 
-  const loadedBranchRef = useRef<string>('');
-
   useEffect(() => {
+    if (!activeBranchId) return;
     const activeCtx = loadActivePosContext(activeBranchId);
     setOrderType(activeCtx?.orderType ?? 'DINE_IN');
     setSelectedTableId(activeCtx?.tableId ?? '');
@@ -387,20 +388,20 @@ export default function App() {
     setEditingOrder(null);
     pendingRestoreOrderIdRef.current = activeCtx?.editingOrderId ?? null;
     setDraftsBySlot(loadStoredDrafts(activeBranchId));
-    loadedBranchRef.current = activeBranchId;
+    setHydratedBranchId(activeBranchId);
   }, [activeBranchId]);
 
   useEffect(() => {
-    if (!activeBranchId || loadedBranchRef.current !== activeBranchId) return;
+    if (!activeBranchId || hydratedBranchId !== activeBranchId) return;
     try {
       localStorage.setItem(`kalas:cashier:drafts:${activeBranchId}`, JSON.stringify(draftsBySlot));
     } catch {
       // ignore storage quota errors
     }
-  }, [activeBranchId, draftsBySlot]);
+  }, [activeBranchId, hydratedBranchId, draftsBySlot]);
 
   useEffect(() => {
-    if (!activeBranchId || loadedBranchRef.current !== activeBranchId) return;
+    if (!activeBranchId || hydratedBranchId !== activeBranchId) return;
     if (pendingRestoreOrderIdRef.current) return;
     try {
       const activeId =
@@ -417,7 +418,7 @@ export default function App() {
     } catch {
       // ignore storage quota errors
     }
-  }, [activeBranchId, orderType, selectedTableId, selectedChairNumbers, editingOrder]);
+  }, [activeBranchId, hydratedBranchId, orderType, selectedTableId, selectedChairNumbers, editingOrder]);
 
   useRealtimeBranch({
     accessToken,
@@ -558,6 +559,71 @@ export default function App() {
       return false;
     }
     return true;
+  };
+
+  const handleRepeatSavedLine = (snap: OrderItemSnapshotDto) => {
+    if (!ensureOrderEditableForCart()) return;
+    const matchedMenu = menuItems.find((m) => m.id === snap.menuItemId);
+    const isAddonOnlySnap = snap.unitPriceMinor === 0 && Boolean(snap.variantName?.startsWith('Extra · '));
+    const baseItemName = isAddonOnlySnap
+      ? snap.variantName!.replace(/^Extra · /, '')
+      : snap.nameSnapshot;
+    const fallbackItem: MenuItemDto = matchedMenu ?? {
+      id: snap.menuItemId,
+      tenantId: editingOrder?.tenantId ?? '',
+      categoryId: '',
+      name: baseItemName,
+      description: '',
+      basePriceMinor: snap.unitPriceMinor,
+      currency: editingOrder?.totals.currency || 'INR',
+      taxRateBps: 500,
+      station: snap.station,
+      vegetarian: true,
+      available: true,
+      prepTimeMinutes: 15,
+      variants: [],
+      modifiers: [],
+    };
+    const matchedVariant = isAddonOnlySnap
+      ? undefined
+      : matchedMenu?.variants?.find((v) => v.name === snap.variantName);
+    const modifierIds = (snap.modifiers ?? []).map((m) => m.id);
+    const addonNames = (snap.modifiers ?? []).map((m) => m.name);
+    const unitPriceMinor = snap.unitPriceMinor + (snap.modifierTotalMinor ?? 0);
+    const notes = snap.notes ?? '';
+    const modKey = [...modifierIds].sort().join(',');
+
+    setCart((prev) => {
+      const idx = prev.findIndex(
+        (c) =>
+          c.menuItem.id === fallbackItem.id &&
+          Boolean(c.addonOnly) === isAddonOnlySnap &&
+          (c.variantId ?? '') === (matchedVariant?.id ?? '') &&
+          (c.variantName ?? '') === (isAddonOnlySnap ? '' : (snap.variantName ?? '')) &&
+          [...c.modifierIds].sort().join(',') === modKey &&
+          c.notes === notes
+      );
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
+        return next;
+      }
+      return [
+        ...prev,
+        {
+          id: `line-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          menuItem: fallbackItem,
+          addonOnly: isAddonOnlySnap,
+          variantId: matchedVariant?.id,
+          variantName: isAddonOnlySnap ? undefined : snap.variantName,
+          modifierIds,
+          addonNames,
+          quantity: 1,
+          unitPriceMinor,
+          notes,
+        },
+      ];
+    });
   };
 
   const handlePickItem = (item: MenuItemDto) => {
@@ -1467,6 +1533,7 @@ export default function App() {
           onUpdateMeta={(patch) => setMeta((prev) => ({ ...prev, ...patch }))}
           onSubmitAction={handlePosSubmitAction}
           onRemoveKotItem={handleRemoveKotItem}
+          onRepeatSavedLine={handleRepeatSavedLine}
           onStartNewOrder={() => resetOrderDraft('DINE_IN', '')}
         />
       )}
