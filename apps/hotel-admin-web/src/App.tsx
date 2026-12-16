@@ -3,6 +3,7 @@ import {
   Building,
   ClipboardList,
   FileBarChart,
+  Flame,
   Grid,
   HeartHandshake,
   IndianRupee,
@@ -28,6 +29,7 @@ import type {
   HotelSettingsDto,
   IngredientDto,
   InvoiceDto,
+  KitchenTicketDto,
   MenuCategoryDto,
   MenuItemDto,
   OrderDto,
@@ -45,6 +47,7 @@ import { StaffManagementPage } from './pages/StaffManagementPage';
 import { MenuManagementPage } from './pages/MenuManagementPage';
 import { TablesFloorsPage } from './pages/TablesFloorsPage';
 import { OrdersFeedPage } from './pages/OrdersFeedPage';
+import { KitchenStatusPage } from './pages/KitchenStatusPage';
 import { BillingPage } from './pages/BillingPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { SuppliersPage } from './pages/SuppliersPage';
@@ -69,6 +72,7 @@ const ROUTES = [
   'suppliers',
   'branches',
   'orders',
+  'kitchen',
   'integrations',
   'audit',
 ] as const;
@@ -89,6 +93,7 @@ const NAV: { id: HotelAdminRoute; label: string; icon: React.ReactNode }[] = [
   { id: 'suppliers', label: 'Suppliers & PO', icon: <Truck size={16} /> },
   { id: 'branches', label: 'Outlets / Branches', icon: <Building size={16} /> },
   { id: 'orders', label: 'Live Order Feed', icon: <ClipboardList size={16} /> },
+  { id: 'kitchen', label: 'Kitchen Status', icon: <Flame size={16} /> },
   { id: 'integrations', label: 'Marketplace & Sync', icon: <Plug size={16} /> },
   { id: 'audit', label: 'Audit Logs', icon: <ScrollText size={16} /> },
 ];
@@ -107,6 +112,7 @@ export default function App() {
   const [sections, setSections] = useState<FloorSectionDto[]>([]);
   const [tables, setTables] = useState<DiningTableDto[]>([]);
   const [orders, setOrders] = useState<OrderDto[]>([]);
+  const [tickets, setTickets] = useState<KitchenTicketDto[]>([]);
   const [invoices, setInvoices] = useState<InvoiceDto[]>([]);
   const [payments, setPayments] = useState<PaymentDto[]>([]);
   const [approvals, setApprovals] = useState<ApprovalRequestDto[]>([]);
@@ -154,6 +160,7 @@ export default function App() {
       api.get<StockMovementDto[]>(`/api/v1/inventory/movements${scopedQuery}`),
       api.get<RecipeDto[]>('/api/v1/inventory/recipes'),
       api.get<CashShiftDto[]>(`/api/v1/cash-shifts${scopedQuery}`),
+      api.get<KitchenTicketDto[]>(`/api/v1/kitchen/tickets?branchId=${activeBranchId}`),
     ]);
 
     const errors: string[] = [];
@@ -189,6 +196,7 @@ export default function App() {
     pick<StockMovementDto[]>(19, setStockMovements);
     pick<RecipeDto[]>(20, setRecipes);
     pick<CashShiftDto[]>(21, setCashShifts);
+    pick<KitchenTicketDto[]>(22, setTickets);
 
     if (errors.length > 0) {
       setLoadError(`${errors.length} data feed(s) failed (${errors[0]})`);
@@ -203,7 +211,7 @@ export default function App() {
   const { connected } = useRealtimeBranch({
     accessToken,
     branchId: activeBranchId || null,
-    topics: ['orders'],
+    topics: ['orders', 'kitchen'],
     onEvent: () => void loadData(),
   });
 
@@ -306,6 +314,9 @@ export default function App() {
       )}
       {section === 'orders' && (
         <OrdersFeedPage api={api} orders={orders} onReload={loadData} pushToast={pushToast} />
+      )}
+      {section === 'kitchen' && (
+        <KitchenStatusPage api={api} tickets={tickets} onReload={loadData} pushToast={pushToast} />
       )}
       {section === 'billing' && (
         <BillingPage

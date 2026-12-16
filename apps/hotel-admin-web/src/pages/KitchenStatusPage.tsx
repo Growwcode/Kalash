@@ -1,0 +1,385 @@
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import type { KalasApiClient } from '../core/api';
+import { formatElapsedSeconds } from '../core/permissions';
+import type { KitchenTicketDto } from '../core/contracts';
+
+function isTicketDelayed(kt: KitchenTicketDto, nowMs: number): boolean {
+  if (kt.status === 'COMPLETED' || kt.status === 'READY') return false;
+  return formatElapsedSeconds(kt.createdAt, nowMs).seconds > kt.targetPrepMinutes * 60;
+}
+
+function formatChannelLabel(orderType: string, tableNumber?: string | null): string {
+  if (tableNumber && tableNumber !== 'NA') return `Table ${tableNumber}`;
+  if (orderType === 'DINE_IN') return 'Dine-In (NA)';
+  if (orderType === 'DELIVERY') return 'Delivery';
+  if (orderType === 'TAKEAWAY') return 'Takeaway';
+  if (orderType === 'ONLINE_PICKUP') return 'Pickup';
+  return orderType.replace(/_/g, ' ');
+}
+
+function formatDurationCompact(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  if (safe < 3600) {
+    const mins = Math.floor(safe / 60);
+    const secs = safe % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  const hours = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  if (hours < 24) {
+    return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  }
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+}
+
+function deriveGroupStatus(groupTickets: KitchenTicketDto[]): KitchenTicketDto['status'] {
+  if (groupTickets.every((t) => t.status === 'COMPLETED')) return 'COMPLETED';
+  if (groupTickets.every((t) => t.status === 'READY' || t.status === 'COMPLETED')) return 'READY';
+  if (groupTickets.some((t) => t.status === 'IN_PROGRESS' || t.status === 'READY')) return 'IN_PROGRESS';
+  return 'PENDING';
+}
+
+function statusMeta(status: KitchenTicketDto['status']): { label: string; tone: 'pending' | 'cooking' | 'ready' | 'done' } {
+  if (status === 'IN_PROGRESS') return { label: 'In Progress', tone: 'cooking' };
+  if (status === 'READY') return { label: 'Ready', tone: 'ready' };
+  if (status === 'COMPLETED') return { label: 'Completed', tone: 'done' };
+  return { label: 'Pending', tone: 'pending' };
+}
+
+interface OrderGroup {
+  orderKey: string;
+  orderNumber: string;
+  orderType: KitchenTicketDto['orderType'];
+  tableNumber?: string | null;
+  earliestCreatedAt: string;
+  maxRevision: number;
+  tickets: KitchenTicketDto[];
+}
+
+export function KitchenStatusPage({
+  api,
+  tickets,
+  onReload,
+  pushToast,
+}: {
+  api: KalasApiClient;
+  tickets: KitchenTicketDto[];
+  onReload: () => Promise<void>;
+  pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
+}) {
+  const [viewMode, setViewMode] = useState<'ACTIVE' | 'COMPLETED'>('ACTIVE');
+  const [selectedOrderKey, setSelectedOrderKey] = useState<string | null>(null);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const scopedTickets = useMemo(() => {
+    return tickets.filter((kt) =>
+      viewMode === 'ACTIVE' ? kt.status !== 'COMPLETED' : kt.status === 'COMPLETED'
+    );
+  }, [tickets, viewMode]);
+
+  const orderGroups = useMemo<OrderGroup[]>(() => {
+    const map = new Map<string, OrderGroup>();
+    for (const kt of scopedTickets) {
+      const key = kt.orderId || kt.orderNumber;
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, {
+          orderKey: key,
+          orderNumber: kt.orderNumber,
+          orderType: kt.orderType,
+          tableNumber: kt.tableNumber,
+          earliestCreatedAt: kt.createdAt,
+          maxRevision: kt.revision,
+          tickets: [kt],
+        });
+      } else {
+        existing.tickets.push(kt);
+        if (kt.createdAt < existing.earliestCreatedAt) {
+          existing.earliestCreatedAt = kt.createdAt;
+        }
+        if (kt.revision > existing.maxRevision) {
+          existing.maxRevision = kt.revision;
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [scopedTickets]);
+
+  useEffect(() => {
+    if (orderGroups.length === 0) {
+      setSelectedOrderKey(null);
+      setMobileDetailOpen(false);
+      return;
+    }
+    if (!selectedOrderKey || !orderGroups.some((g) => g.orderKey === selectedOrderKey)) {
+      setSelectedOrderKey(orderGroups[0].orderKey);
+      setMobileDetailOpen(false);
+    }
+  }, [orderGroups, selectedOrderKey]);
+
+  const selectedGroup = useMemo(
+    () => orderGroups.find((g) => g.orderKey === selectedOrderKey) ?? orderGroups[0] ?? null,
+    [orderGroups, selectedOrderKey]
+  );
+
+  const runAction = async (key: string, fn: () => Promise<void>) => {
+    if (busyKey) return;
+    setBusyKey(key);
+    try {
+      await fn();
+      await onReload();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Unable to update kitchen ticket', 'error');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  return (
+    <>
+      <div className="kds-header-bar">
+        <div className="kds-header-title-row">
+          <h1 className="kds-page-title">
+            {viewMode === 'ACTIVE' ? 'Kitchen Queue' : 'Completed Orders'}
+          </h1>
+          <span className="kds-order-count">
+            {orderGroups.length} {orderGroups.length === 1 ? 'order' : 'orders'}
+          </span>
+        </div>
+
+        <div className="kds-mode-tabs" role="tablist" aria-label="Kitchen order state">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'ACTIVE'}
+            className={`kds-mode-tab${viewMode === 'ACTIVE' ? ' active' : ''}`}
+            onClick={() => setViewMode('ACTIVE')}
+          >
+            Active
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'COMPLETED'}
+            className={`kds-mode-tab${viewMode === 'COMPLETED' ? ' active' : ''}`}
+            onClick={() => setViewMode('COMPLETED')}
+          >
+            Completed
+          </button>
+        </div>
+      </div>
+
+      {orderGroups.length === 0 ? (
+        <div className="k-card" style={{ textAlign: 'center', padding: 40, color: '#6b7280' }}>
+          No orders in this kitchen view.
+        </div>
+      ) : (
+        <div className={`kds-split${mobileDetailOpen ? ' mobile-detail' : ''}`}>
+          <div className="kds-list-pane">
+            <div className="kds-list-head">
+              <span>Orders</span>
+              <span>Status</span>
+            </div>
+            <div className="kds-list-scroll">
+              {orderGroups.map((group) => {
+                const isSelected = selectedGroup?.orderKey === group.orderKey;
+                const delayed = group.tickets.some((kt) => isTicketDelayed(kt, nowMs));
+                const groupStatus = deriveGroupStatus(group.tickets);
+                const statusInfo = statusMeta(groupStatus);
+                const elapsed = formatElapsedSeconds(group.earliestCreatedAt, nowMs);
+                const dishCount = group.tickets.reduce(
+                  (sum, kt) => sum + kt.items.reduce((s, i) => s + i.quantity, 0),
+                  0
+                );
+                return (
+                  <button
+                    key={group.orderKey}
+                    type="button"
+                    className={`kds-order-item${isSelected ? ' selected' : ''}`}
+                    onClick={() => {
+                      setSelectedOrderKey(group.orderKey);
+                      setMobileDetailOpen(true);
+                    }}
+                  >
+                    <div className="kds-order-item-main">
+                      <div className="kds-order-num">#{group.orderNumber}</div>
+                      <div className="kds-order-sub">
+                        {formatChannelLabel(group.orderType, group.tableNumber)}
+                        <span aria-hidden="true"> · </span>
+                        {dishCount} {dishCount === 1 ? 'item' : 'items'}
+                      </div>
+                    </div>
+                    <div className="kds-order-item-side">
+                      <span className={`kds-status-tag ${statusInfo.tone}`}>
+                        <span className="kds-status-dot" />
+                        {statusInfo.label}
+                      </span>
+                      <span className={`kds-elapsed${delayed ? ' delayed' : ''}`}>
+                        {formatDurationCompact(elapsed.seconds)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {selectedGroup && (
+            <div className="kds-detail-pane">
+              {(() => {
+                const delayed = selectedGroup.tickets.some((kt) => isTicketDelayed(kt, nowMs));
+                const groupStatus = deriveGroupStatus(selectedGroup.tickets);
+                const statusInfo = statusMeta(groupStatus);
+                const elapsed = formatElapsedSeconds(selectedGroup.earliestCreatedAt, nowMs);
+                const totalDishes = selectedGroup.tickets.reduce(
+                  (sum, kt) => sum + kt.items.reduce((s, i) => s + i.quantity, 0),
+                  0
+                );
+                const pendingTickets = selectedGroup.tickets.filter((kt) => kt.status === 'PENDING');
+                const activeTickets = selectedGroup.tickets.filter((kt) => kt.status !== 'COMPLETED');
+                const completedTickets = selectedGroup.tickets.filter((kt) => kt.status === 'COMPLETED');
+
+                return (
+                  <>
+                    <div className="kds-detail-head">
+                      <button
+                        type="button"
+                        className="kds-mobile-back"
+                        onClick={() => setMobileDetailOpen(false)}
+                      >
+                        <ArrowLeft size={14} /> All Orders
+                      </button>
+                      <div className="kds-detail-head-row">
+                        <div className="kds-detail-title-group">
+                          <h2 className="kds-detail-title">
+                            {formatChannelLabel(selectedGroup.orderType, selectedGroup.tableNumber)}
+                          </h2>
+                          <div className="kds-detail-sub">
+                            <span>Order #{selectedGroup.orderNumber}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {totalDishes} {totalDishes === 1 ? 'item' : 'items'}
+                            </span>
+                            {selectedGroup.maxRevision > 1 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>Rev {selectedGroup.maxRevision}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="kds-detail-meta-right">
+                          <span className={`kds-status-tag ${statusInfo.tone}`}>
+                            <span className="kds-status-dot" />
+                            {statusInfo.label}
+                          </span>
+                          <span className={`kds-detail-timer${delayed ? ' delayed' : ''}`}>
+                            {formatDurationCompact(elapsed.seconds)}
+                            {delayed ? ' overdue' : ''}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="kds-detail-body">
+                      {selectedGroup.tickets.flatMap((kt) =>
+                        kt.items.map((item) => {
+                          const isAddonOnly = Boolean(item.variantName?.startsWith('Extra · '));
+                          return (
+                            <div key={`${kt.id}-${item.lineId}`} className="kds-item-row">
+                              <span className={`kds-item-qty${item.quantity > 1 ? ' multi' : ''}`}>
+                                {item.quantity}×
+                              </span>
+                              <div className="kds-item-info">
+                                <div className="kds-item-name">
+                                  {item.name}
+                                  {!isAddonOnly && item.variantName && (
+                                    <span className="kds-item-variant"> · {item.variantName}</span>
+                                  )}
+                                </div>
+                                {isAddonOnly ? (
+                                  <div className="kds-item-mod">
+                                    Extra Addon · {item.variantName?.replace(/^Extra · /, '')}
+                                  </div>
+                                ) : (
+                                  item.modifiers.length > 0 && (
+                                    <div className="kds-item-mod">+ {item.modifiers.join(', ')}</div>
+                                  )
+                                )}
+                                {item.notes && (
+                                  <div className="kds-item-note">Note: {item.notes}</div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    <div className="kds-detail-foot">
+                      {pendingTickets.length > 0 && (
+                        <button
+                          type="button"
+                          className="kds-action-btn start"
+                          disabled={busyKey !== null}
+                          onClick={() =>
+                            void runAction(`start-ord-${selectedGroup.orderKey}`, async () => {
+                              await Promise.all(pendingTickets.map((kt) => api.post(`/api/v1/kitchen/tickets/${kt.id}/start`)));
+                            })
+                          }
+                        >
+                          {busyKey === `start-ord-${selectedGroup.orderKey}` ? 'Starting...' : 'Start Preparation'}
+                        </button>
+                      )}
+                      {activeTickets.length > 0 && pendingTickets.length === 0 && (
+                        <button
+                          type="button"
+                          className="kds-action-btn complete"
+                          disabled={busyKey !== null}
+                          onClick={() =>
+                            void runAction(`bump-ord-${selectedGroup.orderKey}`, async () => {
+                              await Promise.all(activeTickets.map((kt) => api.post(`/api/v1/kitchen/tickets/${kt.id}/complete`)));
+                              pushToast(`Completed Order #${selectedGroup.orderNumber}`, 'success');
+                            })
+                          }
+                        >
+                          {busyKey === `bump-ord-${selectedGroup.orderKey}` ? 'Completing...' : 'Complete Order'}
+                        </button>
+                      )}
+                      {activeTickets.length === 0 && completedTickets.length > 0 && (
+                        <button
+                          type="button"
+                          className="k-btn"
+                          disabled={busyKey !== null}
+                          onClick={() =>
+                            void runAction(`recall-ord-${selectedGroup.orderKey}`, async () => {
+                              await Promise.all(completedTickets.map((kt) => api.post(`/api/v1/kitchen/tickets/${kt.id}/recall`)));
+                              pushToast(`Recalled Order #${selectedGroup.orderNumber}`, 'info');
+                            })
+                          }
+                        >
+                          Recall Order
+                        </button>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
