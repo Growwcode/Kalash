@@ -1968,7 +1968,6 @@ export default function App() {
               <div><span className="pp-kbd-hint">F3</span> / <span className="pp-kbd-hint">/</span> Search Item or Short Code</div>
               <div><span className="pp-kbd-hint">←</span> Categories · <span className="pp-kbd-hint">→</span> Dine In &amp; Cart Panel · <span className="pp-kbd-hint">↓</span> Menu Grid</div>
               <div><span className="pp-kbd-hint">↑ ↓ ← →</span> Navigate · <span className="pp-kbd-hint">Enter</span> Select / Toggle / Add</div>
-              <div><span className="pp-kbd-hint">1</span>–<span className="pp-kbd-hint">4</span> Pick variant · <span className="pp-kbd-hint">A</span> Addons</div>
               <div><span className="pp-kbd-hint">PgUp</span> / <span className="pp-kbd-hint">PgDn</span> Switch Category</div>
               <div><span className="pp-kbd-hint">Alt+C</span> Cart focus (<span className="pp-kbd-hint">+</span> <span className="pp-kbd-hint">-</span> <span className="pp-kbd-hint">Del</span>)</div>
               <div><span className="pp-kbd-hint">Alt+Q</span> Order Type · <span className="pp-kbd-hint">Alt+Y</span> Pay Mode</div>

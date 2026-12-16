@@ -53,9 +53,7 @@ One unified **Search Bar (`F3`)** searches both **Item Names** and **Short Codes
 | `↓` from Search | Jump down into **Menu Items** grid (`↑` from top row returns to Search) |
 | `PageUp` / `PageDown` | Quick-switch **Menu Categories** anywhere (or `Alt + ↑` / `Alt + ↓`) |
 | `↑` `↓` `←` `→` | Navigate menu item cards |
-| `Enter` / `Space` | Add highlighted item (picks first variant if item has variants) |
-| `1` – `4` | Pick **Variant 1–4** directly on a focused item (e.g., `1` Regular, `2` Platter) |
-| `A` | Open **+ Addons** modal on focused item |
+| `Enter` / `Space` | Add highlighted item to cart |
 
 ### Cart & Settlement Panel (`→` from Search or `Alt + C`)
 Press **`→`** from Search (lands on **Dine In**) or **`Alt + C`** (jumps directly to Cart Items) to navigate **all controls** on the right-hand panel using `↑ ↓ ← →` + `Enter` / `Space`:

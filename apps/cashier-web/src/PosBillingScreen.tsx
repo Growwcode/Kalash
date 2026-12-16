@@ -72,8 +72,6 @@ export function PosBillingScreen({
   onSelectOrderType,
   onOpenTableView,
   onPickItem,
-  onPickVariant,
-  onOpenCustomize,
   onUpdateQty,
   onRemoveLine,
   onUpdateMeta,
@@ -308,19 +306,8 @@ export function PosBillingScreen({
     (Boolean(editingOrder) && !['HOLD', 'DRAFT'].includes(editingOrder!.status))
   );
 
-  const pickItemByKeyboard = (item: MenuItemDto, variantIdx = 0) => {
+  const pickItemByKeyboard = (item: MenuItemDto) => {
     if (!item.available) return;
-    const hasVariants = Boolean(item.variants && item.variants.length > 0);
-    if (hasVariants && onPickVariant) {
-      const targetVariant = item.variants[variantIdx] ?? item.variants[0];
-      if (targetVariant) onPickVariant(item, targetVariant);
-      return;
-    }
-    const hasAddons = Boolean((item.addonGroups && item.addonGroups.length > 0) || (item.modifiers && item.modifiers.length > 0));
-    if (hasAddons && onOpenCustomize) {
-      onPickItem(item);
-      return;
-    }
     onPickItem(item);
   };
 
@@ -755,28 +742,8 @@ export function PosBillingScreen({
         const target = filteredItems[focusedItemIdx];
         if (!target) return;
         e.preventDefault();
-        pickItemByKeyboard(target, 0);
+        pickItemByKeyboard(target);
         return;
-      }
-
-      if (['1', '2', '3', '4'].includes(e.key)) {
-        const target = filteredItems[focusedItemIdx];
-        if (!target) return;
-        const vIdx = Number(e.key) - 1;
-        if (target.variants && target.variants[vIdx]) {
-          e.preventDefault();
-          pickItemByKeyboard(target, vIdx);
-        }
-        return;
-      }
-
-      if (e.key.toLowerCase() === 'a') {
-        const target = filteredItems[focusedItemIdx];
-        const hasAddons = Boolean(target && ((target.addonGroups && target.addonGroups.length > 0) || (target.modifiers && target.modifiers.length > 0)));
-        if (target && hasAddons && onOpenCustomize && target.available) {
-          e.preventDefault();
-          onOpenCustomize(target);
-        }
       }
     };
 
@@ -878,15 +845,8 @@ export function PosBillingScreen({
                   const exactShort = menuItems.find((m) => (m.shortCode ?? '').toLowerCase() === q);
                   const target = exactShort ?? filteredItems[0];
                   if (!target) return;
-                  if (target.variants && target.variants.length > 0) {
-                    const targetIdx = filteredItems.findIndex((i) => i.id === target.id);
-                    searchRef.current?.blur();
-                    setFocusZone('MENU');
-                    setFocusedItemIdx(targetIdx >= 0 ? targetIdx : 0);
-                  } else {
-                    pickItemByKeyboard(target, 0);
-                    if (exactShort) setSearchText('');
-                  }
+                  pickItemByKeyboard(target);
+                  if (exactShort) setSearchText('');
                 }
               }}
             />
@@ -906,128 +866,7 @@ export function PosBillingScreen({
           {filteredItems.map((item, itemIdx) => {
             const diet = item.dietaryType ?? (item.vegetarian ? 'VEG' : 'NON_VEG');
             const dietClass = diet === 'NON_VEG' ? 'non-veg' : diet === 'EGG' ? 'egg' : '';
-            const hasVariants = Boolean(item.variants && item.variants.length > 0);
-            const hasAddons = Boolean((item.addonGroups && item.addonGroups.length > 0) || (item.modifiers && item.modifiers.length > 0));
             const isKbdActive = focusZone === 'MENU' && itemIdx === focusedItemIdx;
-
-            if ((hasVariants && onPickVariant) || (hasAddons && onOpenCustomize)) {
-              return (
-                <div
-                  key={item.id}
-                  ref={(el) => {
-                    itemTileRefs.current[itemIdx] = el;
-                  }}
-                  className={`pp-item-tile ${dietClass} ${!item.available ? 'unavailable' : ''}${isKbdActive ? ' kbd-active' : ''}`}
-                  style={{ cursor: 'default', gap: 6, width: '100%' }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'nowrap', gap: 6, width: '100%' }}>
-                    <div
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        fontWeight: 600,
-                        fontSize: 13,
-                        color: '#1f2937',
-                        lineHeight: 1.25,
-                        cursor: !hasVariants && item.available ? 'pointer' : 'default',
-                      }}
-                      onClick={() => {
-                        if (!hasVariants && item.available) onPickItem(item);
-                      }}
-                    >
-                      {item.name}
-                      {!hasVariants && (
-                        <span style={{ marginLeft: 6, fontSize: 11, color: '#6b7280', fontWeight: 500 }}>
-                          ({formatMoneyMinor(getChannelPriceMinor(item), item.currency)})
-                        </span>
-                      )}
-                    </div>
-                    {!hasVariants && (
-                      <button
-                        type="button"
-                        disabled={!item.available}
-                        title={`Add ${item.name}`}
-                        style={{
-                          width: 22,
-                          height: 22,
-                          borderRadius: 4,
-                          border: 'none',
-                          background: 'transparent',
-                          color: '#d92b2b',
-                          fontWeight: 800,
-                          fontSize: 18,
-                          lineHeight: 1,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: item.available ? 'pointer' : 'not-allowed',
-                          flexShrink: 0,
-                        }}
-                        onClick={() => onPickItem(item)}
-                      >
-                        +
-                      </button>
-                    )}
-                  </div>
-                  {hasVariants && onPickVariant && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, width: '100%' }}>
-                      {item.variants.map((v) => {
-                        const vPrice = Math.max(0, getChannelPriceMinor(item) + v.priceDeltaMinor);
-                        return (
-                          <button
-                            key={v.id}
-                            type="button"
-                            disabled={!item.available}
-                            style={{
-                              width: '100%',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: 6,
-                              border: 'none',
-                              background: '#d92b2b',
-                              color: '#ffffff',
-                              borderRadius: 4,
-                              padding: '5px 8px',
-                              fontSize: 11,
-                              fontWeight: 600,
-                              cursor: item.available ? 'pointer' : 'not-allowed',
-                              lineHeight: 1.2,
-                              textAlign: 'left',
-                            }}
-                            onClick={() => onPickVariant(item, v)}
-                          >
-                            <span>+ {v.name}</span>
-                            <span style={{ flexShrink: 0 }}>{formatMoneyMinor(vPrice, item.currency)}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                  {hasAddons && onOpenCustomize && item.available && (
-                    <button
-                      type="button"
-                      title="Customize Addons / Note"
-                      style={{
-                        width: '100%',
-                        border: 'none',
-                        background: '#111827',
-                        color: '#ffffff',
-                        borderRadius: 4,
-                        padding: '5px 8px',
-                        fontSize: 11,
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        textAlign: 'center',
-                      }}
-                      onClick={() => onOpenCustomize(item)}
-                    >
-                      + Addons
-                    </button>
-                  )}
-                </div>
-              );
-            }
 
             return (
               <button
