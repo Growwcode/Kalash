@@ -1,31 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  AlertTriangle,
-  CheckCircle2,
-  Clock,
   Flame,
   History,
-  Layers,
   Settings,
 } from 'lucide-react';
 import { AppShell, LoginView, useAuth, usePanelRoute, useRealtimeBranch, useToast } from './core/ui';
 import { hasAnyPermission, PERMISSIONS } from './core/permissions';
 import type { KitchenTicketDto } from './core/contracts';
-import { isTicketDelayed, type KitchenStationDto } from './components/KitchenTicketBoard';
+import type { KitchenStationDto } from './components/KitchenTicketBoard';
 import { KitchenQueuePage } from './pages/KitchenQueuePage';
-import { StationViewPage } from './pages/StationViewPage';
-import { InProgressPage } from './pages/InProgressPage';
-import { ReadyTicketsPage } from './pages/ReadyTicketsPage';
-import { DelayedOrdersPage } from './pages/DelayedOrdersPage';
 import { CompletedTicketsPage } from './pages/CompletedTicketsPage';
 import { StationSettingsPage } from './pages/StationSettingsPage';
 
 const ROUTES = [
   'queue',
-  'station',
-  'in-progress',
-  'ready',
-  'delayed',
   'completed',
   'settings',
 ] as const;
@@ -34,10 +22,6 @@ type KitchenRoute = (typeof ROUTES)[number];
 
 const NAV: { id: KitchenRoute; label: string; icon: React.ReactNode }[] = [
   { id: 'queue', label: 'Kitchen Queue', icon: <Flame size={16} /> },
-  { id: 'station', label: 'Station View', icon: <Layers size={16} /> },
-  { id: 'in-progress', label: 'In Progress', icon: <Clock size={16} /> },
-  { id: 'ready', label: 'Ready', icon: <CheckCircle2 size={16} /> },
-  { id: 'delayed', label: 'Delayed Orders', icon: <AlertTriangle size={16} /> },
   { id: 'completed', label: 'Completed', icon: <History size={16} /> },
   { id: 'settings', label: 'Station Settings', icon: <Settings size={16} /> },
 ];
@@ -74,7 +58,7 @@ export default function App() {
     void loadData();
   }, [loadData]);
 
-  const { connected } = useRealtimeBranch({
+  useRealtimeBranch({
     accessToken,
     branchId: activeBranchId || null,
     topics: ['kitchen', 'orders'],
@@ -107,7 +91,6 @@ export default function App() {
 
   const handleSelectStation = (stationCode: string) => {
     setSelectedStation(stationCode);
-    setSection('station');
   };
 
   const sharedBoardProps = {
@@ -130,24 +113,12 @@ export default function App() {
         badge:
           n.id === 'queue'
             ? tickets.filter((t) => t.status !== 'COMPLETED' && t.status !== 'CANCELLED').length
-            : n.id === 'delayed'
-              ? tickets.filter((t) => isTicketDelayed(t, nowMs)).length
-              : undefined,
+            : undefined,
       }))}
       activeSection={section}
       onSelectSection={(id) => setSection(id as KitchenRoute)}
-      wsConnected={connected}
-      topbarExtra={
-        <button type="button" className="k-btn k-btn-sm" onClick={() => void loadData()}>
-          Sync Tickets
-        </button>
-      }
     >
       {section === 'queue' && <KitchenQueuePage {...sharedBoardProps} />}
-      {section === 'station' && <StationViewPage {...sharedBoardProps} />}
-      {section === 'in-progress' && <InProgressPage {...sharedBoardProps} />}
-      {section === 'ready' && <ReadyTicketsPage {...sharedBoardProps} />}
-      {section === 'delayed' && <DelayedOrdersPage {...sharedBoardProps} />}
       {section === 'completed' && <CompletedTicketsPage {...sharedBoardProps} />}
       {section === 'settings' && (
         <StationSettingsPage

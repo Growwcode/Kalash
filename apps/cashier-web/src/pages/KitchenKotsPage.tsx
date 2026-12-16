@@ -457,43 +457,6 @@ export function KitchenKotsPage({
   const showBoard = focus === 'ACTIVE_BOARD' && layoutMode === 'BOARD';
   const openCount = counts.pending + counts.cooking + counts.ready;
 
-  const kpiCards: Array<{
-    id: FocusFilter;
-    label: string;
-    value: number;
-    hint: string;
-    dot: string;
-  }> = [
-    {
-      id: 'PENDING',
-      label: 'Pending Queue',
-      value: counts.pending,
-      hint: 'Awaiting station start',
-      dot: '#f59e0b',
-    },
-    {
-      id: 'IN_PROGRESS',
-      label: 'Cooking Now',
-      value: counts.cooking,
-      hint: 'Firing in kitchen',
-      dot: '#3b82f6',
-    },
-    {
-      id: 'READY',
-      label: 'Ready at Pass',
-      value: counts.ready,
-      hint: 'Ready to serve / pickup',
-      dot: '#10b981',
-    },
-    {
-      id: 'DELAYED',
-      label: 'Delayed SLA',
-      value: counts.delayed,
-      hint: counts.delayed > 0 ? 'Past target prep time' : 'All within SLA',
-      dot: counts.delayed > 0 ? '#dc2626' : '#9ca3af',
-    },
-  ];
-
   const laneDefs = [
     {
       key: 'pending',
@@ -576,36 +539,6 @@ export function KitchenKotsPage({
           </button>
         </div>
       )}
-
-      <div className="pp-kds-kpis">
-        {kpiCards.map((card) => {
-          const isActive = focus === card.id;
-          return (
-            <button
-              key={card.id}
-              type="button"
-              className={`pp-kds-kpi${isActive ? ' active' : ''}`}
-              style={{ '--kpi-accent': card.dot } as React.CSSProperties}
-              title={isActive ? 'Click to return to full active board' : `Filter by ${card.label}`}
-              onClick={() => toggleFocus(card.id)}
-            >
-              <div>
-                <div className="pp-kds-kpi-label">
-                  <span className="pp-kds-kpi-dot" style={{ background: card.dot }} />
-                  {card.label}
-                </div>
-                <div className="pp-kds-kpi-hint">{isActive ? 'Filtered · Click to reset' : card.hint}</div>
-              </div>
-              <div
-                className="pp-kds-kpi-value"
-                style={{ color: card.id === 'DELAYED' && card.value > 0 ? '#dc2626' : '#111827' }}
-              >
-                {card.value}
-              </div>
-            </button>
-          );
-        })}
-      </div>
 
       <div className="pp-kds-toolbar">
         <div className="pp-kds-search">

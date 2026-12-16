@@ -587,6 +587,22 @@ export function PosBillingScreen({
         </div>
 
         <div className="pp-cart-lines" ref={cartLinesRef}>
+          {editingOrder && editingOrder.items.length > 0 && cart.length > 0 && (
+            <div
+              style={{
+                padding: '4px 10px',
+                fontSize: 10.5,
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+                color: '#6b7280',
+                background: '#f3f4f6',
+                borderBottom: '1px solid #e5e7eb',
+              }}
+            >
+              Saved in #{editingOrder.orderNumber} ({editingOrder.items.length})
+            </div>
+          )}
           {editingOrder && editingOrder.items.map((snap) => {
             const isAddonSnap = snap.unitPriceMinor === 0 && Boolean(snap.variantName?.startsWith('Extra · '));
             const canCancelKotLine = Boolean(
@@ -687,6 +703,23 @@ export function PosBillingScreen({
             );
           })}
 
+          {editingOrder && editingOrder.items.length > 0 && cart.length > 0 && (
+            <div
+              style={{
+                padding: '4px 10px',
+                fontSize: 10.5,
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+                color: '#b45309',
+                background: '#fffbeb',
+                borderTop: '1px solid #fde68a',
+                borderBottom: '1px solid #fde68a',
+              }}
+            >
+              New Items (Cached · Click Save to update order)
+            </div>
+          )}
           {cart.map((line) => (
             <div
               key={line.id}

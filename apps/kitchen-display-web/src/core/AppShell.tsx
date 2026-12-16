@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Lock, LogOut, Wifi, WifiOff } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock, LogOut, Menu, Wifi, WifiOff, X } from 'lucide-react';
 import { type NodeTargetMode, useAuth } from './AuthContext';
 import { Modal, useToast } from './components';
 
@@ -37,6 +37,8 @@ export function AppShell({
 }) {
   const { api, user, branches, activeBranchId, setActiveBranchId, nodeMode, setNodeMode, logout } = useAuth();
   const { pushToast } = useToast();
+  const [sidebarExpanded, setSidebarExpanded] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [pwSaving, setPwSaving] = useState(false);
@@ -67,12 +69,51 @@ export function AppShell({
     }
   };
 
+  const showFullNav = sidebarExpanded || mobileDrawerOpen;
+
   return (
     <div className="k-shell">
-      <aside className="k-sidebar">
+      {mobileDrawerOpen && (
+        <div className="k-mobile-backdrop" onClick={() => setMobileDrawerOpen(false)} />
+      )}
+      <aside className={`k-sidebar ${sidebarExpanded ? 'expanded' : 'collapsed'}${mobileDrawerOpen ? ' mobile-open' : ''}`}>
         <div className="k-sidebar-brand">
-          <div className="k-brand-title">{brandTitle}</div>
-          <div className="k-brand-sub">{brandSubtitle}</div>
+          {showFullNav ? (
+            <div className="k-sidebar-brand-row">
+              <div style={{ minWidth: 0 }}>
+                <div className="k-brand-title">{brandTitle}</div>
+                <div className="k-brand-sub">{brandSubtitle}</div>
+              </div>
+              <button
+                type="button"
+                className="k-sidebar-toggle k-desktop-only"
+                title="Collapse Sidebar"
+                aria-label="Collapse Sidebar"
+                onClick={() => setSidebarExpanded(false)}
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <button
+                type="button"
+                className="k-sidebar-toggle k-mobile-only"
+                title="Close Menu"
+                aria-label="Close Menu"
+                onClick={() => setMobileDrawerOpen(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="k-brand-mini"
+              title={`${brandTitle} — Click to Expand Sidebar`}
+              aria-label="Expand Sidebar"
+              onClick={() => setSidebarExpanded(true)}
+            >
+              {brandTitle.trim().charAt(0).toUpperCase() || 'K'}
+            </button>
+          )}
         </div>
         <nav className="k-nav" aria-label={brandTitle}>
           {navItems.map((item) => (
@@ -80,43 +121,105 @@ export function AppShell({
               key={item.id}
               type="button"
               className={`k-nav-item ${activeSection === item.id ? 'active' : ''}`}
-              onClick={() => onSelectSection(item.id)}
+              title={!showFullNav ? item.label : undefined}
+              onClick={() => {
+                onSelectSection(item.id);
+                setMobileDrawerOpen(false);
+              }}
             >
               {item.icon}
-              <span>{item.label}</span>
-              {item.badge !== undefined && Number(item.badge) > 0 && (
+              {showFullNav && <span>{item.label}</span>}
+              {showFullNav && item.badge !== undefined && Number(item.badge) > 0 && (
                 <span className="k-nav-badge">{item.badge}</span>
               )}
             </button>
           ))}
         </nav>
-        {user && (
-          <div style={{ padding: '14px 14px', borderTop: '1px solid rgba(255,255,255,0.08)', fontSize: 12 }}>
-            <div style={{ fontWeight: 600, color: '#fff' }}>{user.fullName}</div>
-            <div style={{ color: '#9ca3af', marginTop: 2 }}>{user.activeRole.replace(/_/g, ' ')}</div>
-            <button
-              type="button"
-              onClick={() => setPwOpen(true)}
-              className="k-btn k-btn-sm"
-              style={{ marginTop: 10, width: '100%', background: 'rgba(255,255,255,0.08)', color: '#fff', borderColor: 'rgba(255,255,255,0.16)' }}
-            >
-              <Lock size={14} /> Change Password
-            </button>
-            <button
-              type="button"
-              onClick={() => void logout()}
-              className="k-btn k-btn-sm"
-              style={{ marginTop: 6, width: '100%', background: 'rgba(255,255,255,0.08)', color: '#fff', borderColor: 'rgba(255,255,255,0.16)' }}
-            >
-              <LogOut size={14} /> Sign Out
-            </button>
-          </div>
-        )}
+        <div className="k-sidebar-foot">
+          {user && showFullNav && (
+            <>
+              <div style={{ fontWeight: 600, color: '#fff' }}>{user.fullName}</div>
+              <div style={{ color: '#9ca3af', marginTop: 2 }}>{user.activeRole.replace(/_/g, ' ')}</div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileDrawerOpen(false);
+                  setPwOpen(true);
+                }}
+                className="k-btn k-btn-sm"
+                style={{ marginTop: 10, width: '100%', background: 'rgba(255,255,255,0.08)', color: '#fff', borderColor: 'rgba(255,255,255,0.16)' }}
+              >
+                <Lock size={14} /> Change Password
+              </button>
+              <button
+                type="button"
+                onClick={() => void logout()}
+                className="k-btn k-btn-sm"
+                style={{ marginTop: 6, width: '100%', background: 'rgba(255,255,255,0.08)', color: '#fff', borderColor: 'rgba(255,255,255,0.16)' }}
+              >
+                <LogOut size={14} /> Sign Out
+              </button>
+            </>
+          )}
+          {user && !showFullNav && (
+            <>
+              <button
+                type="button"
+                className="k-sidebar-foot-icon"
+                title={`Change Password (${user.fullName})`}
+                aria-label="Change Password"
+                onClick={() => setPwOpen(true)}
+              >
+                <Lock size={15} />
+              </button>
+              <button
+                type="button"
+                className="k-sidebar-foot-icon"
+                title="Sign Out"
+                aria-label="Sign Out"
+                onClick={() => void logout()}
+              >
+                <LogOut size={15} />
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className={`${sidebarExpanded ? 'k-btn k-btn-sm k-sidebar-collapse-btn' : 'k-sidebar-foot-icon'} k-desktop-only`}
+            title={sidebarExpanded ? 'Collapse Sidebar' : 'Expand Sidebar'}
+            aria-label={sidebarExpanded ? 'Collapse Sidebar' : 'Expand Sidebar'}
+            onClick={() => setSidebarExpanded((v) => !v)}
+          >
+            {sidebarExpanded ? (
+              <>
+                <ChevronLeft size={14} /> Collapse Sidebar
+              </>
+            ) : (
+              <ChevronRight size={16} />
+            )}
+          </button>
+        </div>
       </aside>
 
       <div className="k-main">
         <header className="k-topbar">
           <div className="k-topbar-left">
+            <button
+              type="button"
+              className="k-btn k-btn-sm"
+              style={{ padding: '6px 9px' }}
+              title="Toggle Menu"
+              aria-label="Toggle Menu"
+              onClick={() => {
+                if (window.matchMedia('(max-width: 860px)').matches) {
+                  setMobileDrawerOpen((v) => !v);
+                } else {
+                  setSidebarExpanded((v) => !v);
+                }
+              }}
+            >
+              <Menu size={17} />
+            </button>
             {showBranchSelector && branches.length > 0 && (
               <select
                 className="k-select"
@@ -146,20 +249,22 @@ export function AppShell({
               </select>
             )}
           </div>
-          <div className="k-topbar-right">
-            {topbarExtra}
-            {pendingOfflineCount > 0 && (
-              <span className="k-badge k-badge-warning">
-                Offline Queue: {pendingOfflineCount} pending
-              </span>
-            )}
-            {wsConnected !== undefined && (
-              <span className={`k-badge ${wsConnected && nodeMode !== 'OFFLINE_SIM' ? 'k-badge-success' : 'k-badge-warning'}`}>
-                {wsConnected && nodeMode !== 'OFFLINE_SIM' ? <Wifi size={13} /> : <WifiOff size={13} />}
-                {nodeMode === 'OFFLINE_SIM' ? 'Offline Mode' : wsConnected ? (nodeMode === 'EDGE' ? 'LAN Live' : 'Live Sync') : 'Polling / Reconnecting'}
-              </span>
-            )}
-          </div>
+          {(topbarExtra || pendingOfflineCount > 0 || wsConnected !== undefined) && (
+            <div className="k-topbar-right">
+              {topbarExtra}
+              {pendingOfflineCount > 0 && (
+                <span className="k-badge k-badge-warning">
+                  Offline Queue: {pendingOfflineCount} pending
+                </span>
+              )}
+              {wsConnected !== undefined && (
+                <span className={`k-badge ${wsConnected && nodeMode !== 'OFFLINE_SIM' ? 'k-badge-success' : 'k-badge-warning'}`}>
+                  {wsConnected && nodeMode !== 'OFFLINE_SIM' ? <Wifi size={13} /> : <WifiOff size={13} />}
+                  {nodeMode === 'OFFLINE_SIM' ? 'Offline Mode' : wsConnected ? (nodeMode === 'EDGE' ? 'LAN Live' : 'Live Sync') : 'Polling / Reconnecting'}
+                </span>
+              )}
+            </div>
+          )}
         </header>
         <main className="k-content">{children}</main>
       </div>

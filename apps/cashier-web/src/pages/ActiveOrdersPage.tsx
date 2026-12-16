@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowRightLeft, Printer, Receipt, Search, Trash2 } from 'lucide-react';
-import { EmptyState, Modal, PageHeader, StatCard, StatusBadge } from '../core/ui';
+import { EmptyState, Modal, PageHeader, StatusBadge } from '../core/ui';
 import type { KalasApiClient } from '../core/api';
 import { formatMoneyMinor } from '../core/permissions';
 import type { DiningTableDto, InvoiceDto, OrderDto } from '../core/contracts';
@@ -70,13 +70,6 @@ export function ActiveOrdersPage({
         title="Active, Hold & Live Branch Orders"
         subtitle="Resume Hold bills, move tables, print KOTs, collect split payments, or request voids."
       />
-
-      <div className="k-grid k-grid-4" style={{ marginBottom: 16 }}>
-        <StatCard label="All Active" value={activeOrdersList.length} tone="info" />
-        <StatCard label="Hold / Parked" value={holdCount} tone="warning" />
-        <StatCard label="Ready / Served" value={readyCount} tone="success" />
-        <StatCard label="Bill Req / Unpaid" value={billReqCount} />
-      </div>
 
       <div className="k-card">
         <div className="k-between" style={{ marginBottom: 14, paddingBottom: 12, borderBottom: '1px solid var(--border)' }}>

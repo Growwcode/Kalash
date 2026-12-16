@@ -115,7 +115,15 @@ interface PosSlotDraft {
   meta: PosOrderMetaState;
 }
 
-function buildSlotKey(ot: OrderType, tblId: string, chairs: number[]): string {
+interface ActivePosContext {
+  orderType: OrderType;
+  tableId: string;
+  chairNumbers: number[];
+  editingOrderId: string | null;
+}
+
+function buildSlotKey(ot: OrderType, tblId: string, chairs: number[], editingOrderId?: string | null): string {
+  if (editingOrderId) return `ORDER:${editingOrderId}`;
   if (ot !== 'DINE_IN') return ot;
   if (!tblId) return 'DINE_IN:NA';
   const sorted = [...chairs].sort((a, b) => a - b);
@@ -125,10 +133,22 @@ function buildSlotKey(ot: OrderType, tblId: string, chairs: number[]): string {
 function loadStoredDrafts(branchId: string): Record<string, PosSlotDraft> {
   if (!branchId) return {};
   try {
-    const raw = sessionStorage.getItem(`kalas:cashier:drafts:${branchId}`);
+    const raw =
+      localStorage.getItem(`kalas:cashier:drafts:${branchId}`) ??
+      sessionStorage.getItem(`kalas:cashier:drafts:${branchId}`);
     return raw ? (JSON.parse(raw) as Record<string, PosSlotDraft>) : {};
   } catch {
     return {};
+  }
+}
+
+function loadActivePosContext(branchId: string): ActivePosContext | null {
+  if (!branchId) return null;
+  try {
+    const raw = localStorage.getItem(`kalas:cashier:active:${branchId}`);
+    return raw ? (JSON.parse(raw) as ActivePosContext) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -151,7 +171,7 @@ export default function App() {
   const [editingOrder, setEditingOrder] = useState<OrderDto | null>(null);
   const [draftsBySlot, setDraftsBySlot] = useState<Record<string, PosSlotDraft>>({});
 
-  const currentSlotKey = buildSlotKey(orderType, selectedTableId, selectedChairNumbers);
+  const currentSlotKey = buildSlotKey(orderType, selectedTableId, selectedChairNumbers, editingOrder?.id);
   const currentSlotDraft = draftsBySlot[currentSlotKey];
   const cart = currentSlotDraft?.cart ?? [];
   const meta = currentSlotDraft?.meta ?? defaultOrderMeta();
@@ -162,6 +182,7 @@ export default function App() {
   const selectedChairNumbersRef = useRef(selectedChairNumbers);
   const editingOrderRef = useRef(editingOrder);
   const draftsBySlotRef = useRef(draftsBySlot);
+  const pendingRestoreOrderIdRef = useRef<string | null>(null);
   viewRef.current = view;
   orderTypeRef.current = orderType;
   selectedTableIdRef.current = selectedTableId;
@@ -171,7 +192,12 @@ export default function App() {
 
   const setCart = useCallback(
     (updater: PosCartLine[] | ((prev: PosCartLine[]) => PosCartLine[])) => {
-      const slotKey = buildSlotKey(orderTypeRef.current, selectedTableIdRef.current, selectedChairNumbersRef.current);
+      const slotKey = buildSlotKey(
+        orderTypeRef.current,
+        selectedTableIdRef.current,
+        selectedChairNumbersRef.current,
+        editingOrderRef.current?.id
+      );
       setDraftsBySlot((prev) => {
         const existing = prev[slotKey];
         const prevCart = existing?.cart ?? [];
@@ -206,7 +232,12 @@ export default function App() {
 
   const setMeta = useCallback(
     (updater: PosOrderMetaState | ((prev: PosOrderMetaState) => PosOrderMetaState)) => {
-      const slotKey = buildSlotKey(orderTypeRef.current, selectedTableIdRef.current, selectedChairNumbersRef.current);
+      const slotKey = buildSlotKey(
+        orderTypeRef.current,
+        selectedTableIdRef.current,
+        selectedChairNumbersRef.current,
+        editingOrderRef.current?.id
+      );
       setDraftsBySlot((prev) => {
         const existing = prev[slotKey];
         const prevMeta = existing?.meta ?? defaultOrderMeta();
@@ -291,12 +322,22 @@ export default function App() {
       setTickets(kts);
 
       const curEditing = editingOrderRef.current;
+      const pendingRestoreId = pendingRestoreOrderIdRef.current;
       if (curEditing) {
         const fresh = ords.find((o) => o.id === curEditing.id);
         if (!fresh || fresh.status === 'CANCELLED') {
           setEditingOrder(null);
         } else if (!['HOLD', 'DRAFT'].includes(curEditing.status)) {
           setEditingOrder(fresh);
+        }
+      } else if (pendingRestoreId) {
+        const restored = ords.find((o) => o.id === pendingRestoreId);
+        pendingRestoreOrderIdRef.current = null;
+        if (restored && !['PAID', 'CANCELLED', 'HOLD', 'DRAFT'].includes(restored.status)) {
+          setOrderType(restored.orderType);
+          setSelectedTableId(restored.tableId ?? '');
+          setSelectedChairNumbers(restored.chairNumbers ?? []);
+          setEditingOrder(restored);
         }
       } else if (
         viewRef.current === 'billing' &&
@@ -339,9 +380,12 @@ export default function App() {
   const loadedBranchRef = useRef<string>('');
 
   useEffect(() => {
-    setSelectedTableId('');
-    setSelectedChairNumbers([]);
+    const activeCtx = loadActivePosContext(activeBranchId);
+    setOrderType(activeCtx?.orderType ?? 'DINE_IN');
+    setSelectedTableId(activeCtx?.tableId ?? '');
+    setSelectedChairNumbers(activeCtx?.chairNumbers ?? []);
     setEditingOrder(null);
+    pendingRestoreOrderIdRef.current = activeCtx?.editingOrderId ?? null;
     setDraftsBySlot(loadStoredDrafts(activeBranchId));
     loadedBranchRef.current = activeBranchId;
   }, [activeBranchId]);
@@ -349,11 +393,31 @@ export default function App() {
   useEffect(() => {
     if (!activeBranchId || loadedBranchRef.current !== activeBranchId) return;
     try {
-      sessionStorage.setItem(`kalas:cashier:drafts:${activeBranchId}`, JSON.stringify(draftsBySlot));
+      localStorage.setItem(`kalas:cashier:drafts:${activeBranchId}`, JSON.stringify(draftsBySlot));
     } catch {
       // ignore storage quota errors
     }
   }, [activeBranchId, draftsBySlot]);
+
+  useEffect(() => {
+    if (!activeBranchId || loadedBranchRef.current !== activeBranchId) return;
+    if (pendingRestoreOrderIdRef.current) return;
+    try {
+      const activeId =
+        editingOrder && !['PAID', 'CANCELLED'].includes(editingOrder.status)
+          ? editingOrder.id
+          : null;
+      const ctx: ActivePosContext = {
+        orderType,
+        tableId: editingOrder?.status === 'PAID' ? '' : selectedTableId,
+        chairNumbers: editingOrder?.status === 'PAID' ? [] : selectedChairNumbers,
+        editingOrderId: activeId,
+      };
+      localStorage.setItem(`kalas:cashier:active:${activeBranchId}`, JSON.stringify(ctx));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [activeBranchId, orderType, selectedTableId, selectedChairNumbers, editingOrder]);
 
   useRealtimeBranch({
     accessToken,
@@ -406,6 +470,7 @@ export default function App() {
     nextChairs: number[] = [],
     clearTargetDraft = false
   ) => {
+    pendingRestoreOrderIdRef.current = null;
     const nextKey = buildSlotKey(nextType, nextTableId, nextChairs);
     if (clearTargetDraft) {
       clearSlotDraft(nextKey);
@@ -417,7 +482,12 @@ export default function App() {
   };
 
   const resetOrderDraft = (nextType: OrderType = 'DINE_IN', nextTableId = '', nextChairs: number[] = []) => {
-    const curKey = buildSlotKey(orderTypeRef.current, selectedTableIdRef.current, selectedChairNumbersRef.current);
+    const curKey = buildSlotKey(
+      orderTypeRef.current,
+      selectedTableIdRef.current,
+      selectedChairNumbersRef.current,
+      editingOrderRef.current?.id
+    );
     clearSlotDraft(curKey);
     switchOrderSlot(nextType, nextTableId, nextChairs, false);
   };
@@ -428,7 +498,8 @@ export default function App() {
       const targetSlotKey = buildSlotKey(
         targetOrder.orderType,
         targetOrder.tableId ?? '',
-        targetOrder.chairNumbers ?? []
+        targetOrder.chairNumbers ?? [],
+        targetOrder.id
       );
       clearSlotDraft(targetSlotKey);
       if (editingOrderRef.current?.id === targetOrder.id) {
@@ -593,9 +664,10 @@ export default function App() {
   };
 
   const loadOrderIntoBilling = (ord: OrderDto, table?: DiningTableDto) => {
+    pendingRestoreOrderIdRef.current = null;
     const targetTableId = table?.id ?? ord.tableId ?? '';
     const targetChairs = ord.chairNumbers ?? [];
-    const targetKey = buildSlotKey(ord.orderType, targetTableId, targetChairs);
+    const targetKey = buildSlotKey(ord.orderType, targetTableId, targetChairs, ord.id);
     setOrderType(ord.orderType);
     setSelectedTableId(targetTableId);
     setSelectedChairNumbers(targetChairs);
@@ -741,6 +813,7 @@ export default function App() {
   });
 
   const handlePosSubmitAction = async (action: PosSubmitAction) => {
+    const preSubmitSlotKey = currentSlotKey;
     try {
       if (action === 'HOLD') {
         if (editingOrder && ['HOLD', 'DRAFT'].includes(editingOrder.status)) {
@@ -784,9 +857,10 @@ export default function App() {
           }
           resultingOrder = res.data;
         }
+        clearSlotDraft(preSubmitSlotKey);
+        clearSlotDraft(buildSlotKey(resultingOrder.orderType, resultingOrder.tableId ?? '', resultingOrder.chairNumbers ?? [], resultingOrder.id));
         editingOrderRef.current = resultingOrder;
         setEditingOrder(resultingOrder);
-        setCart([]);
         setPosActionNotice({
           title: 'Order Sent to Kitchen',
           message: `Order #${resultingOrder.orderNumber} sent to kitchen to get ready.`,
@@ -828,9 +902,10 @@ export default function App() {
       }
 
       if (action === 'SAVE') {
+        clearSlotDraft(preSubmitSlotKey);
+        clearSlotDraft(buildSlotKey(targetOrder.orderType, targetOrder.tableId ?? '', targetOrder.chairNumbers ?? [], targetOrder.id));
         editingOrderRef.current = targetOrder;
         setEditingOrder(targetOrder);
-        setCart([]);
         setPosActionNotice({
           title: 'Order Saved',
           message: `Order #${targetOrder.orderNumber} saved successfully.`,
@@ -896,9 +971,10 @@ export default function App() {
           currency: latestInv.currency,
         },
       };
+      clearSlotDraft(preSubmitSlotKey);
+      clearSlotDraft(buildSlotKey(nextSavedOrder.orderType, nextSavedOrder.tableId ?? '', nextSavedOrder.chairNumbers ?? [], nextSavedOrder.id));
       editingOrderRef.current = nextSavedOrder;
       setEditingOrder(nextSavedOrder);
-      setCart([]);
       pushToast(`Bill ${latestInv.invoiceNumber} saved (${latestInv.status})`, 'success');
 
       if (action === 'SAVE_PRINT') {
