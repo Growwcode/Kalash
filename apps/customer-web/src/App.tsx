@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { useAuth, usePanelRoute, useToast } from './core/ui';
 import { createIdempotencyKey } from './core/permissions';
 import { VariationAddonModal, getChannelBasePriceMinor, type CustomerSelectedLine } from './VariationAddonModal';
-import { CustomerAuthGate } from './components/CustomerAuthGate';
 import { CustomerShell } from './components/CustomerShell';
 import type {
   CartQuoteResponse,
@@ -51,10 +50,9 @@ function readQrTableIdFromLocation(): string {
 }
 
 export default function App() {
-  const { api, user, loading, registerCustomer } = useAuth();
+  const { api, user, loading } = useAuth();
   const { pushToast } = useToast();
   const [section, setSection] = usePanelRoute(ROUTES, 'home');
-  const [guestMode, setGuestMode] = useState(() => Boolean(readQrTableIdFromLocation() || sessionStorage.getItem(QR_TABLE_STORAGE_KEY)));
 
   const [selectedRestaurant, setSelectedRestaurant] = useState<PublicRestaurantDto | null>(null);
   const [sections, setSections] = useState<FloorSectionDto[]>([]);
@@ -100,7 +98,6 @@ export default function App() {
       setSelectedChairNumbers([]);
       setQrTableNumber(resolved.tableNumber);
       setOrderType('DINE_IN');
-      setGuestMode(true);
       setQrBound(true);
       sessionStorage.setItem(QR_TABLE_STORAGE_KEY, resolved.tableId);
       setSection('home');
@@ -333,20 +330,9 @@ export default function App() {
 
   if (loading) return <div style={{ padding: 40 }}>Loading Customer Portal...</div>;
 
-  // First step: guest must open via table QR (phone camera / Lens) before using the site.
-  if (!qrBound) {
-    return <TableQrScanPage resolving={qrResolving} />;
-  }
-
-  if (!user && !guestMode) {
-    return (
-      <CustomerAuthGate
-        selectedTenantId={selectedRestaurant?.tenantId}
-        onRegisterCustomer={registerCustomer}
-        onGuestMode={() => setGuestMode(true)}
-        pushToast={pushToast}
-      />
-    );
+  // Only show loading screen while resolving an explicit table QR query/session.
+  if (qrResolving) {
+    return <TableQrScanPage resolving />;
   }
 
   const cartCount = cart.reduce((a, b) => a + b.quantity, 0);
