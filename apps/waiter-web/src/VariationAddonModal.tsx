@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Check } from 'lucide-react';
 import type { MenuAddonGroupDto, MenuItemDto } from './core/contracts';
 import { formatMoneyMinor } from './core/permissions';
 import { Modal } from './core/ui';
@@ -127,18 +128,23 @@ export function VariationAddonModal({
                     type="button"
                     onClick={() => setSelectedVariantId(v.id)}
                     style={{
-                      minWidth: 96,
+                      minWidth: 104,
                       padding: '8px 12px',
-                      borderRadius: 5,
-                      border: '1px solid',
-                      borderColor: active ? '#d92b2b' : '#2f343a',
-                      background: active ? '#d92b2b' : '#35393f',
-                      color: '#fff',
+                      borderRadius: 8,
+                      border: active ? '2px solid #b91c1c' : '1.5px solid #d1d5db',
+                      background: active ? '#d92b2b' : '#ffffff',
+                      color: active ? '#ffffff' : '#1f2937',
                       cursor: 'pointer',
+                      textAlign: 'left',
                     }}
                   >
-                    <div style={{ fontWeight: 700, fontSize: 12.5 }}>{v.name}</div>
-                    <div style={{ fontSize: 11.5 }}>{formatMoneyMinor(price)}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontWeight: 700, fontSize: 12.5 }}>
+                      <span>{v.name}</span>
+                      {active && <Check size={14} strokeWidth={2.8} />}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: active ? 'rgba(255,255,255,0.9)' : '#6b7280', marginTop: 2 }}>
+                      {formatMoneyMinor(price)}
+                    </div>
                   </button>
                 );
               })}
@@ -161,15 +167,23 @@ export function VariationAddonModal({
                     disabled={!opt.available}
                     onClick={() => toggleGroupOption(grp, opt.id)}
                     style={{
-                      padding: '9px 8px',
-                      borderRadius: 5,
-                      border: checked ? '1.5px solid #0284c7' : '1px solid #d1d5db',
-                      background: checked ? '#e0f2fe' : '#f9fafb',
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: checked ? '2px solid #b91c1c' : '1.5px solid #d1d5db',
+                      background: checked ? '#d92b2b' : '#ffffff',
+                      color: checked ? '#ffffff' : '#1f2937',
                       cursor: opt.available ? 'pointer' : 'not-allowed',
+                      opacity: opt.available ? 1 : 0.5,
+                      textAlign: 'left',
                     }}
                   >
-                    <div style={{ fontWeight: 600, fontSize: 12.5 }}>{opt.name}</div>
-                    <div style={{ fontSize: 11.5, color: '#4b5563' }}>{formatMoneyMinor(optionPriceMinor(opt))}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontWeight: 600, fontSize: 12.5 }}>
+                      <span>{opt.name}</span>
+                      {checked && <Check size={13} strokeWidth={2.8} />}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: checked ? 'rgba(255,255,255,0.9)' : '#6b7280', marginTop: 2 }}>
+                      {formatMoneyMinor(optionPriceMinor(opt))}
+                    </div>
                   </button>
                 );
               })}
@@ -193,15 +207,22 @@ export function VariationAddonModal({
                       )
                     }
                     style={{
-                      padding: '9px 8px',
-                      borderRadius: 5,
-                      border: checked ? '1.5px solid #0284c7' : '1px solid #d1d5db',
-                      background: checked ? '#e0f2fe' : '#f9fafb',
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: checked ? '2px solid #b91c1c' : '1.5px solid #d1d5db',
+                      background: checked ? '#d92b2b' : '#ffffff',
+                      color: checked ? '#ffffff' : '#1f2937',
                       cursor: 'pointer',
+                      textAlign: 'left',
                     }}
                   >
-                    <div style={{ fontWeight: 600, fontSize: 12.5 }}>{mod.name}</div>
-                    <div style={{ fontSize: 11.5, color: '#4b5563' }}>{formatMoneyMinor(mod.priceMinor)}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontWeight: 600, fontSize: 12.5 }}>
+                      <span>{mod.name}</span>
+                      {checked && <Check size={13} strokeWidth={2.8} />}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: checked ? 'rgba(255,255,255,0.9)' : '#6b7280', marginTop: 2 }}>
+                      {formatMoneyMinor(mod.priceMinor)}
+                    </div>
                   </button>
                 );
               })}

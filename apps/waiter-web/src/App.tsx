@@ -1,14 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Bell,
-  CheckCircle,
   ClipboardList,
   Flame,
   Grid,
-  PlusCircle,
+  QrCode,
   Receipt,
   User,
-  Utensils,
 } from 'lucide-react';
 import {
   AppShell,
@@ -26,19 +23,20 @@ import { FloorPlanPage } from './pages/FloorPlanPage';
 import { NewOrderPage, type WaiterDraftLine } from './pages/NewOrderPage';
 import { ActiveOrdersPage } from './pages/ActiveOrdersPage';
 import { KitchenStatusPage } from './pages/KitchenStatusPage';
-import { ReadyOrdersPage } from './pages/ReadyOrdersPage';
 import { BillRequestPage } from './pages/BillRequestPage';
 import { NotificationsPage } from './pages/NotificationsPage';
+import { ScannerPage } from './pages/ScannerPage';
 import { ShiftProfilePage } from './pages/ShiftProfilePage';
 
 const ROUTES = [
+  'my-orders',
+  'active',
+  'scanner',
+  'bill-req',
   'my-tables',
   'floor',
   'new-order',
-  'active',
   'kitchen',
-  'ready',
-  'bill-req',
   'notifications',
   'profile',
 ] as const;
@@ -46,14 +44,12 @@ const ROUTES = [
 type WaiterRoute = (typeof ROUTES)[number];
 
 const NAV: { id: WaiterRoute; label: string; icon: React.ReactNode }[] = [
-  { id: 'my-tables', label: 'My Tables', icon: <Utensils size={16} /> },
-  { id: 'floor', label: 'Areas & Tables', icon: <Grid size={16} /> },
-  { id: 'new-order', label: 'New Order', icon: <PlusCircle size={16} /> },
+  { id: 'my-orders', label: 'My Orders', icon: <ClipboardList size={16} /> },
   { id: 'active', label: 'Active Orders', icon: <ClipboardList size={16} /> },
+  { id: 'scanner', label: 'Scan', icon: <QrCode size={18} /> },
+  { id: 'bill-req', label: 'Bills', icon: <Receipt size={16} /> },
+  { id: 'floor', label: 'Areas & Tables', icon: <Grid size={16} /> },
   { id: 'kitchen', label: 'Kitchen Status', icon: <Flame size={16} /> },
-  { id: 'ready', label: 'Ready Orders', icon: <CheckCircle size={16} /> },
-  { id: 'bill-req', label: 'Bill Request', icon: <Receipt size={16} /> },
-  { id: 'notifications', label: 'Notifications', icon: <Bell size={16} /> },
   { id: 'profile', label: 'My Shift / Profile', icon: <User size={16} /> },
 ];
 
@@ -62,7 +58,7 @@ export default function App() {
   const { pushToast } = useToast();
   const offline = useOfflineQueue('kalas:waiter:outbox', api);
 
-  const [section, setSection] = usePanelRoute(ROUTES, 'my-tables');
+  const [section, setSection] = usePanelRoute(ROUTES, 'my-orders');
   const [tables, setTables] = useState<DiningTableDto[]>([]);
   const [categories, setCategories] = useState<MenuCategoryDto[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItemDto[]>([]);
@@ -82,6 +78,7 @@ export default function App() {
   });
   const [itemModal, setItemModal] = useState<MenuItemDto | null>(null);
   const [addToOrderTarget, setAddToOrderTarget] = useState<OrderDto | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
     localStorage.setItem('kalas:waiter:draft', JSON.stringify(draftLines));
@@ -258,11 +255,50 @@ export default function App() {
   };
 
   const myTables = tables.filter((t) => !t.assignedWaiterId || t.assignedWaiterId === user.id || user.activeRole !== 'WAITER');
-  const readyOrders = orders.filter((o) => o.status === 'READY' || o.items.some((i) => i.kitchenStatus === 'READY'));
+  const pendingBillsCount = orders.filter((o) => !['PAID', 'CANCELLED', 'DRAFT', 'HOLD'].includes(o.status)).length;
   const pendingCustomerOrders = orders.filter((o) => o.status === 'PENDING_WAITER');
   const alertCount = waiterCalls.length + pendingCustomerOrders.length;
 
+  const q = searchQuery.trim().toLowerCase();
+  const filterTable = (t: DiningTableDto) =>
+    !q ||
+    t.tableNumber.toLowerCase().includes(q) ||
+    (t.sectionName ?? '').toLowerCase().includes(q) ||
+    t.status.toLowerCase().includes(q);
+  const filterOrder = (o: OrderDto) =>
+    !q ||
+    o.orderNumber.toLowerCase().includes(q) ||
+    (o.tableNumber ?? '').toLowerCase().includes(q) ||
+    o.status.toLowerCase().includes(q) ||
+    o.items.some((it) => it.nameSnapshot.toLowerCase().includes(q));
+  const filteredTables = tables.filter(filterTable);
+  const filteredMyTables = myTables.filter(filterTable);
+  const filteredOrders = orders.filter(filterOrder);
+  const filteredNotifications = q
+    ? notifications.filter((n) => n.text.toLowerCase().includes(q))
+    : notifications;
+  const filteredCalls = q
+    ? waiterCalls.filter((c) => `${c.tableNumber ?? ''} ${c.seatLabel ?? ''}`.toLowerCase().includes(q))
+    : waiterCalls;
+
+  const searchPlaceholder =
+    section === 'my-orders' || section === 'my-tables' || section === 'floor'
+      ? 'Search tables or section…'
+      : section === 'new-order'
+        ? 'Search dishes or short code…'
+        : section === 'bill-req'
+          ? 'Search table or bill…'
+          : section === 'notifications'
+            ? 'Search notifications…'
+            : 'Search orders, table, or item…';
+
+  const handleSelectSection = (id: string) => {
+    setSearchQuery('');
+    setSection(id as WaiterRoute);
+  };
+
   const handleSelectTable = (tableId: string, existingOrder: OrderDto | null, chairNumbers: number[] = []) => {
+    setSearchQuery('');
     setSelectedTableId(tableId);
     setSelectedChairNumbers(chairNumbers);
     setAddToOrderTarget(existingOrder);
@@ -270,6 +306,7 @@ export default function App() {
   };
 
   const handleAddItems = (o: OrderDto) => {
+    setSearchQuery('');
     setAddToOrderTarget(o);
     setSection('new-order');
   };
@@ -281,18 +318,24 @@ export default function App() {
       navItems={NAV.map((n) => ({
         ...n,
         badge:
-          n.id === 'ready'
-            ? readyOrders.length
+          n.id === 'bill-req'
+            ? pendingBillsCount || undefined
             : n.id === 'active'
               ? pendingCustomerOrders.length || undefined
-              : n.id === 'notifications'
-                ? alertCount || notifications.length || undefined
-                : n.id === 'profile'
-                  ? offline.queue.length
-                  : undefined,
+              : n.id === 'profile'
+                ? offline.queue.length
+                : undefined,
       }))}
       activeSection={section}
-      onSelectSection={(id) => setSection(id as WaiterRoute)}
+      onSelectSection={handleSelectSection}
+      mobilePrimaryIds={['my-orders', 'active', 'scanner', 'bill-req']}
+      mobileCenterItemId="scanner"
+      topbarNotiCount={alertCount || notifications.length || undefined}
+      notificationsActive={section === 'notifications'}
+      onOpenNotifications={() => handleSelectSection('notifications')}
+      searchQuery={searchQuery}
+      onSearchChange={setSearchQuery}
+      searchPlaceholder={searchPlaceholder}
       wsConnected={connected}
       pendingOfflineCount={offline.queue.length}
     >
@@ -307,11 +350,17 @@ export default function App() {
         </div>
       )}
 
+      {section === 'my-orders' && (
+        <MyTablesPage tables={filteredMyTables} orders={orders} onSelectTable={handleSelectTable} />
+      )}
+      {section === 'scanner' && (
+        <ScannerPage tables={tables} orders={orders} onSelectTable={handleSelectTable} pushToast={pushToast} />
+      )}
       {section === 'my-tables' && (
-        <MyTablesPage tables={myTables} orders={orders} onSelectTable={handleSelectTable} />
+        <MyTablesPage tables={filteredMyTables} orders={orders} onSelectTable={handleSelectTable} />
       )}
       {section === 'floor' && (
-        <FloorPlanPage tables={tables} orders={orders} onSelectTable={handleSelectTable} />
+        <FloorPlanPage tables={filteredTables} orders={orders} onSelectTable={handleSelectTable} />
       )}
       {section === 'new-order' && (
         <NewOrderPage
@@ -331,24 +380,24 @@ export default function App() {
           }
           onPickItem={openAddDialog}
           onSubmitOrder={submitOrder}
+          onBackToTables={() => handleSelectSection('my-orders')}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
         />
       )}
       {section === 'active' && (
-        <ActiveOrdersPage api={api} orders={orders} tables={tables} onAddItems={handleAddItems} onReload={loadData} pushToast={pushToast} />
+        <ActiveOrdersPage api={api} orders={filteredOrders} tables={tables} onAddItems={handleAddItems} onReload={loadData} pushToast={pushToast} />
       )}
       {section === 'kitchen' && (
-        <KitchenStatusPage api={api} orders={orders} tables={tables} onAddItems={handleAddItems} onReload={loadData} pushToast={pushToast} />
-      )}
-      {section === 'ready' && (
-        <ReadyOrdersPage api={api} orders={orders} tables={tables} onAddItems={handleAddItems} onReload={loadData} pushToast={pushToast} />
+        <KitchenStatusPage api={api} orders={filteredOrders} tables={tables} onAddItems={handleAddItems} onReload={loadData} pushToast={pushToast} />
       )}
       {section === 'bill-req' && (
-        <BillRequestPage api={api} orders={orders} tables={tables} onAddItems={handleAddItems} onReload={loadData} pushToast={pushToast} />
+        <BillRequestPage api={api} orders={filteredOrders} tables={tables} onAddItems={handleAddItems} onReload={loadData} pushToast={pushToast} />
       )}
       {section === 'notifications' && (
         <NotificationsPage
-          notifications={notifications}
-          waiterCalls={waiterCalls}
+          notifications={filteredNotifications}
+          waiterCalls={filteredCalls}
           api={api}
           onReload={loadData}
           pushToast={pushToast}

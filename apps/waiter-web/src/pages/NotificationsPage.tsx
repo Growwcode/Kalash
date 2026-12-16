@@ -1,4 +1,4 @@
-import { PageHeader, StatusBadge } from '../core/ui';
+import { StatusBadge } from '../core/ui';
 import type { KalasApiClient } from '../core/api';
 import type { WaiterCallDto } from '../core/contracts';
 
@@ -17,8 +17,6 @@ export function NotificationsPage({
 }) {
   return (
     <>
-      <PageHeader title="Service Alerts" subtitle="Customer call-waiter requests and kitchen readiness." />
-
       <div className="k-card" style={{ marginBottom: 16 }}>
         <div className="k-between" style={{ marginBottom: 10 }}>
           <strong>Call Waiter</strong>

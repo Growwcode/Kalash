@@ -1,10 +1,10 @@
-import { useState } from 'react';
-import { Modal, PageHeader } from '../core/ui';
+import { useMemo, useState } from 'react';
+import { Modal } from '../core/ui';
 import { formatMoneyMinor } from '../core/permissions';
 import type { DiningTableDto, OrderDto } from '../core/contracts';
 
 export function WaiterTablesBoard({
-  title,
+  title: _title,
   tables,
   orders,
   onSelectTable,
@@ -16,28 +16,85 @@ export function WaiterTablesBoard({
 }) {
   const [chairModalTable, setChairModalTable] = useState<DiningTableDto | null>(null);
   const [pickedChairs, setPickedChairs] = useState<number[]>([]);
+  const [selectedSection, setSelectedSection] = useState<string>('ALL');
 
-  const grouped = new Map<string, DiningTableDto[]>();
-  for (const t of tables) {
-    const key = t.sectionName || 'Dining Area';
-    const list = grouped.get(key) ?? [];
-    list.push(t);
-    grouped.set(key, list);
-  }
+  const sections = useMemo(() => {
+    const grouped = new Map<string, DiningTableDto[]>();
+    for (const t of tables) {
+      const key = t.sectionName || 'Dining Area';
+      const list = grouped.get(key) ?? [];
+      list.push(t);
+      grouped.set(key, list);
+    }
+    return Array.from(grouped.entries()).map(([name, secTables]) => ({
+      name,
+      tables: [...secTables].sort((a, b) =>
+        a.tableNumber.localeCompare(b.tableNumber, undefined, { numeric: true })
+      ),
+    }));
+  }, [tables]);
+
+  const activeSection =
+    selectedSection === 'ALL' || sections.some((s) => s.name === selectedSection)
+      ? selectedSection
+      : 'ALL';
+
+  const visibleSections =
+    activeSection === 'ALL'
+      ? sections
+      : sections.filter((s) => s.name === activeSection);
 
   const getActiveOrders = (tableId: string) =>
     orders.filter((o) => o.tableId === tableId && !['PAID', 'CANCELLED', 'HOLD'].includes(o.status));
 
   return (
     <>
-      <PageHeader
-        title={title}
-        subtitle="Tap a table to take a full-table order or serve individual chairs separately."
-      />
-      {Array.from(grouped.entries()).map(([secName, secTables]) => (
-        <div key={secName}>
-          <div className="ppw-floor-title">{secName}</div>
-          <div className="ppw-table-grid">
+      {sections.length > 1 && (
+        <div className="w-menu-tabs" style={{ marginBottom: 10 }} role="tablist" aria-label="Floor Sections">
+          <button
+            type="button"
+            className={`w-menu-tab ${activeSection === 'ALL' ? 'is-active' : ''}`}
+            onClick={() => setSelectedSection('ALL')}
+          >
+            All ({tables.length})
+          </button>
+          {sections.map((sec) => (
+            <button
+              key={sec.name}
+              type="button"
+              className={`w-menu-tab ${activeSection === sec.name ? 'is-active' : ''}`}
+              onClick={() => setSelectedSection(sec.name)}
+            >
+              {sec.name} ({sec.tables.length})
+            </button>
+          ))}
+        </div>
+      )}
+
+      {visibleSections.length === 0 ? (
+        <div className="k-card" style={{ textAlign: 'center', padding: 24 }}>
+          <div className="k-muted">No tables match your search.</div>
+        </div>
+      ) : (
+        <div className="w-sections-stack">
+          {visibleSections.map(({ name: secName, tables: secTables }) => {
+            const activeCount = secTables.filter(
+              (t) => getActiveOrders(t.id).length > 0 || t.status === 'OCCUPIED' || t.status === 'BILL_REQUESTED'
+            ).length;
+            const freeCount = secTables.length - activeCount;
+
+            return (
+              <section key={secName} className="w-section-card">
+                <div className="w-section-head">
+                  <h2 className="w-section-title">{secName}</h2>
+                  <div className="k-row" style={{ gap: 6 }}>
+                    {activeCount > 0 && (
+                      <span className="k-badge k-badge-warning">{activeCount} Active</span>
+                    )}
+                    <span className="k-badge k-badge-success">{freeCount} Free</span>
+                  </div>
+                </div>
+                <div className="ppw-table-grid">
             {secTables.map((t) => {
               const activeOrders = getActiveOrders(t.id);
               const totalMinor = activeOrders.reduce((s, o) => s + o.totals.totalMinor, 0);
@@ -115,9 +172,12 @@ export function WaiterTablesBoard({
                 </div>
               );
             })}
-          </div>
+                </div>
+              </section>
+            );
+          })}
         </div>
-      ))}
+      )}
 
       <Modal
         open={Boolean(chairModalTable)}
