@@ -1,10 +1,16 @@
 package com.kalas.hospitality.domain;
 
+import org.springframework.data.mongodb.core.index.CompoundIndex;
+import org.springframework.data.mongodb.core.index.CompoundIndexes;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.Instant;
 
 @Document(collection = "payments")
+@CompoundIndexes({
+    @CompoundIndex(name = "idx_payments_tenant_branch_captured", def = "{'tenantId': 1, 'branchId': 1, 'capturedAt': -1}"),
+    @CompoundIndex(name = "idx_payments_tenant_invoice", def = "{'tenantId': 1, 'invoiceId': 1}")
+})
 public class Payment extends BaseTenantDocument {
     private String invoiceId;
     private String orderId;

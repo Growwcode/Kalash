@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Edit3,
   Search,
@@ -17,6 +17,7 @@ import type {
   StaffMemberDto,
 } from './core/contracts';
 import { formatMoneyMinor } from './core/permissions';
+import { findNextGridIndex, hasOpenModal, isTypingTarget } from './core/kbdNav';
 import { Modal } from './core/ui';
 
 export interface PosCartLine {
@@ -106,7 +107,6 @@ export function PosBillingScreen({
 }) {
   const [selectedCat, setSelectedCat] = useState<string>('FAVORITES');
   const [searchText, setSearchText] = useState('');
-  const [shortCodeText, setShortCodeText] = useState('');
   const [submittingAction, setSubmittingAction] = useState<PosSubmitAction | null>(null);
   const submitting = submittingAction !== null;
 
@@ -118,12 +118,27 @@ export function PosBillingScreen({
   const [removingLineId, setRemovingLineId] = useState<string | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
+  const catButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const itemTileRefs = useRef<Array<HTMLElement | null>>([]);
   const cartLinesRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const rightCtrlRefs = useRef<Record<string, HTMLElement | null>>({});
   const prevCartSnapshotRef = useRef<Map<string, number>>(new Map(cart.map((c) => [c.id, c.quantity])));
   const internalQtyChangeRef = useRef<string | null>(null);
   const flashTimerRef = useRef<number | null>(null);
   const [flashLineId, setFlashLineId] = useState<string | null>(null);
+  const [focusZone, setFocusZone] = useState<'SEARCH' | 'CATEGORIES' | 'MENU' | 'CART'>('SEARCH');
+  const [focusedItemIdx, setFocusedItemIdx] = useState(0);
+  const [focusedCartCtrlId, setFocusedCartCtrlId] = useState<string>('mode-dine-in');
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      if (!hasOpenModal()) {
+        searchRef.current?.focus();
+      }
+    }, 40);
+    return () => window.clearTimeout(id);
+  }, []);
 
   useEffect(() => {
     const prevMap = prevCartSnapshotRef.current;
@@ -173,11 +188,7 @@ export function PosBillingScreen({
 
   const filteredItems = useMemo(() => {
     const q = searchText.trim().toLowerCase();
-    const sc = shortCodeText.trim().toLowerCase();
     return menuItems.filter((item) => {
-      if (sc) {
-        return (item.shortCode ?? '').toLowerCase().includes(sc);
-      }
       if (q) {
         return (
           item.name.toLowerCase().includes(q) ||
@@ -191,21 +202,7 @@ export function PosBillingScreen({
       if (selectedCat === 'ALL') return true;
       return item.categoryId === selectedCat;
     });
-  }, [menuItems, searchText, selectedCat, shortCodeText]);
-
-  const handleShortCodeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    const code = shortCodeText.trim().toLowerCase();
-    if (!code) return;
-    const exact =
-      menuItems.find((m) => (m.shortCode ?? '').toLowerCase() === code) ??
-      filteredItems[0];
-    if (exact) {
-      onPickItem(exact);
-      setShortCodeText('');
-    }
-  };
+  }, [menuItems, searchText, selectedCat]);
 
   const getChannelPriceMinor = (item: MenuItemDto) => {
     if (orderType === 'DELIVERY') return item.deliveryPriceMinor ?? item.basePriceMinor;
@@ -237,43 +234,599 @@ export function PosBillingScreen({
     }
   };
 
+  const savedItems = editingOrder?.items ?? [];
+
+  const cartRows = useMemo(() => {
+    const rows: string[][] = [
+      ['mode-dine-in', 'mode-delivery', 'mode-pickup'],
+      ['meta-table', 'meta-guest', 'meta-pax', 'meta-note', 'meta-waiter'],
+    ];
+    if (editingOrder && editingOrder.orderNumber && onStartNewOrder) {
+      rows.push(['order-new']);
+    }
+    for (const snap of savedItems) {
+      rows.push([`item-saved-${snap.lineId}`]);
+    }
+    for (const line of cart) {
+      rows.push([`item-cart-${line.id}`]);
+    }
+    rows.push(['footer-discount', 'footer-complimentary']);
+    rows.push(['pay-CASH', 'pay-UPI', 'pay-CARD', 'pay-DUE', 'pay-OTHER', 'pay-PART']);
+    rows.push(['chk-paid', 'chk-loyalty', 'chk-sms']);
+    rows.push(['act-save', 'act-print', 'act-ebill', 'act-kot', 'act-hold']);
+    return rows;
+  }, [editingOrder, onStartNewOrder, savedItems, cart]);
+
+  const prevFlatCartCtrlIdsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    if (filteredItems.length === 0) {
+      setFocusedItemIdx(0);
+    } else if (focusedItemIdx >= filteredItems.length) {
+      setFocusedItemIdx(0);
+    }
+  }, [filteredItems.length, focusedItemIdx]);
+
+  useEffect(() => {
+    const flatIds = cartRows.flat();
+    const prevFlatIds = prevFlatCartCtrlIdsRef.current;
+    prevFlatCartCtrlIdsRef.current = flatIds;
+
+    if (!flatIds.includes(focusedCartCtrlId)) {
+      const oldIdx = prevFlatIds.indexOf(focusedCartCtrlId);
+      const itemIds = flatIds.filter((id) => id.startsWith('item-'));
+      if (itemIds.length > 0) {
+        const prevItemIds = prevFlatIds.filter((id) => id.startsWith('item-'));
+        const prevItemPos = prevItemIds.indexOf(focusedCartCtrlId);
+        const nextItem =
+          prevItemPos >= 0 ? itemIds[Math.min(itemIds.length - 1, prevItemPos)] : itemIds[0];
+        setFocusedCartCtrlId(nextItem);
+      } else if (oldIdx >= 0 && flatIds[Math.min(flatIds.length - 1, oldIdx)]) {
+        setFocusedCartCtrlId('meta-table');
+      } else {
+        setFocusedCartCtrlId('mode-dine-in');
+      }
+    }
+  }, [cartRows, focusedCartCtrlId]);
+
+  useEffect(() => {
+    if (focusZone === 'CART') {
+      rightCtrlRefs.current[focusedCartCtrlId]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [focusZone, focusedCartCtrlId]);
+
+  const canSave = !(submitting || (cart.length === 0 && !editingOrder) || editingOrder?.status === 'PAID');
+  const canPrintOrEbill = !(submitting || (cart.length === 0 && !editingOrder));
+  const canKot = !(
+    submitting ||
+    (cart.length === 0 &&
+      !(Boolean(editingOrder) && (editingOrder!.kotCount ?? 0) === 0 && !['HOLD', 'DRAFT', 'CANCELLED'].includes(editingOrder!.status)))
+  );
+  const canHold = !(
+    submitting ||
+    (cart.length === 0 && !editingOrder) ||
+    (Boolean(editingOrder) && !['HOLD', 'DRAFT'].includes(editingOrder!.status))
+  );
+
+  const pickItemByKeyboard = (item: MenuItemDto, variantIdx = 0) => {
+    if (!item.available) return;
+    const hasVariants = Boolean(item.variants && item.variants.length > 0);
+    if (hasVariants && onPickVariant) {
+      const targetVariant = item.variants[variantIdx] ?? item.variants[0];
+      if (targetVariant) onPickVariant(item, targetVariant);
+      return;
+    }
+    const hasAddons = Boolean((item.addonGroups && item.addonGroups.length > 0) || (item.modifiers && item.modifiers.length > 0));
+    if (hasAddons && onOpenCustomize) {
+      onPickItem(item);
+      return;
+    }
+    onPickItem(item);
+  };
+
+  useEffect(() => {
+    const categoryOrder = ['FAVORITES', 'ALL', ...categories.map((c) => c.id)];
+    const orderModes: OrderType[] = ['DINE_IN', 'DELIVERY', 'TAKEAWAY'];
+    const payModes: PosSettlementPayMode[] = ['CASH', 'UPI', 'CARD', 'DUE', 'OTHER', 'PART'];
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (hasOpenModal()) return;
+      const inInput = isTypingTarget(e.target);
+
+      if (e.key === 'F3' || (!inInput && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === '/')) {
+        e.preventDefault();
+        setFocusZone('SEARCH');
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
+      if (e.key === 'F6') {
+        e.preventDefault();
+        if (canKot) void triggerAction('KOT');
+        return;
+      }
+      if (e.key === 'F7') {
+        e.preventDefault();
+        if (canHold) void triggerAction('HOLD');
+        return;
+      }
+      if (e.key === 'F8') {
+        e.preventDefault();
+        if (canSave) void triggerAction('SAVE');
+        return;
+      }
+      if (e.key === 'F9' || ((e.ctrlKey || e.metaKey) && e.key === 'Enter')) {
+        e.preventDefault();
+        if (canPrintOrEbill) void triggerAction('SAVE_PRINT');
+        return;
+      }
+      if (e.key === 'F10') {
+        e.preventDefault();
+        if (canPrintOrEbill) void triggerAction('SAVE_EBILL');
+        return;
+      }
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        const lower = e.key.toLowerCase();
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const curIdx = Math.max(0, categoryOrder.indexOf(selectedCat));
+          const nextIdx =
+            e.key === 'ArrowDown'
+              ? (curIdx + 1) % categoryOrder.length
+              : (curIdx - 1 + categoryOrder.length) % categoryOrder.length;
+          setSelectedCat(categoryOrder[nextIdx]);
+          setSearchText('');
+          setFocusedItemIdx(0);
+          return;
+        }
+        if (lower === 't') {
+          e.preventDefault();
+          onOpenTableView();
+          return;
+        }
+        if (lower === 'c') {
+          e.preventDefault();
+          if (focusZone === 'CART') {
+            setFocusZone('SEARCH');
+            searchRef.current?.focus();
+          } else {
+            (document.activeElement as HTMLElement | null)?.blur();
+            setFocusZone('CART');
+            if (cart.length > 0) {
+              setFocusedCartCtrlId(`item-cart-${cart[cart.length - 1].id}`);
+            } else if (savedItems.length > 0) {
+              setFocusedCartCtrlId(`item-saved-${savedItems[savedItems.length - 1].lineId}`);
+            } else {
+              setFocusedCartCtrlId('mode-dine-in');
+            }
+          }
+          return;
+        }
+        if (lower === 'g') {
+          e.preventDefault();
+          setCustomerModal(true);
+          return;
+        }
+        if (lower === 'p') {
+          e.preventDefault();
+          setPaxModal(true);
+          return;
+        }
+        if (lower === 'o') {
+          e.preventDefault();
+          setNoteModal(true);
+          return;
+        }
+        if (lower === 'w') {
+          e.preventDefault();
+          setWaiterModal(true);
+          return;
+        }
+        if (lower === 'd') {
+          e.preventDefault();
+          setDiscountModal(true);
+          return;
+        }
+        if (lower === 'q') {
+          e.preventDefault();
+          const curMode = orderType === 'ONLINE_PICKUP' ? 'TAKEAWAY' : orderType;
+          const idx = Math.max(0, orderModes.indexOf(curMode));
+          onSelectOrderType(orderModes[(idx + 1) % orderModes.length]);
+          return;
+        }
+        if (lower === 'y') {
+          e.preventDefault();
+          const idx = Math.max(0, payModes.indexOf(meta.payMode));
+          onUpdateMeta({ payMode: payModes[(idx + 1) % payModes.length] });
+          return;
+        }
+      }
+
+      if (e.key === 'PageDown' || e.key === 'PageUp') {
+        e.preventDefault();
+        const curIdx = Math.max(0, categoryOrder.indexOf(selectedCat));
+        const nextIdx =
+          e.key === 'PageDown'
+            ? (curIdx + 1) % categoryOrder.length
+            : (curIdx - 1 + categoryOrder.length) % categoryOrder.length;
+        setSelectedCat(categoryOrder[nextIdx]);
+        setSearchText('');
+        setFocusedItemIdx(0);
+        return;
+      }
+
+      if (inInput || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (focusZone === 'CATEGORIES') {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setFocusZone('SEARCH');
+          searchRef.current?.focus();
+          return;
+        }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const curIdx = Math.max(0, categoryOrder.indexOf(selectedCat));
+          const nextIdx =
+            e.key === 'ArrowDown'
+              ? (curIdx + 1) % categoryOrder.length
+              : (curIdx - 1 + categoryOrder.length) % categoryOrder.length;
+          setSelectedCat(categoryOrder[nextIdx]);
+          setSearchText('');
+          setFocusedItemIdx(0);
+          catButtonRefs.current[nextIdx]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          setFocusZone('SEARCH');
+          searchRef.current?.focus();
+          searchRef.current?.select();
+          return;
+        }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          if (filteredItems.length > 0) {
+            setFocusZone('MENU');
+            setFocusedItemIdx(0);
+          } else {
+            setFocusZone('SEARCH');
+            searchRef.current?.focus();
+          }
+          return;
+        }
+        return;
+      }
+
+      const activateCartControl = (ctrlId: string) => {
+        if (ctrlId === 'mode-dine-in') return onSelectOrderType('DINE_IN');
+        if (ctrlId === 'mode-delivery') return onSelectOrderType('DELIVERY');
+        if (ctrlId === 'mode-pickup') return onSelectOrderType('TAKEAWAY');
+        if (ctrlId === 'meta-table') return onOpenTableView();
+        if (ctrlId === 'meta-guest') return setCustomerModal(true);
+        if (ctrlId === 'meta-pax') return setPaxModal(true);
+        if (ctrlId === 'meta-note') return setNoteModal(true);
+        if (ctrlId === 'meta-waiter') return setWaiterModal(true);
+        if (ctrlId === 'order-new') return onStartNewOrder?.();
+        if (ctrlId === 'footer-discount') return setDiscountModal(true);
+        if (ctrlId === 'footer-complimentary') return onUpdateMeta({ complimentary: !meta.complimentary });
+        if (ctrlId.startsWith('pay-')) {
+          const mode = ctrlId.slice(4) as PosSettlementPayMode;
+          return onUpdateMeta({ payMode: mode });
+        }
+        if (ctrlId === 'chk-paid') return onUpdateMeta({ itsPaid: !meta.itsPaid });
+        if (ctrlId === 'chk-loyalty') return onUpdateMeta({ loyaltyApplied: !meta.loyaltyApplied });
+        if (ctrlId === 'chk-sms') return onUpdateMeta({ sendFeedbackSms: !meta.sendFeedbackSms });
+        if (ctrlId === 'act-save') {
+          if (canSave) void triggerAction('SAVE');
+          return;
+        }
+        if (ctrlId === 'act-print') {
+          if (canPrintOrEbill) void triggerAction('SAVE_PRINT');
+          return;
+        }
+        if (ctrlId === 'act-ebill') {
+          if (canPrintOrEbill) void triggerAction('SAVE_EBILL');
+          return;
+        }
+        if (ctrlId === 'act-kot') {
+          if (canKot) void triggerAction('KOT');
+          return;
+        }
+        if (ctrlId === 'act-hold') {
+          if (canHold) void triggerAction('HOLD');
+          return;
+        }
+        if (ctrlId.startsWith('item-saved-') && onRepeatSavedLine) {
+          const snap = savedItems.find((s) => `item-saved-${s.lineId}` === ctrlId);
+          if (snap) onRepeatSavedLine(snap);
+          return;
+        }
+        if (ctrlId.startsWith('item-cart-')) {
+          const line = cart.find((c) => `item-cart-${c.id}` === ctrlId);
+          if (line) {
+            internalQtyChangeRef.current = line.id;
+            onUpdateQty(line.id, 1);
+          }
+        }
+      };
+
+      const enterCartNearRect = (menuRect?: DOMRect) => {
+        if (!menuRect) {
+          setFocusedCartCtrlId('mode-dine-in');
+          return;
+        }
+        const targetY = menuRect.top + menuRect.height / 2;
+        const linesRect = cartLinesRef.current?.getBoundingClientRect();
+        let bestId = 'mode-dine-in';
+        let bestDist = Infinity;
+        for (const row of cartRows) {
+          const id = row[0];
+          const el = rightCtrlRefs.current[id];
+          if (!el) continue;
+          const r = el.getBoundingClientRect();
+          if (id.startsWith('item-') && linesRect) {
+            if (r.bottom < linesRect.top || r.top > linesRect.bottom) continue;
+          }
+          const dist = Math.abs(r.top + r.height / 2 - targetY);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestId = id;
+          }
+        }
+        setFocusedCartCtrlId(bestId);
+      };
+
+      if (focusZone === 'CART') {
+        if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body && document.activeElement !== searchRef.current) {
+          document.activeElement.blur();
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setFocusZone('SEARCH');
+          searchRef.current?.focus();
+          return;
+        }
+        const rowIdx = Math.max(0, cartRows.findIndex((r) => r.includes(focusedCartCtrlId)));
+        const curRow = cartRows[rowIdx] ?? cartRows[0];
+        const colIdx = Math.max(0, curRow.indexOf(focusedCartCtrlId));
+
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          if (colIdx + 1 < curRow.length) {
+            setFocusedCartCtrlId(curRow[colIdx + 1]);
+          }
+          return;
+        }
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          if (colIdx > 0) {
+            setFocusedCartCtrlId(curRow[colIdx - 1]);
+            return;
+          }
+          if (rowIdx === 0 || filteredItems.length === 0) {
+            setFocusZone('SEARCH');
+            searchRef.current?.focus();
+          } else {
+            setFocusZone('MENU');
+          }
+          return;
+        }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const nextRowIdx =
+            e.key === 'ArrowDown'
+              ? Math.min(cartRows.length - 1, rowIdx + 1)
+              : Math.max(0, rowIdx - 1);
+          const nextRow = cartRows[nextRowIdx];
+          if (!nextRow || nextRow.length === 0) return;
+          if (nextRow.length === 1) {
+            setFocusedCartCtrlId(nextRow[0]);
+            return;
+          }
+          const curEl = rightCtrlRefs.current[focusedCartCtrlId];
+          if (!curEl) {
+            setFocusedCartCtrlId(nextRow[0]);
+            return;
+          }
+          const curRect = curEl.getBoundingClientRect();
+          const curCenterX = curRect.left + curRect.width / 2;
+          let bestId = nextRow[0];
+          let bestDist = Infinity;
+          for (const candidateId of nextRow) {
+            const cEl = rightCtrlRefs.current[candidateId];
+            if (!cEl) continue;
+            const cRect = cEl.getBoundingClientRect();
+            const d = Math.abs(cRect.left + cRect.width / 2 - curCenterX);
+            if (d < bestDist) {
+              bestDist = d;
+              bestId = candidateId;
+            }
+          }
+          setFocusedCartCtrlId(bestId);
+          return;
+        }
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          activateCartControl(focusedCartCtrlId);
+          return;
+        }
+        if (focusedCartCtrlId.startsWith('item-saved-')) {
+          const snap = savedItems.find((s) => `item-saved-${s.lineId}` === focusedCartCtrlId);
+          if (!snap) return;
+          const canCancel = Boolean(onRemoveKotItem && editingOrder && !['BILLED', 'PAID', 'CANCELLED'].includes(editingOrder.status));
+          if ((e.key === '+' || e.key === '=') && onRepeatSavedLine) {
+            e.preventDefault();
+            onRepeatSavedLine(snap);
+            return;
+          }
+          if ((e.key === '-' || e.key === '_') && canCancel && editingOrder && onRemoveKotItem) {
+            e.preventDefault();
+            void onRemoveKotItem(editingOrder.id, snap.lineId, 1);
+            return;
+          }
+          if ((e.key === 'Delete' || e.key === 'Backspace') && canCancel && editingOrder && onRemoveKotItem) {
+            e.preventDefault();
+            void onRemoveKotItem(editingOrder.id, snap.lineId, snap.quantity);
+            return;
+          }
+        } else if (focusedCartCtrlId.startsWith('item-cart-')) {
+          const line = cart.find((c) => `item-cart-${c.id}` === focusedCartCtrlId);
+          if (!line) return;
+          if (e.key === '+' || e.key === '=') {
+            e.preventDefault();
+            internalQtyChangeRef.current = line.id;
+            onUpdateQty(line.id, 1);
+            return;
+          }
+          if (e.key === '-' || e.key === '_') {
+            e.preventDefault();
+            internalQtyChangeRef.current = line.id;
+            onUpdateQty(line.id, -1);
+            return;
+          }
+          if (e.key === 'Delete' || e.key === 'Backspace') {
+            e.preventDefault();
+            onRemoveLine(line.id);
+            return;
+          }
+        }
+        return;
+      }
+
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        if (filteredItems.length === 0) {
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            setFocusZone('CATEGORIES');
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            setFocusZone('CART');
+            setFocusedCartCtrlId('mode-dine-in');
+          }
+          return;
+        }
+        e.preventDefault();
+        const curEl = itemTileRefs.current[focusedItemIdx];
+        if (curEl) {
+          const curRect = curEl.getBoundingClientRect();
+          const rowTiles = itemTileRefs.current
+            .map((el, idx) => ({ el, idx }))
+            .filter((entry): entry is { el: HTMLElement; idx: number } => Boolean(entry.el))
+            .map((entry) => ({ ...entry, rect: entry.el.getBoundingClientRect() }))
+            .filter((entry) => Math.abs(entry.rect.top - curRect.top) <= 18);
+
+          if (e.key === 'ArrowLeft') {
+            const hasLeft = rowTiles.some((entry) => entry.rect.left < curRect.left - 8);
+            if (!hasLeft) {
+              setFocusZone('CATEGORIES');
+              return;
+            }
+          }
+          if (e.key === 'ArrowRight') {
+            const hasRight = rowTiles.some((entry) => entry.rect.left > curRect.left + 8);
+            if (!hasRight) {
+              setFocusZone('CART');
+              enterCartNearRect(curRect);
+              return;
+            }
+          }
+        }
+
+        const dir =
+          e.key === 'ArrowRight' ? 'RIGHT' : e.key === 'ArrowLeft' ? 'LEFT' : e.key === 'ArrowUp' ? 'UP' : 'DOWN';
+        const nextIdx = findNextGridIndex(itemTileRefs.current, focusedItemIdx, dir);
+        if (e.key === 'ArrowUp' && nextIdx === focusedItemIdx) {
+          setFocusZone('SEARCH');
+          searchRef.current?.focus();
+          searchRef.current?.select();
+          return;
+        }
+        if (nextIdx >= 0) {
+          setFocusedItemIdx(nextIdx);
+          itemTileRefs.current[nextIdx]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+        return;
+      }
+
+      const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+      if ((e.key === 'Enter' || e.key === ' ') && activeTag !== 'BUTTON') {
+        const target = filteredItems[focusedItemIdx];
+        if (!target) return;
+        e.preventDefault();
+        pickItemByKeyboard(target, 0);
+        return;
+      }
+
+      if (['1', '2', '3', '4'].includes(e.key)) {
+        const target = filteredItems[focusedItemIdx];
+        if (!target) return;
+        const vIdx = Number(e.key) - 1;
+        if (target.variants && target.variants[vIdx]) {
+          e.preventDefault();
+          pickItemByKeyboard(target, vIdx);
+        }
+        return;
+      }
+
+      if (e.key.toLowerCase() === 'a') {
+        const target = filteredItems[focusedItemIdx];
+        const hasAddons = Boolean(target && ((target.addonGroups && target.addonGroups.length > 0) || (target.modifiers && target.modifiers.length > 0)));
+        if (target && hasAddons && onOpenCustomize && target.available) {
+          e.preventDefault();
+          onOpenCustomize(target);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   const waiters = staff.filter((s) => ['WAITER', 'HOTEL_MANAGER', 'HOTEL_ADMIN'].includes(s.role));
 
   return (
     <div className="pp-billing-grid">
       {/* Left Category Sidebar */}
-      <aside className="pp-cat-rail">
+      <aside className={`pp-cat-rail${focusZone === 'CATEGORIES' ? ' kbd-zone-active' : ''}`}>
         <button
+          ref={(el) => {
+            catButtonRefs.current[0] = el;
+          }}
           type="button"
-          className={`pp-cat-btn ${selectedCat === 'FAVORITES' && !searchText && !shortCodeText ? 'favorite-active' : ''}`}
+          className={`pp-cat-btn ${selectedCat === 'FAVORITES' && !searchText ? 'favorite-active' : ''}${focusZone === 'CATEGORIES' && selectedCat === 'FAVORITES' ? ' kbd-cat-focus' : ''}`}
           onClick={() => {
             setSelectedCat('FAVORITES');
             setSearchText('');
-            setShortCodeText('');
           }}
         >
           Favorite Items
         </button>
         <button
+          ref={(el) => {
+            catButtonRefs.current[1] = el;
+          }}
           type="button"
-          className={`pp-cat-btn ${selectedCat === 'ALL' && !searchText && !shortCodeText ? 'active' : ''}`}
+          className={`pp-cat-btn ${selectedCat === 'ALL' && !searchText ? 'active' : ''}${focusZone === 'CATEGORIES' && selectedCat === 'ALL' ? ' kbd-cat-focus' : ''}`}
           onClick={() => {
             setSelectedCat('ALL');
             setSearchText('');
-            setShortCodeText('');
           }}
         >
           All Categories
         </button>
-        {categories.map((c) => (
+        {categories.map((c, idx) => (
           <button
             key={c.id}
+            ref={(el) => {
+              catButtonRefs.current[idx + 2] = el;
+            }}
             type="button"
-            className={`pp-cat-btn ${selectedCat === c.id && !searchText && !shortCodeText ? 'active' : ''}`}
+            className={`pp-cat-btn ${selectedCat === c.id && !searchText ? 'active' : ''}${focusZone === 'CATEGORIES' && selectedCat === c.id ? ' kbd-cat-focus' : ''}`}
             onClick={() => {
               setSelectedCat(c.id);
               setSearchText('');
-              setShortCodeText('');
             }}
           >
             {c.name}
@@ -288,9 +841,54 @@ export function PosBillingScreen({
             <Search size={15} color="#9ca3af" />
             <input
               ref={searchRef}
-              placeholder="Search Item (e.g. Sandwich, Pizza, Paneer)"
+              placeholder="Search Item or Short Code (F3 · Enter to Add)"
               value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
+              onFocus={() => setFocusZone('SEARCH')}
+              onChange={(e) => {
+                setSearchText(e.target.value);
+                setFocusedItemIdx(0);
+              }}
+              onKeyDown={(e) => {
+                const startPos = e.currentTarget.selectionStart ?? 0;
+                const endPos = e.currentTarget.selectionEnd ?? 0;
+                if (e.key === 'ArrowLeft' && (searchText.length === 0 || (startPos === 0 && endPos === 0))) {
+                  e.preventDefault();
+                  searchRef.current?.blur();
+                  setFocusZone('CATEGORIES');
+                  return;
+                }
+                if (e.key === 'ArrowRight' && (searchText.length === 0 || (startPos === searchText.length && endPos === searchText.length))) {
+                  e.preventDefault();
+                  searchRef.current?.blur();
+                  setFocusZone('CART');
+                  setFocusedCartCtrlId('mode-dine-in');
+                  return;
+                }
+                if (e.key === 'ArrowDown' && filteredItems.length > 0) {
+                  e.preventDefault();
+                  searchRef.current?.blur();
+                  setFocusZone('MENU');
+                  setFocusedItemIdx(0);
+                  itemTileRefs.current[0]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                  return;
+                }
+                if (e.key === 'Enter' && searchText.trim()) {
+                  e.preventDefault();
+                  const q = searchText.trim().toLowerCase();
+                  const exactShort = menuItems.find((m) => (m.shortCode ?? '').toLowerCase() === q);
+                  const target = exactShort ?? filteredItems[0];
+                  if (!target) return;
+                  if (target.variants && target.variants.length > 0) {
+                    const targetIdx = filteredItems.findIndex((i) => i.id === target.id);
+                    searchRef.current?.blur();
+                    setFocusZone('MENU');
+                    setFocusedItemIdx(targetIdx >= 0 ? targetIdx : 0);
+                  } else {
+                    pickItemByKeyboard(target, 0);
+                    if (exactShort) setSearchText('');
+                  }
+                }
+              }}
             />
             {searchText && (
               <button
@@ -302,37 +900,24 @@ export function PosBillingScreen({
               </button>
             )}
           </div>
-          <div className="pp-search-box">
-            <input
-              placeholder="Short Code (Enter)"
-              value={shortCodeText}
-              onChange={(e) => setShortCodeText(e.target.value)}
-              onKeyDown={handleShortCodeEnter}
-            />
-            {shortCodeText && (
-              <button
-                type="button"
-                style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#6b7280', fontWeight: 700 }}
-                onClick={() => setShortCodeText('')}
-              >
-                ×
-              </button>
-            )}
-          </div>
         </div>
 
         <div className="pp-items-grid">
-          {filteredItems.map((item) => {
+          {filteredItems.map((item, itemIdx) => {
             const diet = item.dietaryType ?? (item.vegetarian ? 'VEG' : 'NON_VEG');
             const dietClass = diet === 'NON_VEG' ? 'non-veg' : diet === 'EGG' ? 'egg' : '';
             const hasVariants = Boolean(item.variants && item.variants.length > 0);
             const hasAddons = Boolean((item.addonGroups && item.addonGroups.length > 0) || (item.modifiers && item.modifiers.length > 0));
+            const isKbdActive = focusZone === 'MENU' && itemIdx === focusedItemIdx;
 
             if ((hasVariants && onPickVariant) || (hasAddons && onOpenCustomize)) {
               return (
                 <div
                   key={item.id}
-                  className={`pp-item-tile ${dietClass} ${!item.available ? 'unavailable' : ''}`}
+                  ref={(el) => {
+                    itemTileRefs.current[itemIdx] = el;
+                  }}
+                  className={`pp-item-tile ${dietClass} ${!item.available ? 'unavailable' : ''}${isKbdActive ? ' kbd-active' : ''}`}
                   style={{ cursor: 'default', gap: 6, width: '100%' }}
                 >
                   <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'nowrap', gap: 6, width: '100%' }}>
@@ -447,9 +1032,13 @@ export function PosBillingScreen({
             return (
               <button
                 key={item.id}
+                ref={(el) => {
+                  itemTileRefs.current[itemIdx] = el;
+                }}
                 type="button"
                 disabled={!item.available}
-                className={`pp-item-tile ${dietClass} ${!item.available ? 'unavailable' : ''}`}
+                className={`pp-item-tile ${dietClass} ${!item.available ? 'unavailable' : ''}${isKbdActive ? ' kbd-active' : ''}`}
+                onFocus={() => setFocusedItemIdx(itemIdx)}
                 onClick={() => onPickItem(item)}
               >
                 <div style={{ fontWeight: 600, fontSize: 13, color: '#1f2937', lineHeight: 1.3 }}>
@@ -474,22 +1063,31 @@ export function PosBillingScreen({
       <aside className="pp-cart-pane">
         <div className="pp-mode-tabs">
           <button
+            ref={(el) => {
+              rightCtrlRefs.current['mode-dine-in'] = el;
+            }}
             type="button"
-            className={`pp-mode-tab ${orderType === 'DINE_IN' ? 'active' : ''}`}
+            className={`pp-mode-tab ${orderType === 'DINE_IN' ? 'active' : ''}${focusZone === 'CART' && focusedCartCtrlId === 'mode-dine-in' ? ' kbd-active' : ''}`}
             onClick={() => onSelectOrderType('DINE_IN')}
           >
             Dine In
           </button>
           <button
+            ref={(el) => {
+              rightCtrlRefs.current['mode-delivery'] = el;
+            }}
             type="button"
-            className={`pp-mode-tab ${orderType === 'DELIVERY' ? 'active' : ''}`}
+            className={`pp-mode-tab ${orderType === 'DELIVERY' ? 'active' : ''}${focusZone === 'CART' && focusedCartCtrlId === 'mode-delivery' ? ' kbd-active' : ''}`}
             onClick={() => onSelectOrderType('DELIVERY')}
           >
             Delivery
           </button>
           <button
+            ref={(el) => {
+              rightCtrlRefs.current['mode-pickup'] = el;
+            }}
             type="button"
-            className={`pp-mode-tab ${orderType === 'TAKEAWAY' || orderType === 'ONLINE_PICKUP' ? 'active' : ''}`}
+            className={`pp-mode-tab ${orderType === 'TAKEAWAY' || orderType === 'ONLINE_PICKUP' ? 'active' : ''}${focusZone === 'CART' && focusedCartCtrlId === 'mode-pickup' ? ' kbd-active' : ''}`}
             onClick={() => onSelectOrderType('TAKEAWAY')}
           >
             Pick Up
@@ -498,8 +1096,11 @@ export function PosBillingScreen({
 
         <div className="pp-meta-strip">
           <button
+            ref={(el) => {
+              rightCtrlRefs.current['meta-table'] = el;
+            }}
             type="button"
-            className="pp-meta-btn"
+            className={`pp-meta-btn${focusZone === 'CART' && focusedCartCtrlId === 'meta-table' ? ' kbd-active' : ''}`}
             onClick={onOpenTableView}
             title={
               selectedTable && selectedChairNumbers.length > 0
@@ -523,19 +1124,51 @@ export function PosBillingScreen({
               </span>
             )}
           </button>
-          <button type="button" className="pp-meta-btn" onClick={() => setCustomerModal(true)} title="Guest Details">
+          <button
+            ref={(el) => {
+              rightCtrlRefs.current['meta-guest'] = el;
+            }}
+            type="button"
+            className={`pp-meta-btn${focusZone === 'CART' && focusedCartCtrlId === 'meta-guest' ? ' kbd-active' : ''}`}
+            onClick={() => setCustomerModal(true)}
+            title="Guest Details"
+          >
             <User size={15} />
             <span>{meta.customerName ? meta.customerName.slice(0, 8) : 'Guest'}</span>
           </button>
-          <button type="button" className="pp-meta-btn" onClick={() => setPaxModal(true)} title="Pax Count">
+          <button
+            ref={(el) => {
+              rightCtrlRefs.current['meta-pax'] = el;
+            }}
+            type="button"
+            className={`pp-meta-btn${focusZone === 'CART' && focusedCartCtrlId === 'meta-pax' ? ' kbd-active' : ''}`}
+            onClick={() => setPaxModal(true)}
+            title="Pax Count"
+          >
             <Users size={15} />
             <span>{meta.paxCount} Pax</span>
           </button>
-          <button type="button" className="pp-meta-btn" onClick={() => setNoteModal(true)} title="Order Note">
+          <button
+            ref={(el) => {
+              rightCtrlRefs.current['meta-note'] = el;
+            }}
+            type="button"
+            className={`pp-meta-btn${focusZone === 'CART' && focusedCartCtrlId === 'meta-note' ? ' kbd-active' : ''}`}
+            onClick={() => setNoteModal(true)}
+            title="Order Note"
+          >
             <Edit3 size={15} />
             <span>{meta.orderNote ? 'Note ✓' : 'Note'}</span>
           </button>
-          <button type="button" className="pp-meta-btn" onClick={() => setWaiterModal(true)} title="Assign Waiter">
+          <button
+            ref={(el) => {
+              rightCtrlRefs.current['meta-waiter'] = el;
+            }}
+            type="button"
+            className={`pp-meta-btn${focusZone === 'CART' && focusedCartCtrlId === 'meta-waiter' ? ' kbd-active' : ''}`}
+            onClick={() => setWaiterModal(true)}
+            title="Assign Waiter"
+          >
             <UserCheck size={15} />
             <span>{meta.assignedWaiterName ? meta.assignedWaiterName.split(' ')[0] : 'Waiter'}</span>
           </button>
@@ -572,8 +1205,11 @@ export function PosBillingScreen({
             </div>
             {onStartNewOrder && (
               <button
+                ref={(el) => {
+                  rightCtrlRefs.current['order-new'] = el;
+                }}
                 type="button"
-                className="pp-btn-outline"
+                className={`pp-btn-outline${focusZone === 'CART' && focusedCartCtrlId === 'order-new' ? ' kbd-active' : ''}`}
                 style={{ padding: '2px 8px', fontSize: 11 }}
                 onClick={onStartNewOrder}
               >
@@ -611,8 +1247,17 @@ export function PosBillingScreen({
             const canCancelKotLine = Boolean(
               onRemoveKotItem && !['BILLED', 'PAID', 'CANCELLED'].includes(editingOrder.status)
             );
+            const ctrlId = `item-saved-${snap.lineId}`;
+            const isKbdCartRow = focusZone === 'CART' && focusedCartCtrlId === ctrlId;
             return (
-              <div key={snap.lineId} className="pp-cart-row" style={{ background: '#fafafa', opacity: removingLineId === snap.lineId ? 0.55 : 0.95 }}>
+              <div
+                key={snap.lineId}
+                ref={(el) => {
+                  rightCtrlRefs.current[ctrlId] = el;
+                }}
+                className={`pp-cart-row${isKbdCartRow ? ' kbd-active' : ''}`}
+                style={{ background: '#fafafa', opacity: removingLineId === snap.lineId ? 0.55 : 0.95 }}
+              >
                 {canCancelKotLine ? (
                   <button
                     type="button"
@@ -734,13 +1379,17 @@ export function PosBillingScreen({
                 : 'In Cache (Unsaved · Click Save to save in DB)'}
             </div>
           )}
-          {cart.map((line) => (
+          {cart.map((line) => {
+            const ctrlId = `item-cart-${line.id}`;
+            const isKbdCartRow = focusZone === 'CART' && focusedCartCtrlId === ctrlId;
+            return (
             <div
               key={line.id}
               ref={(el) => {
                 rowRefs.current[line.id] = el;
+                rightCtrlRefs.current[ctrlId] = el;
               }}
-              className="pp-cart-row"
+              className={`pp-cart-row${isKbdCartRow ? ' kbd-active' : ''}`}
               style={{
                 background: flashLineId === line.id ? '#fff1f2' : undefined,
                 transition: 'background-color 0.35s ease',
@@ -799,7 +1448,8 @@ export function PosBillingScreen({
                 <div style={{ fontSize: 10.5, color: '#6b7280' }}>{formatMoneyMinor(line.unitPriceMinor)}</div>
               </div>
             </div>
-          ))}
+            );
+          })}
 
           {cart.length === 0 && !editingOrder && (
             <div style={{ textAlign: 'center', padding: '56px 16px', color: '#9ca3af' }}>
@@ -815,14 +1465,23 @@ export function PosBillingScreen({
           <div className="k-between">
             <div className="k-row" style={{ gap: 6 }}>
               <button
+                ref={(el) => {
+                  rightCtrlRefs.current['footer-discount'] = el;
+                }}
                 type="button"
-                className="pp-btn-red"
+                className={`pp-btn-red${focusZone === 'CART' && focusedCartCtrlId === 'footer-discount' ? ' kbd-active' : ''}`}
                 style={{ padding: '4px 9px', fontSize: 11.5 }}
                 onClick={() => setDiscountModal(true)}
               >
                 {meta.discountPercent > 0 ? `Disc ${meta.discountPercent}%` : 'Discount / Split'}
               </button>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11.5, cursor: 'pointer' }}>
+              <label
+                ref={(el) => {
+                  rightCtrlRefs.current['footer-complimentary'] = el;
+                }}
+                className={`pp-footer-toggle${focusZone === 'CART' && focusedCartCtrlId === 'footer-complimentary' ? ' kbd-active' : ''}`}
+                style={{ fontSize: 11.5 }}
+              >
                 <input
                   type="checkbox"
                   checked={meta.complimentary}
@@ -837,8 +1496,16 @@ export function PosBillingScreen({
           </div>
 
           <div className="k-row" style={{ justifyContent: 'space-between', fontSize: 12, borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: 6 }}>
-            {(['CASH', 'UPI', 'CARD', 'DUE', 'OTHER', 'PART'] as PosSettlementPayMode[]).map((mode) => (
-              <label key={mode} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+            {(['CASH', 'UPI', 'CARD', 'DUE', 'OTHER', 'PART'] as PosSettlementPayMode[]).map((mode) => {
+              const payCtrlId = `pay-${mode}`;
+              return (
+              <label
+                key={mode}
+                ref={(el) => {
+                  rightCtrlRefs.current[payCtrlId] = el;
+                }}
+                className={`pp-footer-toggle${focusZone === 'CART' && focusedCartCtrlId === payCtrlId ? ' kbd-active' : ''}`}
+              >
                 <input
                   type="radio"
                   name="posPayMode"
@@ -857,19 +1524,38 @@ export function PosBillingScreen({
                   ? 'Other'
                   : 'Part'}
               </label>
-            ))}
+              );
+            })}
           </div>
 
           <div className="k-row" style={{ justifyContent: 'space-between', fontSize: 11.5 }}>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+            <label
+              ref={(el) => {
+                rightCtrlRefs.current['chk-paid'] = el;
+              }}
+              className={`pp-footer-toggle${focusZone === 'CART' && focusedCartCtrlId === 'chk-paid' ? ' kbd-active' : ''}`}
+              style={{ gap: 5 }}
+            >
               <input type="checkbox" checked={meta.itsPaid} onChange={(e) => onUpdateMeta({ itsPaid: e.target.checked })} />
               It&apos;s Paid
             </label>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+            <label
+              ref={(el) => {
+                rightCtrlRefs.current['chk-loyalty'] = el;
+              }}
+              className={`pp-footer-toggle${focusZone === 'CART' && focusedCartCtrlId === 'chk-loyalty' ? ' kbd-active' : ''}`}
+              style={{ gap: 5 }}
+            >
               <input type="checkbox" checked={meta.loyaltyApplied} onChange={(e) => onUpdateMeta({ loyaltyApplied: e.target.checked })} />
               Loyalty
             </label>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+            <label
+              ref={(el) => {
+                rightCtrlRefs.current['chk-sms'] = el;
+              }}
+              className={`pp-footer-toggle${focusZone === 'CART' && focusedCartCtrlId === 'chk-sms' ? ' kbd-active' : ''}`}
+              style={{ gap: 5 }}
+            >
               <input type="checkbox" checked={meta.sendFeedbackSms} onChange={(e) => onUpdateMeta({ sendFeedbackSms: e.target.checked })} />
               Send Feedback SMS
             </label>
@@ -877,49 +1563,69 @@ export function PosBillingScreen({
 
           <div className="pp-action-buttons-row">
             <button
+              ref={(el) => {
+                rightCtrlRefs.current['act-save'] = el;
+              }}
               type="button"
-              disabled={submitting || (cart.length === 0 && !editingOrder) || editingOrder?.status === 'PAID'}
+              disabled={!canSave}
+              className={focusZone === 'CART' && focusedCartCtrlId === 'act-save' ? 'kbd-active' : undefined}
               style={{ background: '#d92b2b', color: '#fff' }}
+              title="Save Order (F8)"
               onClick={() => void triggerAction('SAVE')}
             >
-              {submittingAction === 'SAVE' ? 'Saving...' : editingOrder?.status === 'PAID' ? 'Saved ✓' : 'Save'}
+              {submittingAction === 'SAVE' ? 'Saving...' : editingOrder?.status === 'PAID' ? 'Saved ✓' : 'Save (F8)'}
             </button>
             <button
+              ref={(el) => {
+                rightCtrlRefs.current['act-print'] = el;
+              }}
               type="button"
-              disabled={submitting || (cart.length === 0 && !editingOrder)}
+              disabled={!canPrintOrEbill}
+              className={focusZone === 'CART' && focusedCartCtrlId === 'act-print' ? 'kbd-active' : undefined}
               style={{ background: '#d92b2b', color: '#fff' }}
+              title="Paid & Print Receipt (F9 or Ctrl+Enter)"
               onClick={() => void triggerAction('SAVE_PRINT')}
             >
-              {submittingAction === 'SAVE_PRINT' ? 'Printing...' : 'Paid & Print'}
+              {submittingAction === 'SAVE_PRINT' ? 'Printing...' : 'Paid & Print (F9)'}
             </button>
             <button
+              ref={(el) => {
+                rightCtrlRefs.current['act-ebill'] = el;
+              }}
               type="button"
-              disabled={submitting || (cart.length === 0 && !editingOrder)}
+              disabled={!canPrintOrEbill}
+              className={focusZone === 'CART' && focusedCartCtrlId === 'act-ebill' ? 'kbd-active' : undefined}
               style={{ background: '#d92b2b', color: '#fff' }}
+              title="Save & Download eBill (F10)"
               onClick={() => void triggerAction('SAVE_EBILL')}
             >
-              {submittingAction === 'SAVE_EBILL' ? 'Saving...' : 'Save & eBill'}
+              {submittingAction === 'SAVE_EBILL' ? 'Saving...' : 'Save & eBill (F10)'}
             </button>
             <button
+              ref={(el) => {
+                rightCtrlRefs.current['act-kot'] = el;
+              }}
               type="button"
-              disabled={
-                submitting ||
-                (cart.length === 0 &&
-                  !(Boolean(editingOrder) && (editingOrder!.kotCount ?? 0) === 0 && !['HOLD', 'DRAFT', 'CANCELLED'].includes(editingOrder!.status)))
-              }
+              disabled={!canKot}
+              className={focusZone === 'CART' && focusedCartCtrlId === 'act-kot' ? 'kbd-active' : undefined}
               style={{ background: '#26292e', color: '#fff', borderColor: '#4b5563' }}
+              title="Send to Kitchen (F6)"
               onClick={() => void triggerAction('KOT')}
             >
-              {submittingAction === 'KOT' ? 'Sending...' : 'KOT'}
+              {submittingAction === 'KOT' ? 'Sending...' : 'KOT (F6)'}
             </button>
             <button
+              ref={(el) => {
+                rightCtrlRefs.current['act-hold'] = el;
+              }}
               type="button"
-              disabled={submitting || (cart.length === 0 && !editingOrder) || (Boolean(editingOrder) && !['HOLD', 'DRAFT'].includes(editingOrder!.status))}
-              title={editingOrder && !['HOLD', 'DRAFT'].includes(editingOrder.status) ? 'Running KOT orders cannot be placed on Hold' : 'Save order on Hold'}
+              disabled={!canHold}
+              className={focusZone === 'CART' && focusedCartCtrlId === 'act-hold' ? 'kbd-active' : undefined}
+              title={editingOrder && !['HOLD', 'DRAFT'].includes(editingOrder.status) ? 'Running KOT orders cannot be placed on Hold' : 'Save order on Hold (F7)'}
               style={{ background: '#ffffff', color: '#1f2937' }}
               onClick={() => void triggerAction('HOLD')}
             >
-              {submittingAction === 'HOLD' ? 'Holding...' : 'Hold'}
+              {submittingAction === 'HOLD' ? 'Holding...' : 'Hold (F7)'}
             </button>
           </div>
         </div>
@@ -928,7 +1634,7 @@ export function PosBillingScreen({
       <Modal open={customerModal} title="Guest / Delivery Details" onClose={() => setCustomerModal(false)}>
         <div className="k-field">
           <label className="k-label">Customer Name</label>
-          <input className="k-input" value={meta.customerName} onChange={(e) => onUpdateMeta({ customerName: e.target.value })} placeholder="Guest name" />
+          <input autoFocus className="k-input" value={meta.customerName} onChange={(e) => onUpdateMeta({ customerName: e.target.value })} placeholder="Guest name" />
         </div>
         <div className="k-field">
           <label className="k-label">Mobile Number</label>
@@ -946,7 +1652,21 @@ export function PosBillingScreen({
       <Modal open={paxModal} title="Guest Count (Pax)" onClose={() => setPaxModal(false)}>
         <div className="k-field">
           <label className="k-label">Number of Guests</label>
-          <input className="k-input" type="number" min={1} max={50} value={meta.paxCount} onChange={(e) => onUpdateMeta({ paxCount: Number(e.target.value) || 1 })} />
+          <input
+            autoFocus
+            className="k-input"
+            type="number"
+            min={1}
+            max={50}
+            value={meta.paxCount}
+            onChange={(e) => onUpdateMeta({ paxCount: Number(e.target.value) || 1 })}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                setPaxModal(false);
+              }
+            }}
+          />
         </div>
         <button type="button" className="pp-btn-red" onClick={() => setPaxModal(false)}>Save</button>
       </Modal>
@@ -954,7 +1674,7 @@ export function PosBillingScreen({
       <Modal open={noteModal} title="Special Order Note" onClose={() => setNoteModal(false)}>
         <div className="k-field">
           <label className="k-label">Order Instructions</label>
-          <textarea className="k-textarea" rows={3} value={meta.orderNote} onChange={(e) => onUpdateMeta({ orderNote: e.target.value })} placeholder="Allergy info, less oil, serve together..." />
+          <textarea autoFocus className="k-textarea" rows={3} value={meta.orderNote} onChange={(e) => onUpdateMeta({ orderNote: e.target.value })} placeholder="Allergy info, less oil, serve together..." />
         </div>
         <button type="button" className="pp-btn-red" onClick={() => setNoteModal(false)}>Save Note</button>
       </Modal>
@@ -963,11 +1683,18 @@ export function PosBillingScreen({
         <div className="k-field">
           <label className="k-label">Waiter</label>
           <select
+            autoFocus
             className="k-select"
             value={meta.assignedWaiterId}
             onChange={(e) => {
               const found = waiters.find((w) => w.userId === e.target.value);
               onUpdateMeta({ assignedWaiterId: e.target.value, assignedWaiterName: found?.fullName ?? '' });
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                setWaiterModal(false);
+              }
             }}
           >
             <option value="">Unassigned</option>
@@ -984,12 +1711,19 @@ export function PosBillingScreen({
           <div className="k-field">
             <label className="k-label">Discount (%)</label>
             <input
+              autoFocus
               className="k-input"
               type="number"
               min={0}
               max={100}
               value={meta.discountPercent}
               onChange={(e) => onUpdateMeta({ discountPercent: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  setDiscountModal(false);
+                }
+              }}
             />
           </div>
           <div className="k-field">

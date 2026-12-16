@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRightLeft, Calendar, Clock, QrCode, RefreshCw } from 'lucide-react';
 import type { DiningTableDto, FloorSectionDto, OrderDto } from './core/contracts';
 import { formatMoneyMinor } from './core/permissions';
+import { findNextGridIndex, hasOpenModal, isTypingTarget } from './core/kbdNav';
 import {
   createDefaultReservationSchedule,
   formatReservationSlotPreview,
@@ -104,6 +105,8 @@ export function TableViewScreen({
   const [contactlessOpen, setContactlessOpen] = useState(false);
   const [chairPickerTable, setChairPickerTable] = useState<DiningTableDto | null>(null);
   const [pickedChairs, setPickedChairs] = useState<number[]>([]);
+  const [kbdTableIdx, setKbdTableIdx] = useState(0);
+  const tileRefs = useRef<Array<HTMLDivElement | null>>([]);
 
   const [newTableForm, setNewTableForm] = useState({
     sectionId: sections[0]?.id ?? '',
@@ -195,6 +198,107 @@ export function TableViewScreen({
     if (selectedAreaId === 'ALL') return groupedSections;
     return groupedSections.filter((g) => g.id === selectedAreaId);
   }, [groupedSections, selectedAreaId]);
+
+  const visibleTables = useMemo(
+    () => visibleGroups.flatMap((g) => g.tables),
+    [visibleGroups]
+  );
+
+  const tableIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    visibleTables.forEach((t, idx) => map.set(t.id, idx));
+    return map;
+  }, [visibleTables]);
+
+  useEffect(() => {
+    if (visibleTables.length === 0) {
+      setKbdTableIdx(0);
+    } else if (kbdTableIdx >= visibleTables.length) {
+      setKbdTableIdx(0);
+    }
+  }, [visibleTables.length, kbdTableIdx]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (hasOpenModal()) return;
+      if (isTypingTarget(e.target)) return;
+
+      const key = e.key;
+      if (key === 'ArrowRight' || key === 'ArrowLeft' || key === 'ArrowUp' || key === 'ArrowDown') {
+        if (visibleTables.length === 0) return;
+        e.preventDefault();
+        const dir =
+          key === 'ArrowRight' ? 'RIGHT' : key === 'ArrowLeft' ? 'LEFT' : key === 'ArrowUp' ? 'UP' : 'DOWN';
+        const nextIdx = findNextGridIndex(tileRefs.current, kbdTableIdx, dir);
+        if (nextIdx >= 0) {
+          setKbdTableIdx(nextIdx);
+          tileRefs.current[nextIdx]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+        return;
+      }
+
+      if (key === 'Enter' || key === ' ') {
+        const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+        if (activeTag === 'BUTTON' || activeTag === 'A') return;
+        const target = visibleTables[kbdTableIdx];
+        if (!target) return;
+        e.preventDefault();
+        void handleTileClick(target);
+        return;
+      }
+
+      const lower = key.toLowerCase();
+      if (lower === 'c') {
+        const target = visibleTables[kbdTableIdx];
+        if (!target || target.capacity <= 1) return;
+        const vs = getVisualState(target);
+        const hasFullOrder =
+          vs.orders.some((o) => !o.chairNumbers || o.chairNumbers.length === 0) ||
+          vs.drafts.some((d) => d.chairNumbers.length === 0);
+        const blocked =
+          hasFullOrder ||
+          (target.status === 'PAID' && vs.orders.length === 0 && vs.drafts.length === 0) ||
+          (target.status === 'RESERVED' && vs.orders.length === 0 && vs.drafts.length === 0);
+        if (!blocked) {
+          e.preventDefault();
+          setPickedChairs([]);
+          setChairPickerTable(target);
+        }
+        return;
+      }
+
+      if (lower === 'n' && onStartDineInNA) {
+        e.preventDefault();
+        onStartDineInNA();
+        return;
+      }
+      if (lower === 'd') {
+        e.preventDefault();
+        onStartDelivery();
+        return;
+      }
+      if (lower === 'p') {
+        e.preventDefault();
+        onStartPickUp();
+        return;
+      }
+      if (key === '[' || key === ']') {
+        if (groupedSections.length === 0) return;
+        e.preventDefault();
+        const areaIds = ['ALL', ...groupedSections.map((g) => g.id)];
+        const curPos = Math.max(0, areaIds.indexOf(selectedAreaId));
+        const nextPos =
+          key === ']'
+            ? (curPos + 1) % areaIds.length
+            : (curPos - 1 + areaIds.length) % areaIds.length;
+        setSelectedAreaId(areaIds[nextPos]);
+        setKbdTableIdx(0);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const getVisualState = (t: DiningTableDto): { cls: string; label: string; subLabel?: string; orders: OrderDto[]; drafts: TableDraftSummary[] } => {
     const activeOrders = ordersByTableId.get(t.id) ?? [];
@@ -408,6 +512,8 @@ export function TableViewScreen({
             <div className="pp-table-grid">
               {group.tables.map((t) => {
                 const vs = getVisualState(t);
+                const flatIdx = tableIndexById.get(t.id) ?? -1;
+                const isKbdSelected = flatIdx >= 0 && flatIdx === kbdTableIdx;
                 const hasFullOrder =
                   vs.orders.some((o) => !o.chairNumbers || o.chairNumbers.length === 0) ||
                   vs.drafts.some((d) => d.chairNumbers.length === 0);
@@ -419,12 +525,18 @@ export function TableViewScreen({
                 return (
                   <div
                     key={t.id}
-                    className={`pp-table-tile ${vs.cls}`}
+                    ref={(el) => {
+                      if (flatIdx >= 0) tileRefs.current[flatIdx] = el;
+                    }}
+                    className={`pp-table-tile ${vs.cls}${isKbdSelected ? ' kbd-active' : ''}`}
                     title={t.reservationName ? `Reserved: ${t.reservationName}` : `Table ${t.tableNumber}`}
                   >
                     <button
                       type="button"
                       className="pp-table-tile-main"
+                      onFocus={() => {
+                        if (flatIdx >= 0) setKbdTableIdx(flatIdx);
+                      }}
                       onClick={() => void handleTileClick(t)}
                     >
                       <strong style={{ fontSize: 14 }}>{t.tableNumber}</strong>

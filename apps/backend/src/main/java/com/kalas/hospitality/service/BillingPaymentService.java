@@ -5,6 +5,7 @@ import com.kalas.hospitality.domain.*;
 import com.kalas.hospitality.repository.*;
 import com.kalas.hospitality.security.PermissionCatalog;
 import com.kalas.hospitality.security.TenantPrincipal;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -29,6 +30,8 @@ public class BillingPaymentService {
     private final OutboxService outboxService;
     private final AuditService auditService;
     private final TableSeatService tableSeatService;
+    private final SequenceCounterService counterService;
+    private final OrderService orderService;
 
     public BillingPaymentService(
             OrderRepository orderRepo,
@@ -45,6 +48,31 @@ public class BillingPaymentService {
             OutboxService outboxService,
             AuditService auditService,
             TableSeatService tableSeatService) {
+        this(
+                orderRepo, branchRepo, hotelRepo, invoiceRepo, paymentRepo, refundRepo,
+                shiftRepo, tableRepo, membershipRepo, approvalRepo, pricingEngine,
+                outboxService, auditService, tableSeatService, null, null
+        );
+    }
+
+    @Autowired
+    public BillingPaymentService(
+            OrderRepository orderRepo,
+            BranchRepository branchRepo,
+            HotelSettingsRepository hotelRepo,
+            InvoiceRepository invoiceRepo,
+            PaymentRepository paymentRepo,
+            RefundRecordRepository refundRepo,
+            CashShiftRepository shiftRepo,
+            DiningTableRepository tableRepo,
+            MembershipRepository membershipRepo,
+            ApprovalRequestRepository approvalRepo,
+            OrderPricingEngine pricingEngine,
+            OutboxService outboxService,
+            AuditService auditService,
+            TableSeatService tableSeatService,
+            SequenceCounterService counterService,
+            OrderService orderService) {
         this.orderRepo = orderRepo;
         this.branchRepo = branchRepo;
         this.hotelRepo = hotelRepo;
@@ -59,6 +87,16 @@ public class BillingPaymentService {
         this.outboxService = outboxService;
         this.auditService = auditService;
         this.tableSeatService = tableSeatService;
+        this.counterService = counterService;
+        this.orderService = orderService;
+    }
+
+    private String allocateInvoiceNumber(String tenantId, String branchId, String prefix, String branchCode) {
+        String key = "INV:" + tenantId + ":" + branchId;
+        long seq = counterService != null
+                ? counterService.next(key, () -> invoiceRepo.countByTenantIdAndBranchId(tenantId, branchId))
+                : invoiceRepo.countByTenantIdAndBranchId(tenantId, branchId) + 1;
+        return prefix + "-" + branchCode + "-" + Year.now().getValue() + "-" + String.format("%05d", seq);
     }
 
     public record IssueBillRequest(
@@ -81,6 +119,82 @@ public class BillingPaymentService {
     public record RefundRequestPayload(long amountMinor, String reason) {}
     public record CashMovementRequest(String type, long amountMinor, String reason) {}
     public record CloseShiftRequest(long countedCashMinor, String notes) {}
+    public record PosCheckoutRequest(
+            String orderId,
+            String orderStatus,
+            OrderService.CreateOrderRequest order,
+            List<OrderPricingEngine.OrderLineInput> newItems,
+            Integer discountPercent,
+            String discountReason,
+            Boolean complimentary,
+            Boolean bogoApplied,
+            Boolean loyaltyApplied,
+            Boolean sendFeedbackSms,
+            String payMode,
+            Boolean itsPaid) {}
+    public record PosCheckoutResult(Order order, Invoice invoice, Payment payment) {}
+
+    public PosCheckoutResult posCheckout(TenantPrincipal actor, String branchId, PosCheckoutRequest req) {
+        if (orderService == null) {
+            throw ApiException.badRequest("CHECKOUT_UNAVAILABLE", "Order service unavailable.");
+        }
+        Order targetOrder;
+        boolean hasNewItems = req.newItems() != null && !req.newItems().isEmpty();
+        if (req.orderId() != null && !req.orderId().isBlank()) {
+            boolean wasHoldOrDraft = "HOLD".equals(req.orderStatus()) || "DRAFT".equals(req.orderStatus());
+            if (hasNewItems && wasHoldOrDraft && req.order() != null) {
+                targetOrder = orderService.updateOrderDetails(actor, req.orderId(), req.order());
+            } else if (hasNewItems && !"BILLED".equals(req.orderStatus()) && !"PAID".equals(req.orderStatus()) && !"CANCELLED".equals(req.orderStatus())) {
+                targetOrder = orderService.addItems(actor, req.orderId(), new OrderService.AddOrderItemsRequest(req.newItems(), false));
+            } else {
+                targetOrder = orderService.getAuthorizedOrder(actor, req.orderId());
+            }
+        } else {
+            if (req.order() == null) {
+                throw ApiException.badRequest("EMPTY_ORDER", "Order details are required.");
+            }
+            targetOrder = orderService.createOrder(actor, branchId, req.order());
+        }
+
+        Invoice invoice = issueBillForOrder(
+                actor,
+                targetOrder,
+                new IssueBillRequest(
+                        targetOrder.getId(),
+                        req.discountPercent(),
+                        req.discountReason(),
+                        req.complimentary(),
+                        req.bogoApplied(),
+                        req.loyaltyApplied(),
+                        req.sendFeedbackSms()
+                )
+        );
+
+        Payment payment = null;
+        String mode = req.payMode() != null ? req.payMode() : "CASH";
+        if (Boolean.TRUE.equals(req.itsPaid())
+                && !"DUE".equals(mode)
+                && !"PART".equals(mode)
+                && !"PAID".equals(invoice.getStatus())) {
+            long remaining = Math.max(0L, invoice.getTotalMinor() - invoice.getPaidMinor());
+            if (remaining > 0) {
+                String method = switch (mode) {
+                    case "UPI" -> "UPI";
+                    case "CARD" -> "CARD";
+                    case "OTHER" -> "OTHER";
+                    default -> "CASH";
+                };
+                payment = capturePaymentForInvoice(
+                        actor,
+                        invoice,
+                        targetOrder,
+                        new CapturePaymentRequest(invoice.getId(), method, remaining, null, null, false)
+                );
+            }
+        }
+
+        return new PosCheckoutResult(targetOrder, invoice, payment);
+    }
 
     public Invoice issueBill(TenantPrincipal actor, IssueBillRequest req) {
         Order order = orderRepo.findByIdAndTenantId(req.orderId(), actor.tenantId())
@@ -88,6 +202,10 @@ public class BillingPaymentService {
         if (!actor.canAccessBranch(order.getBranchId())) {
             throw ApiException.forbidden("BRANCH_ACCESS_DENIED", "Unauthorized branch.");
         }
+        return issueBillForOrder(actor, order, req);
+    }
+
+    private Invoice issueBillForOrder(TenantPrincipal actor, Order order, IssueBillRequest req) {
         // Return existing invoice if already issued (invoices are immutable!)
         var existing = invoiceRepo.findByOrderIdAndTenantId(order.getId(), actor.tenantId());
         if (existing.isPresent()) {
@@ -143,8 +261,7 @@ public class BillingPaymentService {
         HotelSettings settings = hotelRepo.findByTenantId(actor.tenantId()).orElse(null);
         String prefix = settings != null && settings.getInvoicePrefix() != null ? settings.getInvoicePrefix() : "INV";
         String branchCode = branch != null ? branch.getCode() : "BR";
-        long seq = invoiceRepo.countByTenantIdAndBranchId(actor.tenantId(), order.getBranchId()) + 1;
-        String invNumber = prefix + "-" + branchCode + "-" + Year.now().getValue() + "-" + String.format("%05d", seq);
+        String invNumber = allocateInvoiceNumber(actor.tenantId(), order.getBranchId(), prefix, branchCode);
 
         Invoice invoice = new Invoice();
         invoice.setTenantId(actor.tenantId());
@@ -217,6 +334,17 @@ public class BillingPaymentService {
         if (!actor.canAccessBranch(invoice.getBranchId())) {
             throw ApiException.forbidden("BRANCH_ACCESS_DENIED", "Unauthorized branch.");
         }
+        return capturePaymentForInvoice(actor, invoice, null, req);
+    }
+
+    private Payment capturePaymentForInvoice(
+            TenantPrincipal actor,
+            Invoice invoice,
+            Order preloadedOrder,
+            CapturePaymentRequest req) {
+        if (req.amountMinor() <= 0) {
+            throw ApiException.badRequest("INVALID_AMOUNT", "Payment amount must be positive.");
+        }
         if ("PAID".equals(invoice.getStatus())) {
             throw ApiException.conflict("INVOICE_ALREADY_PAID", "Invoice is already fully paid.");
         }
@@ -263,7 +391,10 @@ public class BillingPaymentService {
         }
 
         if ("PAID".equals(invoice.getStatus())) {
-            orderRepo.findByIdAndTenantId(invoice.getOrderId(), actor.tenantId()).ifPresent(order -> {
+            Order order = preloadedOrder != null
+                    ? preloadedOrder
+                    : orderRepo.findByIdAndTenantId(invoice.getOrderId(), actor.tenantId()).orElse(null);
+            if (order != null) {
                 order.setStatus("PAID");
                 order.touch();
                 orderRepo.save(order);
@@ -271,7 +402,7 @@ public class BillingPaymentService {
                     tableRepo.findByIdAndTenantId(order.getTableId(), actor.tenantId())
                             .ifPresent(t -> tableSeatService.syncTableOccupancy(actor.tenantId(), t, Boolean.TRUE.equals(req.keepTablePaid())));
                 }
-            });
+            }
         }
 
         outboxService.recordAndBroadcast(actor.tenantId(), invoice.getBranchId(), "PAYMENT", payment.getId(), 1, "PaymentCaptured", "orders",

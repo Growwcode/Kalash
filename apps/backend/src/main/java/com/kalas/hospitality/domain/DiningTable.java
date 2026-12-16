@@ -1,12 +1,14 @@
 package com.kalas.hospitality.domain;
 
 import org.springframework.data.annotation.Transient;
+import org.springframework.data.mongodb.core.index.CompoundIndex;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.Instant;
 import java.util.List;
 
 @Document(collection = "tables")
+@CompoundIndex(name = "idx_tables_tenant_branch_num", def = "{'tenantId': 1, 'branchId': 1, 'tableNumber': 1}")
 public class DiningTable extends BaseTenantDocument {
     private String sectionId;
     private String sectionName;

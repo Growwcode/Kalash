@@ -1,13 +1,18 @@
 package com.kalas.hospitality.domain;
 
 import org.springframework.data.mongodb.core.index.CompoundIndex;
+import org.springframework.data.mongodb.core.index.CompoundIndexes;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.Instant;
 import java.util.List;
 
 @Document(collection = "invoices")
-@CompoundIndex(name = "idx_invoices_tenant_branch_num", def = "{'tenantId': 1, 'branchId': 1, 'invoiceNumber': 1}", unique = true)
+@CompoundIndexes({
+    @CompoundIndex(name = "idx_invoices_tenant_branch_num", def = "{'tenantId': 1, 'branchId': 1, 'invoiceNumber': 1}", unique = true),
+    @CompoundIndex(name = "idx_invoices_tenant_order", def = "{'tenantId': 1, 'orderId': 1}"),
+    @CompoundIndex(name = "idx_invoices_tenant_branch_issued", def = "{'tenantId': 1, 'branchId': 1, 'issuedAt': -1}")
+})
 public class Invoice extends BaseTenantDocument {
     private String orderId;
     private String orderNumber;

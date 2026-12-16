@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 
 export function PageHeader({
@@ -79,9 +79,27 @@ export function Modal({
   onClose: () => void;
   children: React.ReactNode;
 }) {
+  const backdropRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const backdrops = document.querySelectorAll('.k-modal-backdrop');
+      if (backdrops.length > 0 && backdrops[backdrops.length - 1] !== backdropRef.current) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
   return (
-    <div className="k-modal-backdrop" onClick={onClose}>
+    <div ref={backdropRef} className="k-modal-backdrop" onClick={onClose}>
       <div className="k-modal" onClick={(e) => e.stopPropagation()}>
         <div className="k-modal-header">
           <h3 className="k-modal-title">{title}</h3>

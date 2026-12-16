@@ -1,13 +1,19 @@
 package com.kalas.hospitality.domain;
 
 import org.springframework.data.mongodb.core.index.CompoundIndex;
+import org.springframework.data.mongodb.core.index.CompoundIndexes;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.util.ArrayList;
 import java.util.List;
 
 @Document(collection = "orders")
-@CompoundIndex(name = "idx_orders_tenant_branch_num", def = "{'tenantId': 1, 'branchId': 1, 'orderNumber': 1}", unique = true)
+@CompoundIndexes({
+    @CompoundIndex(name = "idx_orders_tenant_branch_num", def = "{'tenantId': 1, 'branchId': 1, 'orderNumber': 1}", unique = true),
+    @CompoundIndex(name = "idx_orders_tenant_branch_created", def = "{'tenantId': 1, 'branchId': 1, 'createdAt': -1}"),
+    @CompoundIndex(name = "idx_orders_tenant_branch_status_created", def = "{'tenantId': 1, 'branchId': 1, 'status': 1, 'createdAt': -1}"),
+    @CompoundIndex(name = "idx_orders_tenant_branch_table_status", def = "{'tenantId': 1, 'branchId': 1, 'tableId': 1, 'status': 1}")
+})
 public class Order extends BaseTenantDocument {
     private String orderNumber;
     private String orderType; // DINE_IN, TAKEAWAY, DELIVERY, ONLINE_PICKUP

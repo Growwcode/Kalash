@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MenuAddonGroupDto, MenuItemDto } from './core/contracts';
 import { formatMoneyMinor } from './core/permissions';
 import { Modal } from './core/ui';
@@ -26,12 +26,29 @@ export function VariationAddonModal({
 }) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
+  const firstOptionRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!item) return;
     setSelectedIds([]);
     setAlertMessage(null);
+    const id = window.setTimeout(() => {
+      firstOptionRef.current?.focus();
+    }, 40);
+    return () => window.clearTimeout(id);
   }, [item]);
+
+  useEffect(() => {
+    if (!item || alertMessage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && selectedIds.length > 0) {
+        e.preventDefault();
+        handleSave();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const optionPriceMinor = (opt: MenuAddonGroupDto['options'][number]): number => opt.priceMinor;
 
@@ -112,7 +129,7 @@ export function VariationAddonModal({
   return (
     <Modal open={Boolean(item)} title={`${item.name} — Addons`} onClose={onClose}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        {addonGroups.map((grp) => (
+        {addonGroups.map((grp, grpIdx) => (
           <div key={grp.id}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
               <span style={{ fontSize: 12.5, fontWeight: 700, color: '#111827' }}>{grp.name}</span>
@@ -121,12 +138,13 @@ export function VariationAddonModal({
               )}
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(165px, 1fr))', gap: 8 }}>
-              {grp.options.map((opt) => {
+              {grp.options.map((opt, optIdx) => {
                 const checked = selectedIds.includes(opt.id);
                 const price = optionPriceMinor(opt);
                 return (
                   <button
                     key={opt.id}
+                    ref={grpIdx === 0 && optIdx === 0 ? firstOptionRef : undefined}
                     type="button"
                     disabled={!opt.available}
                     onClick={() => toggleGroupOption(grp, opt.id)}
@@ -218,10 +236,10 @@ export function VariationAddonModal({
             </div>
           </div>
           <button type="button" className="pp-btn-outline" onClick={onClose}>
-            Cancel
+            Cancel (Esc)
           </button>
           <button type="button" className="pp-btn-red" disabled={selectedIds.length === 0} onClick={handleSave}>
-            {selectedIds.length > 1 ? `+ Add ${selectedIds.length} Extras` : '+ Add Extra'}
+            {selectedIds.length > 1 ? `+ Add ${selectedIds.length} Extras (Ctrl+↵)` : '+ Add Extra (Ctrl+↵)'}
           </button>
         </div>
       </div>

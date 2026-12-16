@@ -10,6 +10,7 @@ import {
   Clock,
   FileText,
   Flame,
+  Keyboard,
   LayoutGrid,
   Lock,
   LogOut,
@@ -33,6 +34,7 @@ import {
   useToast,
 } from './core/ui';
 import { createIdempotencyKey, formatMoneyMinor } from './core/permissions';
+import { hasOpenModal, isTypingTarget } from './core/kbdNav';
 import type {
   CashShiftDto,
   DiningTableDto,
@@ -45,7 +47,7 @@ import type {
   OrderItemSnapshotDto,
   OrderType,
   PaymentDto,
-  PaymentMethod,
+  PosCheckoutResultDto,
   StaffMemberDto,
   SyncStatusDto,
 } from './core/contracts';
@@ -163,6 +165,8 @@ export default function App() {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [billSearch, setBillSearch] = useState('');
   const [pwOpen, setPwOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const billSearchRef = useRef<HTMLInputElement>(null);
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [pwSaving, setPwSaving] = useState(false);
 
@@ -289,13 +293,74 @@ export default function App() {
     message: string;
   } | null>(null);
 
-  const loadData = useCallback(async () => {
+  const upsertOrderLocal = useCallback((ord: OrderDto) => {
+    setOrders((prev) => {
+      const idx = prev.findIndex((o) => o.id === ord.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = ord;
+        return next;
+      }
+      return [ord, ...prev];
+    });
+  }, []);
+
+  const upsertInvoiceLocal = useCallback((inv: InvoiceDto) => {
+    setInvoices((prev) => {
+      const idx = prev.findIndex((i) => i.id === inv.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = inv;
+        return next;
+      }
+      return [inv, ...prev];
+    });
+  }, []);
+
+  const upsertPaymentLocal = useCallback((pay: PaymentDto) => {
+    setPayments((prev) => {
+      const idx = prev.findIndex((p) => p.id === pay.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = pay;
+        return next;
+      }
+      return [pay, ...prev];
+    });
+  }, []);
+
+  const liveFetchInFlightRef = useRef(false);
+  const liveFetchQueuedRef = useRef(false);
+  const liveDebounceTimerRef = useRef<number | null>(null);
+
+  const loadStaticCatalog = useCallback(async () => {
     if (!user || !activeBranchId) return;
     try {
-      const [cats, items, secs, tbls, ords, invs, pays, shs, sync, kts] = await Promise.all([
+      const [cats, items, secs] = await Promise.all([
         api.get<MenuCategoryDto[]>('/api/v1/menu/categories'),
         api.get<MenuItemDto[]>('/api/v1/menu/items'),
         api.get<FloorSectionDto[]>(`/api/v1/tables/sections?branchId=${activeBranchId}`),
+      ]);
+      setCategories(cats);
+      setMenuItems(items);
+      setSections(secs);
+      if (user.permissions.includes('staff.read_branch') || user.permissions.includes('tables.assign')) {
+        api.get<StaffMemberDto[]>(`/api/v1/staff?branchId=${activeBranchId}`).then(setStaffList).catch(() => {});
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Unable to sync catalog data from server', 'error');
+    }
+  }, [activeBranchId, api, pushToast, user]);
+
+  const loadLiveState = useCallback(async () => {
+    if (!user || !activeBranchId) return;
+    if (liveFetchInFlightRef.current) {
+      liveFetchQueuedRef.current = true;
+      return;
+    }
+    liveFetchInFlightRef.current = true;
+    try {
+      const [tbls, ords, invs, pays, shs, sync, kts] = await Promise.all([
         api.get<DiningTableDto[]>(`/api/v1/tables?branchId=${activeBranchId}`),
         api.get<OrderDto[]>(`/api/v1/orders?branchId=${activeBranchId}`),
         api.get<InvoiceDto[]>(`/api/v1/bills?branchId=${activeBranchId}`),
@@ -312,9 +377,6 @@ export default function App() {
             return [] as KitchenTicketDto[];
           }),
       ]);
-      setCategories(cats);
-      setMenuItems(items);
-      setSections(secs);
       setTables(tbls);
       setOrders(ords);
       setInvoices(invs);
@@ -358,14 +420,33 @@ export default function App() {
           setEditingOrder(matchedLive);
         }
       }
-
-      if (user.permissions.includes('staff.read_branch') || user.permissions.includes('tables.assign')) {
-        api.get<StaffMemberDto[]>(`/api/v1/staff?branchId=${activeBranchId}`).then(setStaffList).catch(() => {});
-      }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Unable to sync live POS data from server', 'error');
+    } finally {
+      liveFetchInFlightRef.current = false;
+      if (liveFetchQueuedRef.current) {
+        liveFetchQueuedRef.current = false;
+        window.setTimeout(() => {
+          void loadLiveState();
+        }, 120);
+      }
     }
   }, [activeBranchId, api, pushToast, user]);
+
+  const scheduleLiveRefresh = useCallback((delayMs = 250) => {
+    if (liveDebounceTimerRef.current !== null) {
+      window.clearTimeout(liveDebounceTimerRef.current);
+    }
+    liveDebounceTimerRef.current = window.setTimeout(() => {
+      liveDebounceTimerRef.current = null;
+      void loadLiveState();
+    }, delayMs);
+  }, [loadLiveState]);
+
+  const loadData = useCallback(async () => {
+    if (!user || !activeBranchId) return;
+    await Promise.all([loadStaticCatalog(), loadLiveState()]);
+  }, [activeBranchId, loadLiveState, loadStaticCatalog, user]);
 
   useEffect(() => {
     void loadData();
@@ -374,10 +455,16 @@ export default function App() {
   useEffect(() => {
     if (!user || !activeBranchId) return;
     const id = window.setInterval(() => {
-      void loadData();
-    }, 6000);
-    return () => window.clearInterval(id);
-  }, [activeBranchId, loadData, user]);
+      void loadLiveState();
+    }, 8000);
+    return () => {
+      window.clearInterval(id);
+      if (liveDebounceTimerRef.current !== null) {
+        window.clearTimeout(liveDebounceTimerRef.current);
+        liveDebounceTimerRef.current = null;
+      }
+    };
+  }, [activeBranchId, loadLiveState, user]);
 
   useEffect(() => {
     if (!activeBranchId) return;
@@ -424,7 +511,7 @@ export default function App() {
     accessToken,
     branchId: activeBranchId || null,
     topics: ['orders', 'kitchen'],
-    onEvent: () => void loadData(),
+    onEvent: () => scheduleLiveRefresh(300),
   });
 
   const derivedWaiters = useMemo(() => {
@@ -452,19 +539,6 @@ export default function App() {
   const activeBranch = branches.find((b) => b.id === activeBranchId);
   const activeShift = shifts.find((s) => s.status === 'OPEN') ?? null;
 
-  if (loading) return <div style={{ padding: 40 }}>Loading Kalas POS...</div>;
-  if (!user) {
-    return (
-      <LoginView
-        panelTitle="Kalas POS Terminal"
-        panelDescription="PetPooja-Style Fast Billing, Table Management & Payments"
-        demoAccounts={[
-          { label: 'Indiranagar Cashier', email: 'cashier@saffron.io', password: 'Password123!' },
-        ]}
-      />
-    );
-  }
-
   const switchOrderSlot = (
     nextType: OrderType = 'DINE_IN',
     nextTableId = '',
@@ -485,6 +559,90 @@ export default function App() {
     setSelectedChairNumbers(nextChairs);
     setEditingOrder(null);
   };
+
+  useEffect(() => {
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if (loading || !user) return;
+      if (e.key === 'F1') {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        billSearchRef.current?.focus();
+        billSearchRef.current?.select();
+        return;
+      }
+
+      if (hasOpenModal()) return;
+
+      if (e.key === '?' && !isTypingTarget(e.target)) {
+        e.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
+
+      if (e.key === 'F2') {
+        e.preventDefault();
+        switchOrderSlot('DINE_IN', '', [], false);
+        setView('tables');
+        return;
+      }
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        const lower = e.key.toLowerCase();
+        if (lower === 'n') {
+          e.preventDefault();
+          switchOrderSlot('DINE_IN', '', [], false);
+          setView('tables');
+          return;
+        }
+        if (lower === 'm') {
+          e.preventDefault();
+          setSidebarExpanded((v) => !v);
+          return;
+        }
+        if (lower === 'r') {
+          e.preventDefault();
+          void loadData();
+          return;
+        }
+        const altViews: Record<string, PosScreenView> = {
+          '1': 'tables',
+          '2': 'billing',
+          '3': 'active',
+          '4': 'kots',
+          '5': 'menu',
+          '6': 'reprints',
+        };
+        if (altViews[e.key]) {
+          e.preventDefault();
+          if (altViews[e.key] === 'billing') {
+            switchOrderSlot('DINE_IN', '', [], false);
+          }
+          setView(altViews[e.key]);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown);
+  });
+
+  if (loading) return <div style={{ padding: 40 }}>Loading Kalas POS...</div>;
+  if (!user) {
+    return (
+      <LoginView
+        panelTitle="Kalas POS Terminal"
+        panelDescription="PetPooja-Style Fast Billing, Table Management & Payments"
+        demoAccounts={[
+          { label: 'Indiranagar Cashier', email: 'cashier@saffron.io', password: 'Password123!' },
+        ]}
+      />
+    );
+  }
 
   const resetOrderDraft = (nextType: OrderType = 'DINE_IN', nextTableId = '', nextChairs: number[] = []) => {
     const curKey = buildSlotKey(
@@ -513,7 +671,8 @@ export default function App() {
       if (returnToTables) {
         resetOrderDraft('DINE_IN', '');
       }
-      await loadData();
+      upsertOrderLocal(updated);
+      scheduleLiveRefresh(150);
       pushToast(`Discarded order ${updated.orderNumber}`, 'info');
       if (returnToTables) {
         setView('tables');
@@ -544,7 +703,8 @@ export default function App() {
         }
         pushToast(`Item discarded from ${updated.orderNumber}`, 'info');
       }
-      await loadData();
+      upsertOrderLocal(updated);
+      scheduleLiveRefresh(150);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Unable to cancel KOT item', 'error');
       throw err;
@@ -843,14 +1003,6 @@ export default function App() {
     setView('billing');
   };
 
-  const mapPayModeToMethod = (mode: PosOrderMetaState['payMode']): PaymentMethod => {
-    if (mode === 'UPI') return 'UPI';
-    if (mode === 'CARD') return 'CARD';
-    if (mode === 'OTHER') return 'OTHER';
-    if (mode === 'DUE') return 'DUE';
-    return 'CASH';
-  };
-
   const buildOrderPayload = (saveAsHold: boolean, sendToKitchen: boolean) => ({
     branchId: activeBranchId,
     orderType,
@@ -886,14 +1038,14 @@ export default function App() {
     const preSubmitSlotKey = currentSlotKey;
     try {
       if (action === 'HOLD') {
-        if (editingOrder && ['HOLD', 'DRAFT'].includes(editingOrder.status)) {
-          await api.put<OrderDto>(`/api/v1/orders/${editingOrder.id}`, buildOrderPayload(true, false));
-        } else {
-          await api.post<OrderDto>('/api/v1/orders', buildOrderPayload(true, false), createIdempotencyKey('hold'));
-        }
+        const heldOrder =
+          editingOrder && ['HOLD', 'DRAFT'].includes(editingOrder.status)
+            ? await api.put<OrderDto>(`/api/v1/orders/${editingOrder.id}`, buildOrderPayload(true, false))
+            : await api.post<OrderDto>('/api/v1/orders', buildOrderPayload(true, false), createIdempotencyKey('hold'));
+        upsertOrderLocal(heldOrder);
         pushToast('Order placed on Hold', 'info');
         resetOrderDraft('DINE_IN', '');
-        await loadData();
+        scheduleLiveRefresh(150);
         setView('tables');
         return;
       }
@@ -927,6 +1079,7 @@ export default function App() {
           }
           resultingOrder = res.data;
         }
+        upsertOrderLocal(resultingOrder);
         clearSlotDraft(preSubmitSlotKey);
         clearSlotDraft(buildSlotKey(resultingOrder.orderType, resultingOrder.tableId ?? '', resultingOrder.chairNumbers ?? [], resultingOrder.id));
         editingOrderRef.current = resultingOrder;
@@ -935,43 +1088,44 @@ export default function App() {
           title: 'Order Sent to Kitchen',
           message: `Order #${resultingOrder.orderNumber} sent to kitchen to get ready.`,
         });
-        await loadData();
+        scheduleLiveRefresh(150);
         return;
       }
 
-      let targetOrder: OrderDto;
-      if (editingOrder) {
-        if (cart.length > 0 && ['HOLD', 'DRAFT'].includes(editingOrder.status)) {
-          targetOrder = await api.put<OrderDto>(`/api/v1/orders/${editingOrder.id}`, buildOrderPayload(false, false));
-        } else if (cart.length > 0 && !['BILLED', 'PAID', 'CANCELLED'].includes(editingOrder.status)) {
-          targetOrder = await api.post<OrderDto>(
-            `/api/v1/orders/${editingOrder.id}/items`,
-            { items: buildOrderPayload(false, false).items, sendToKitchen: false },
-            createIdempotencyKey('save-add')
-          );
-        } else if (action === 'SAVE' && !['BILLED', 'PAID', 'CANCELLED'].includes(editingOrder.status)) {
-          targetOrder = await api.put<OrderDto>(`/api/v1/orders/${editingOrder.id}`, {
-            ...buildOrderPayload(false, false),
-            items: [],
-          });
-        } else {
-          targetOrder = editingOrder;
-        }
-      } else {
-        const res = await offline.executeOrQueue<OrderDto>({
-          endpoint: '/api/v1/orders',
-          payload: buildOrderPayload(false, false),
-          description: `POS Order (${cart.length} items, ${orderType})`,
-        });
-        if (!res.synced) {
-          pushToast('Offline: Order saved to offline device queue', 'info');
-          resetOrderDraft('DINE_IN', '');
-          return;
-        }
-        targetOrder = res.data;
-      }
-
       if (action === 'SAVE') {
+        let targetOrder: OrderDto;
+        if (editingOrder) {
+          if (cart.length > 0 && ['HOLD', 'DRAFT'].includes(editingOrder.status)) {
+            targetOrder = await api.put<OrderDto>(`/api/v1/orders/${editingOrder.id}`, buildOrderPayload(false, false));
+          } else if (cart.length > 0 && !['BILLED', 'PAID', 'CANCELLED'].includes(editingOrder.status)) {
+            targetOrder = await api.post<OrderDto>(
+              `/api/v1/orders/${editingOrder.id}/items`,
+              { items: buildOrderPayload(false, false).items, sendToKitchen: false },
+              createIdempotencyKey('save-add')
+            );
+          } else if (!['BILLED', 'PAID', 'CANCELLED'].includes(editingOrder.status)) {
+            targetOrder = await api.put<OrderDto>(`/api/v1/orders/${editingOrder.id}`, {
+              ...buildOrderPayload(false, false),
+              items: [],
+            });
+          } else {
+            targetOrder = editingOrder;
+          }
+        } else {
+          const res = await offline.executeOrQueue<OrderDto>({
+            endpoint: '/api/v1/orders',
+            payload: buildOrderPayload(false, false),
+            description: `POS Order (${cart.length} items, ${orderType})`,
+          });
+          if (!res.synced) {
+            pushToast('Offline: Order saved to offline device queue', 'info');
+            resetOrderDraft('DINE_IN', '');
+            return;
+          }
+          targetOrder = res.data;
+        }
+
+        upsertOrderLocal(targetOrder);
         clearSlotDraft(preSubmitSlotKey);
         clearSlotDraft(buildSlotKey(targetOrder.orderType, targetOrder.tableId ?? '', targetOrder.chairNumbers ?? [], targetOrder.id));
         editingOrderRef.current = targetOrder;
@@ -980,71 +1134,74 @@ export default function App() {
           title: 'Order Saved',
           message: `Order #${targetOrder.orderNumber} saved successfully.`,
         });
-        await loadData();
+        scheduleLiveRefresh(150);
         return;
       }
 
-      let invoice = invoices.find((i) => i.orderId === targetOrder.id) ?? null;
-      if (!invoice) {
-        invoice = await api.post<InvoiceDto>(
-          '/api/v1/bills',
-          {
-            orderId: targetOrder.id,
-            discountPercent: meta.discountPercent,
-            discountReason: meta.discountReason || undefined,
-            complimentary: meta.complimentary,
-            loyaltyApplied: meta.loyaltyApplied,
-            sendFeedbackSms: meta.sendFeedbackSms,
-          },
-          createIdempotencyKey('bill')
+      // SAVE_PRINT / SAVE_EBILL — single atomic HTTP round-trip via /api/v1/pos/checkout
+      const baseOrderPayload = buildOrderPayload(false, false);
+      const isPartMode = meta.payMode === 'PART';
+      const checkoutReq = {
+        orderId: editingOrder ? editingOrder.id : null,
+        orderStatus: editingOrder ? editingOrder.status : null,
+        order: !editingOrder || (cart.length > 0 && ['HOLD', 'DRAFT'].includes(editingOrder.status))
+          ? baseOrderPayload
+          : null,
+        newItems: editingOrder && cart.length > 0 && !['HOLD', 'DRAFT', 'BILLED', 'PAID', 'CANCELLED'].includes(editingOrder.status)
+          ? baseOrderPayload.items
+          : null,
+        discountPercent: meta.discountPercent,
+        discountReason: meta.discountReason || null,
+        complimentary: meta.complimentary,
+        loyaltyApplied: meta.loyaltyApplied,
+        sendFeedbackSms: meta.sendFeedbackSms,
+        payMode: meta.payMode,
+        itsPaid: isPartMode ? false : meta.itsPaid,
+      };
+
+      let checkoutResult: PosCheckoutResultDto;
+      if (!editingOrder) {
+        const res = await offline.executeOrQueue<PosCheckoutResultDto>({
+          endpoint: '/api/v1/pos/checkout',
+          payload: checkoutReq,
+          description: `POS Checkout (${cart.length} items, ${orderType})`,
+        });
+        if (!res.synced) {
+          pushToast('Offline: Order & bill queued to offline device queue', 'info');
+          resetOrderDraft('DINE_IN', '');
+          return;
+        }
+        checkoutResult = res.data;
+      } else {
+        checkoutResult = await api.post<PosCheckoutResultDto>(
+          '/api/v1/pos/checkout',
+          checkoutReq,
+          createIdempotencyKey('checkout')
         );
       }
 
-      setSelectedInvoice(invoice);
+      const targetOrder = checkoutResult.order;
+      const latestInv = checkoutResult.invoice;
+      const capturedPay = checkoutResult.payment;
 
-      if (meta.payMode === 'PART' && invoice.status !== 'PAID') {
+      upsertOrderLocal(targetOrder);
+      upsertInvoiceLocal(latestInv);
+      if (capturedPay) upsertPaymentLocal(capturedPay);
+      setSelectedInvoice(latestInv);
+
+      if (isPartMode && latestInv.status !== 'PAID') {
+        clearSlotDraft(preSubmitSlotKey);
+        clearSlotDraft(buildSlotKey(targetOrder.orderType, targetOrder.tableId ?? '', targetOrder.chairNumbers ?? [], targetOrder.id));
         resetOrderDraft('DINE_IN', '');
-        await loadData();
+        scheduleLiveRefresh(150);
         setView('part-payment');
         return;
       }
 
-      if (meta.itsPaid && meta.payMode !== 'DUE' && invoice.status !== 'PAID') {
-        const remainingMinor = Math.max(0, invoice.totalMinor - invoice.paidMinor);
-        if (remainingMinor > 0) {
-          await api.post<PaymentDto>(
-            '/api/v1/payments',
-            {
-              invoiceId: invoice.id,
-              method: mapPayModeToMethod(meta.payMode),
-              amountMinor: remainingMinor,
-              keepTablePaid: false,
-            },
-            createIdempotencyKey('pay')
-          );
-        }
-      }
-
-      const refreshedInvs = await api.get<InvoiceDto[]>(`/api/v1/bills?branchId=${activeBranchId}`);
-      const latestInv = refreshedInvs.find((x) => x.id === invoice!.id) ?? invoice;
-      setSelectedInvoice(latestInv);
-      const nextSavedOrder: OrderDto = {
-        ...targetOrder,
-        status: latestInv.status === 'PAID' ? 'PAID' : 'BILLED',
-        totals: {
-          ...targetOrder.totals,
-          subtotalMinor: latestInv.subtotalMinor,
-          discountMinor: latestInv.discountMinor,
-          serviceChargeMinor: latestInv.serviceChargeMinor,
-          taxMinor: latestInv.taxMinor,
-          totalMinor: latestInv.totalMinor,
-          currency: latestInv.currency,
-        },
-      };
       clearSlotDraft(preSubmitSlotKey);
-      clearSlotDraft(buildSlotKey(nextSavedOrder.orderType, nextSavedOrder.tableId ?? '', nextSavedOrder.chairNumbers ?? [], nextSavedOrder.id));
-      editingOrderRef.current = nextSavedOrder;
-      setEditingOrder(nextSavedOrder);
+      clearSlotDraft(buildSlotKey(targetOrder.orderType, targetOrder.tableId ?? '', targetOrder.chairNumbers ?? [], targetOrder.id));
+      editingOrderRef.current = targetOrder;
+      setEditingOrder(targetOrder);
       pushToast(`Bill ${latestInv.invoiceNumber} saved (${latestInv.status})`, 'success');
 
       if (action === 'SAVE_PRINT') {
@@ -1056,13 +1213,8 @@ export default function App() {
         if (latestInv.status === 'PAID') {
           resetOrderDraft('DINE_IN', '');
         }
-      } else {
-        setPosActionNotice({
-          title: 'Order Saved',
-          message: `Order #${latestInv.orderNumber} saved successfully.`,
-        });
       }
-      await loadData();
+      scheduleLiveRefresh(150);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Unable to save order/bill', 'error');
     }
@@ -1283,17 +1435,19 @@ export default function App() {
               type="button"
               className="pp-btn-red"
               style={{ padding: '6px 12px', whiteSpace: 'nowrap', flexShrink: 0 }}
+              title="New Order (F2)"
               onClick={() => {
                 switchOrderSlot('DINE_IN', '', [], false);
                 setView('tables');
               }}
             >
-              <Plus size={14} /> New Order
+              <Plus size={14} /> New Order (F2)
             </button>
             <form className="pp-bill-search" style={{ minWidth: 145, flex: '0 1 195px', maxWidth: 205, width: 'auto' }} onSubmit={handleBillSearch}>
               <Search size={14} color="#9ca3af" style={{ marginRight: 5, flexShrink: 0 }} />
               <input
-                placeholder="Bill / Order / Table (↵)"
+                ref={billSearchRef}
+                placeholder="Bill / Order / Table (Ctrl+K)"
                 value={billSearch}
                 onChange={(e) => setBillSearch(e.target.value)}
               />
@@ -1315,8 +1469,11 @@ export default function App() {
             >
               {activeShift ? `Shift: ${formatMoneyMinor(activeShift.expectedCashMinor)}` : 'Shift Closed · Open'}
             </button>
-            <button type="button" className="pp-icon-btn" title="Refresh POS Data" onClick={() => void loadData()}>
+            <button type="button" className="pp-icon-btn" title="Refresh POS Data (Alt+R)" onClick={() => void loadData()}>
               <RefreshCw size={16} />
+            </button>
+            <button type="button" className="pp-icon-btn" title="Keyboard Shortcuts (F1)" onClick={() => setShortcutsOpen(true)}>
+              <Keyboard size={16} />
             </button>
             <span className="k-badge k-badge-neutral" title={user.email}>
               <User size={12} /> {user.fullName}
@@ -1783,6 +1940,47 @@ export default function App() {
             </button>
           </div>
         </form>
+      </Modal>
+      <Modal open={shortcutsOpen} title="POS Keyboard Shortcuts" onClose={() => setShortcutsOpen(false)}>
+        <div className="k-grid k-grid-2" style={{ fontSize: 12.5, gap: 14 }}>
+          <div>
+            <div style={{ fontWeight: 700, marginBottom: 6, color: '#111827' }}>Global &amp; Navigation</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <div><span className="pp-kbd-hint">F1</span> / <span className="pp-kbd-hint">?</span> Shortcuts help</div>
+              <div><span className="pp-kbd-hint">F2</span> / <span className="pp-kbd-hint">Alt+N</span> New Order (Tables)</div>
+              <div><span className="pp-kbd-hint">Ctrl+K</span> Search Bill / Order / Table</div>
+              <div><span className="pp-kbd-hint">Alt+1..6</span> Switch Tables / Billing / Active / KOTs / Menu / Bills</div>
+              <div><span className="pp-kbd-hint">Alt+M</span> Expand / Collapse Sidebar</div>
+              <div><span className="pp-kbd-hint">Esc</span> Close modal / Back to Search</div>
+            </div>
+            <div style={{ fontWeight: 700, margin: '12px 0 6px', color: '#111827' }}>Table View</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <div><span className="pp-kbd-hint">↑ ↓ ← →</span> Move across tables</div>
+              <div><span className="pp-kbd-hint">Enter</span> Open selected table</div>
+              <div><span className="pp-kbd-hint">C</span> Select chairs on table</div>
+              <div><span className="pp-kbd-hint">N</span> / <span className="pp-kbd-hint">D</span> / <span className="pp-kbd-hint">P</span> Dine In (NA) / Delivery / Pick Up</div>
+              <div><span className="pp-kbd-hint">[</span> / <span className="pp-kbd-hint">]</span> Switch floor area</div>
+            </div>
+          </div>
+          <div>
+            <div style={{ fontWeight: 700, marginBottom: 6, color: '#111827' }}>Order &amp; Billing</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <div><span className="pp-kbd-hint">F3</span> / <span className="pp-kbd-hint">/</span> Search Item or Short Code</div>
+              <div><span className="pp-kbd-hint">←</span> Categories · <span className="pp-kbd-hint">→</span> Dine In &amp; Cart Panel · <span className="pp-kbd-hint">↓</span> Menu Grid</div>
+              <div><span className="pp-kbd-hint">↑ ↓ ← →</span> Navigate · <span className="pp-kbd-hint">Enter</span> Select / Toggle / Add</div>
+              <div><span className="pp-kbd-hint">1</span>–<span className="pp-kbd-hint">4</span> Pick variant · <span className="pp-kbd-hint">A</span> Addons</div>
+              <div><span className="pp-kbd-hint">PgUp</span> / <span className="pp-kbd-hint">PgDn</span> Switch Category</div>
+              <div><span className="pp-kbd-hint">Alt+C</span> Cart focus (<span className="pp-kbd-hint">+</span> <span className="pp-kbd-hint">-</span> <span className="pp-kbd-hint">Del</span>)</div>
+              <div><span className="pp-kbd-hint">Alt+Q</span> Order Type · <span className="pp-kbd-hint">Alt+Y</span> Pay Mode</div>
+              <div><span className="pp-kbd-hint">Alt+G</span> Guest · <span className="pp-kbd-hint">Alt+P</span> Pax · <span className="pp-kbd-hint">Alt+O</span> Note · <span className="pp-kbd-hint">Alt+W</span> Waiter · <span className="pp-kbd-hint">Alt+D</span> Discount</div>
+            </div>
+            <div style={{ fontWeight: 700, margin: '12px 0 6px', color: '#111827' }}>Billing Actions</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <div><span className="pp-kbd-hint">F6</span> KOT · <span className="pp-kbd-hint">F7</span> Hold</div>
+              <div><span className="pp-kbd-hint">F8</span> Save · <span className="pp-kbd-hint">F9</span> / <span className="pp-kbd-hint">Ctrl+↵</span> Paid &amp; Print · <span className="pp-kbd-hint">F10</span> Save &amp; eBill</div>
+            </div>
+          </div>
+        </div>
       </Modal>
       </div>
     </div>

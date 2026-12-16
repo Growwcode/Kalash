@@ -705,3 +705,9 @@ export interface OfflineQueuedCommand<TPayload = unknown> {
   lastError?: string;
 }
 
+export interface PosCheckoutResultDto {
+  order: OrderDto;
+  invoice: InvoiceDto;
+  payment: PaymentDto | null;
+}
+

@@ -4,6 +4,7 @@ import com.kalas.hospitality.common.ApiException;
 import com.kalas.hospitality.domain.*;
 import com.kalas.hospitality.repository.*;
 import com.kalas.hospitality.security.TenantPrincipal;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -26,6 +27,7 @@ public class OrderService {
     private final OutboxService outboxService;
     private final AuditService auditService;
     private final TableSeatService tableSeatService;
+    private final SequenceCounterService counterService;
 
     public OrderService(
             OrderRepository orderRepo,
@@ -42,6 +44,30 @@ public class OrderService {
             OutboxService outboxService,
             AuditService auditService,
             TableSeatService tableSeatService) {
+        this(
+                orderRepo, branchRepo, menuItemRepo, tableRepo, ticketRepo, stationRepo,
+                approvalRepo, recipeRepo, ingredientRepo, stockMovementRepo,
+                pricingEngine, outboxService, auditService, tableSeatService, null
+        );
+    }
+
+    @Autowired
+    public OrderService(
+            OrderRepository orderRepo,
+            BranchRepository branchRepo,
+            MenuItemRepository menuItemRepo,
+            DiningTableRepository tableRepo,
+            KitchenTicketRepository ticketRepo,
+            KitchenStationRepository stationRepo,
+            ApprovalRequestRepository approvalRepo,
+            RecipeRepository recipeRepo,
+            IngredientRepository ingredientRepo,
+            StockMovementRepository stockMovementRepo,
+            OrderPricingEngine pricingEngine,
+            OutboxService outboxService,
+            AuditService auditService,
+            TableSeatService tableSeatService,
+            SequenceCounterService counterService) {
         this.orderRepo = orderRepo;
         this.branchRepo = branchRepo;
         this.menuItemRepo = menuItemRepo;
@@ -56,6 +82,23 @@ public class OrderService {
         this.outboxService = outboxService;
         this.auditService = auditService;
         this.tableSeatService = tableSeatService;
+        this.counterService = counterService;
+    }
+
+    private String allocateOrderNumber(String tenantId, String branchId, String branchCode) {
+        String key = "ORDER:" + tenantId + ":" + branchId;
+        long seq = counterService != null
+                ? counterService.next(key, () -> orderRepo.countByTenantIdAndBranchId(tenantId, branchId))
+                : orderRepo.countByTenantIdAndBranchId(tenantId, branchId) + 1;
+        return branchCode + "-" + String.format("%04d", seq);
+    }
+
+    private String allocateTicketNumber(String tenantId, String branchId) {
+        String key = "KOT:" + tenantId + ":" + branchId;
+        long seq = counterService != null
+                ? counterService.next(key, () -> ticketRepo.countByTenantIdAndBranchId(tenantId, branchId))
+                : ticketRepo.countByTenantIdAndBranchId(tenantId, branchId) + 1;
+        return "KOT-" + String.format("%04d", seq);
     }
 
     public record CreateOrderRequest(
@@ -116,8 +159,7 @@ public class OrderService {
                 ? complimentaryTotals(snapshots)
                 : pricingEngine.calculateTotals(snapshots, branch, orderType, discountPct, extraDiscount);
 
-        long seq = orderRepo.countByTenantIdAndBranchId(actor.tenantId(), branchId) + 1;
-        String orderNum = branch.getCode() + "-" + String.format("%04d", seq);
+        String orderNum = allocateOrderNumber(actor.tenantId(), branchId, branch.getCode());
 
         Order order = new Order();
         order.setTenantId(actor.tenantId());
@@ -394,10 +436,17 @@ public class OrderService {
     }
 
     private List<Order.OrderItemSnapshot> buildSnapshots(String tenantId, List<OrderPricingEngine.OrderLineInput> inputs, String orderType) {
-        List<Order.OrderItemSnapshot> snapshots = new ArrayList<>();
+        Set<String> itemIds = inputs.stream()
+                .map(OrderPricingEngine.OrderLineInput::menuItemId)
+                .collect(Collectors.toSet());
+        Map<String, MenuItem> byId = menuItemRepo.findByTenantIdAndIdIn(tenantId, itemIds).stream()
+                .collect(Collectors.toMap(MenuItem::getId, m -> m, (a, b) -> a));
+        List<Order.OrderItemSnapshot> snapshots = new ArrayList<>(inputs.size());
         for (OrderPricingEngine.OrderLineInput line : inputs) {
-            MenuItem menuItem = menuItemRepo.findByIdAndTenantId(line.menuItemId(), tenantId)
-                    .orElseThrow(() -> ApiException.notFound("MENU_ITEM_NOT_FOUND", "Menu item not found: " + line.menuItemId()));
+            MenuItem menuItem = byId.get(line.menuItemId());
+            if (menuItem == null) {
+                throw ApiException.notFound("MENU_ITEM_NOT_FOUND", "Menu item not found: " + line.menuItemId());
+            }
             snapshots.add(pricingEngine.buildSnapshot(menuItem, line, orderType));
         }
         return snapshots;
@@ -497,12 +546,7 @@ public class OrderService {
             throw ApiException.badRequest("ORDER_CLOSED", "Cannot add items to a " + order.getStatus().toLowerCase() + " order.");
         }
         Branch branch = branchRepo.findByIdAndTenantId(order.getBranchId(), actor.tenantId()).orElse(null);
-        List<Order.OrderItemSnapshot> added = new ArrayList<>();
-        for (OrderPricingEngine.OrderLineInput line : req.items()) {
-            MenuItem menuItem = menuItemRepo.findByIdAndTenantId(line.menuItemId(), actor.tenantId())
-                    .orElseThrow(() -> ApiException.notFound("MENU_ITEM_NOT_FOUND", "Menu item not found."));
-            added.add(pricingEngine.buildSnapshot(menuItem, line, order.getOrderType()));
-        }
+        List<Order.OrderItemSnapshot> added = buildSnapshots(actor.tenantId(), req.items(), order.getOrderType());
 
         List<Order.OrderItemSnapshot> combined = new ArrayList<>(order.getItems());
         combined.addAll(added);
@@ -738,8 +782,7 @@ public class OrderService {
         } else {
             List<Integer> destChairs = tableSeatService.normalizeAndValidateChairs(targetTable, targetChairNumbers);
             tableSeatService.validateChairAvailability(targetTable, destChairs, null, null, false);
-            long seq = orderRepo.countByTenantIdAndBranchId(actor.tenantId(), source.getBranchId()) + 1;
-            String orderNum = (branch != null ? branch.getCode() : "BR") + "-" + String.format("%04d", seq);
+            String orderNum = allocateOrderNumber(actor.tenantId(), source.getBranchId(), branch != null ? branch.getCode() : "BR");
             targetOrder = new Order();
             targetOrder.setTenantId(actor.tenantId());
             targetOrder.setBranchId(source.getBranchId());
@@ -869,13 +912,12 @@ public class OrderService {
                         Map.of("ticketNumber", saved.getTicketNumber(), "orderNumber", targetOrder.getOrderNumber())
                 );
             } else {
-                long count = ticketRepo.countByTenantIdAndBranchId(targetOrder.getTenantId(), targetOrder.getBranchId()) + 1;
                 KitchenTicket created = new KitchenTicket();
                 created.setTenantId(targetOrder.getTenantId());
                 created.setBranchId(targetOrder.getBranchId());
                 created.setOrderId(targetOrder.getId());
                 created.setOrderNumber(targetOrder.getOrderNumber());
-                created.setTicketNumber("KOT-" + String.format("%04d", count));
+                created.setTicketNumber(allocateTicketNumber(targetOrder.getTenantId(), targetOrder.getBranchId()));
                 created.setRevision(targetOrder.getRevision());
                 created.setTableNumber(targetOrder.getTableNumber());
                 created.setOrderType(targetOrder.getOrderType());
@@ -1005,14 +1047,14 @@ public class OrderService {
         stationRepo.findByTenantIdAndBranchId(order.getTenantId(), order.getBranchId())
                 .forEach(s -> stationTargets.put(s.getCode(), s.getTargetPrepMinutes()));
 
+        List<KitchenTicket> toSave = new ArrayList<>(byStation.size());
         for (Map.Entry<String, List<Order.OrderItemSnapshot>> entry : byStation.entrySet()) {
-            long count = ticketRepo.countByTenantIdAndBranchId(order.getTenantId(), order.getBranchId()) + 1;
             KitchenTicket ticket = new KitchenTicket();
             ticket.setTenantId(order.getTenantId());
             ticket.setBranchId(order.getBranchId());
             ticket.setOrderId(order.getId());
             ticket.setOrderNumber(order.getOrderNumber());
-            ticket.setTicketNumber("KOT-" + String.format("%04d", count));
+            ticket.setTicketNumber(allocateTicketNumber(order.getTenantId(), order.getBranchId()));
             ticket.setRevision(order.getRevision());
             ticket.setTableNumber(order.getTableNumber());
             ticket.setOrderType(order.getOrderType());
@@ -1033,8 +1075,10 @@ public class OrderService {
                 return ti;
             }).toList();
             ticket.setItems(tItems);
-            KitchenTicket savedTicket = ticketRepo.save(ticket);
+            toSave.add(ticket);
+        }
 
+        for (KitchenTicket savedTicket : ticketRepo.saveAll(toSave)) {
             outboxService.recordAndBroadcast(
                     order.getTenantId(), order.getBranchId(), "KITCHEN_TICKET", savedTicket.getId(), 1, "KitchenTicketCreated", "kitchen",
                     Map.of("ticketNumber", savedTicket.getTicketNumber(), "station", savedTicket.getStation(), "orderNumber", order.getOrderNumber())
@@ -1043,31 +1087,65 @@ public class OrderService {
     }
 
     private void deductRecipeIngredients(Order order, List<Order.OrderItemSnapshot> items, String actorEmail) {
-        for (Order.OrderItemSnapshot item : items) {
-            recipeRepo.findByTenantIdAndMenuItemId(order.getTenantId(), item.getMenuItemId()).ifPresent(recipe -> {
-                for (Recipe.RecipeLine line : recipe.getLines()) {
-                    ingredientRepo.findByIdAndTenantId(line.getIngredientId(), order.getTenantId()).ifPresent(ing -> {
-                        if (!order.getBranchId().equals(ing.getBranchId())) return;
-                        double deduction = line.getQuantityPerServing() * item.getQuantity();
-                        ing.setCurrentQuantity(Math.max(0.0, ing.getCurrentQuantity() - deduction));
-                        ing.touch();
-                        ingredientRepo.save(ing);
+        if (items == null || items.isEmpty()) return;
+        Set<String> menuItemIds = items.stream()
+                .map(Order.OrderItemSnapshot::getMenuItemId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (menuItemIds.isEmpty()) return;
 
-                        StockMovement mv = new StockMovement();
-                        mv.setTenantId(order.getTenantId());
-                        mv.setBranchId(order.getBranchId());
-                        mv.setIngredientId(ing.getId());
-                        mv.setIngredientName(ing.getName());
-                        mv.setMovementType("ORDER_DEDUCTION");
-                        mv.setDeltaQuantity(-deduction);
-                        mv.setUnit(ing.getUnit());
-                        mv.setReferenceId(order.getOrderNumber());
-                        mv.setReason("Auto deduction for " + item.getNameSnapshot());
-                        mv.setRecordedBy(actorEmail);
-                        stockMovementRepo.save(mv);
-                    });
-                }
-            });
+        List<Recipe> recipes = recipeRepo.findByTenantIdAndMenuItemIdIn(order.getTenantId(), menuItemIds);
+        if (recipes == null || recipes.isEmpty()) return;
+
+        Map<String, Recipe> recipeByItem = recipes.stream()
+                .collect(Collectors.toMap(Recipe::getMenuItemId, r -> r, (a, b) -> a));
+        Set<String> ingredientIds = new HashSet<>();
+        for (Order.OrderItemSnapshot item : items) {
+            Recipe recipe = recipeByItem.get(item.getMenuItemId());
+            if (recipe == null || recipe.getLines() == null) continue;
+            for (Recipe.RecipeLine line : recipe.getLines()) {
+                if (line.getIngredientId() != null) ingredientIds.add(line.getIngredientId());
+            }
+        }
+        if (ingredientIds.isEmpty()) return;
+
+        Map<String, Ingredient> ingById = ingredientRepo.findByTenantIdAndIdIn(order.getTenantId(), ingredientIds).stream()
+                .filter(ing -> order.getBranchId().equals(ing.getBranchId()))
+                .collect(Collectors.toMap(Ingredient::getId, ing -> ing, (a, b) -> a));
+        if (ingById.isEmpty()) return;
+
+        Map<String, Ingredient> dirtyIngredients = new LinkedHashMap<>();
+        List<StockMovement> movements = new ArrayList<>();
+        for (Order.OrderItemSnapshot item : items) {
+            Recipe recipe = recipeByItem.get(item.getMenuItemId());
+            if (recipe == null || recipe.getLines() == null) continue;
+            for (Recipe.RecipeLine line : recipe.getLines()) {
+                Ingredient ing = ingById.get(line.getIngredientId());
+                if (ing == null) continue;
+                double deduction = line.getQuantityPerServing() * item.getQuantity();
+                ing.setCurrentQuantity(Math.max(0.0, ing.getCurrentQuantity() - deduction));
+                ing.touch();
+                dirtyIngredients.put(ing.getId(), ing);
+
+                StockMovement mv = new StockMovement();
+                mv.setTenantId(order.getTenantId());
+                mv.setBranchId(order.getBranchId());
+                mv.setIngredientId(ing.getId());
+                mv.setIngredientName(ing.getName());
+                mv.setMovementType("ORDER_DEDUCTION");
+                mv.setDeltaQuantity(-deduction);
+                mv.setUnit(ing.getUnit());
+                mv.setReferenceId(order.getOrderNumber());
+                mv.setReason("Auto deduction for " + item.getNameSnapshot());
+                mv.setRecordedBy(actorEmail);
+                movements.add(mv);
+            }
+        }
+        if (!dirtyIngredients.isEmpty()) {
+            ingredientRepo.saveAll(dirtyIngredients.values());
+        }
+        if (!movements.isEmpty()) {
+            stockMovementRepo.saveAll(movements);
         }
     }
 

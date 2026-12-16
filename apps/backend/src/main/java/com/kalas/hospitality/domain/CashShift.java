@@ -1,5 +1,6 @@
 package com.kalas.hospitality.domain;
 
+import org.springframework.data.mongodb.core.index.CompoundIndex;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.Instant;
@@ -7,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 @Document(collection = "cash_shifts")
+@CompoundIndex(name = "idx_shifts_tenant_branch_status", def = "{'tenantId': 1, 'branchId': 1, 'status': 1}")
 public class CashShift extends BaseTenantDocument {
     private String cashierId;
     private String cashierName;

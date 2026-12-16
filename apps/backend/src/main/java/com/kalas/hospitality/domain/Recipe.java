@@ -1,10 +1,12 @@
 package com.kalas.hospitality.domain;
 
+import org.springframework.data.mongodb.core.index.CompoundIndex;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.util.List;
 
 @Document(collection = "recipes")
+@CompoundIndex(name = "idx_recipes_tenant_menuitem", def = "{'tenantId': 1, 'menuItemId': 1}")
 public class Recipe extends BaseTenantDocument {
     private String menuItemId;
     private String menuItemName;

@@ -151,6 +151,32 @@ public class BillingPaymentController {
         return ApiResponse.ok(billingService.closeShift(actor, shiftId, req));
     }
 
+    @PostMapping("/pos/checkout")
+    public ApiResponse<BillingPaymentService.PosCheckoutResult> posCheckout(
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody BillingPaymentService.PosCheckoutRequest req) {
+        TenantPrincipal actor = guard.requireTenantPermission("billing.create");
+        if (req.orderId() == null || req.orderId().isBlank()) {
+            guard.requireTenantPermission("orders.create");
+        } else if (req.newItems() != null && !req.newItems().isEmpty()) {
+            guard.requireAnyTenantPermission("orders.create", "orders.add_items");
+        }
+        if (Boolean.TRUE.equals(req.itsPaid())) {
+            guard.requireTenantPermission("payments.collect");
+        }
+        String reqBranch = req.order() != null ? req.order().branchId() : null;
+        String bId = guard.resolveBranchId(actor, reqBranch);
+        String scope = req.orderId() != null ? "POS_CHECKOUT:" + req.orderId() : "POS_CHECKOUT:NEW";
+        BillingPaymentService.PosCheckoutResult result = idempotencyService.execute(
+                actor.tenantId(),
+                scope,
+                idempotencyKey,
+                BillingPaymentService.PosCheckoutResult.class,
+                () -> billingService.posCheckout(actor, bId, req)
+        );
+        return ApiResponse.ok(result);
+    }
+
     @GetMapping("/pos/sync-status")
     public ApiResponse<Map<String, Object>> posSyncStatus() {
         guard.requireAnyTenantPermission("payments.collect", "orders.create");
