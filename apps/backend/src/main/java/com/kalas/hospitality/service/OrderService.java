@@ -79,9 +79,10 @@ public class OrderService {
             Integer discountPercent,
             String discountReason,
             String sourceDeviceId,
+            Boolean sendToKitchen,
             List<OrderPricingEngine.OrderLineInput> items) {}
 
-    public record AddOrderItemsRequest(List<OrderPricingEngine.OrderLineInput> items) {}
+    public record AddOrderItemsRequest(List<OrderPricingEngine.OrderLineInput> items, Boolean sendToKitchen) {}
 
     public Order createOrder(TenantPrincipal actor, String branchId, CreateOrderRequest req) {
         if (req.items() == null || req.items().isEmpty()) {
@@ -150,8 +151,9 @@ public class OrderService {
         order.setCreatedBy(actor.userId());
         order.setCreatedByName(actor.fullName());
         order.setSourceDeviceId(req.sourceDeviceId() != null ? req.sourceDeviceId() : "web");
+        boolean shouldDispatchKot = req.sendToKitchen() == null || Boolean.TRUE.equals(req.sendToKitchen());
         order.setRevision(1);
-        order.setKotCount(!req.saveAsDraft() && !isHold ? 1 : 0);
+        order.setKotCount(!req.saveAsDraft() && !isHold && shouldDispatchKot ? 1 : 0);
         order = orderRepo.save(order);
 
         if (!isHold && table != null) {
@@ -162,7 +164,9 @@ public class OrderService {
             tableSeatService.syncTableOccupancy(actor.tenantId(), table, false);
         }
         if (!req.saveAsDraft() && !isHold) {
-            dispatchKitchenTickets(order, snapshots);
+            if (shouldDispatchKot) {
+                dispatchKitchenTickets(order, snapshots);
+            }
             deductRecipeIngredients(order, snapshots, actor.email());
         }
         outboxService.recordAndBroadcast(
@@ -223,6 +227,7 @@ public class OrderService {
                 ? complimentaryTotals(snapshots)
                 : pricingEngine.calculateTotals(snapshots, branch, orderType, discountPct, extraDiscount));
 
+        boolean shouldDispatchKot = req.sendToKitchen() == null || Boolean.TRUE.equals(req.sendToKitchen());
         boolean wasInactive = "HOLD".equals(order.getStatus()) || "DRAFT".equals(order.getStatus());
         if (Boolean.TRUE.equals(req.saveAsHold())) {
             order.setStatus("HOLD");
@@ -234,7 +239,9 @@ public class OrderService {
                         .ifPresent(t -> tableSeatService.validateChairAvailability(t, checkChairs, checkOrderId, null, false));
             }
             order.setStatus("CONFIRMED");
-            order.setKotCount(order.getKotCount() + 1);
+            if (shouldDispatchKot) {
+                order.setKotCount(order.getKotCount() + 1);
+            }
         }
         order.setRevision(order.getRevision() + 1);
         order.touch();
@@ -245,7 +252,9 @@ public class OrderService {
                 tableRepo.findByIdAndTenantId(savedOrder.getTableId(), actor.tenantId())
                         .ifPresent(t -> tableSeatService.syncTableOccupancy(actor.tenantId(), t, false));
             }
-            dispatchKitchenTickets(savedOrder, snapshots);
+            if (shouldDispatchKot) {
+                dispatchKitchenTickets(savedOrder, snapshots);
+            }
             deductRecipeIngredients(savedOrder, snapshots, actor.email());
         }
         outboxService.recordAndBroadcast(actor.tenantId(), savedOrder.getBranchId(), "ORDER", savedOrder.getId(), savedOrder.getRevision(),
@@ -500,14 +509,17 @@ public class OrderService {
         order.setItems(combined);
         order.setRevision(order.getRevision() + 1);
         order.setTotals(pricingEngine.calculateTotals(combined, branch, order.getOrderType(), order.getDiscountPercentApplied(), 0L));
-        if ("READY".equals(order.getStatus()) || "SERVED".equals(order.getStatus())) {
+        boolean shouldDispatchKot = req.sendToKitchen() == null || Boolean.TRUE.equals(req.sendToKitchen());
+        if (shouldDispatchKot && ("READY".equals(order.getStatus()) || "SERVED".equals(order.getStatus()))) {
             order.setStatus("IN_KITCHEN");
         }
         order.touch();
         order = orderRepo.save(order);
 
         if (!List.of("DRAFT", "HOLD", "PENDING_WAITER").contains(order.getStatus())) {
-            dispatchKitchenTickets(order, added);
+            if (shouldDispatchKot) {
+                dispatchKitchenTickets(order, added);
+            }
             deductRecipeIngredients(order, added, actor.email());
             outboxService.recordAndBroadcast(actor.tenantId(), order.getBranchId(), "ORDER", order.getId(), order.getRevision(), "OrderItemAdded", "orders",
                     Map.of("orderNumber", order.getOrderNumber(), "revision", order.getRevision()));
@@ -516,6 +528,27 @@ public class OrderService {
                     Map.of("orderNumber", order.getOrderNumber(), "status", order.getStatus(), "revision", order.getRevision()));
         }
         return order;
+    }
+
+    public Order sendOrderToKitchen(TenantPrincipal actor, String orderId) {
+        Order order = getAuthorizedOrder(actor, orderId);
+        if (List.of("CANCELLED", "HOLD", "DRAFT").contains(order.getStatus())) {
+            throw ApiException.badRequest("ORDER_NOT_ELIGIBLE", "Order cannot be sent to kitchen in status " + order.getStatus() + ".");
+        }
+        if (order.getItems() == null || order.getItems().isEmpty()) {
+            throw ApiException.badRequest("EMPTY_ORDER", "Order must contain at least one item.");
+        }
+        if (order.getKotCount() > 0) {
+            return order;
+        }
+        order.setKotCount(1);
+        order.setRevision(order.getRevision() + 1);
+        order.touch();
+        Order savedOrder = orderRepo.save(order);
+        dispatchKitchenTickets(savedOrder, savedOrder.getItems());
+        outboxService.recordAndBroadcast(actor.tenantId(), savedOrder.getBranchId(), "ORDER", savedOrder.getId(), savedOrder.getRevision(),
+                "OrderUpdated", "orders", Map.of("orderNumber", savedOrder.getOrderNumber(), "status", savedOrder.getStatus()));
+        return savedOrder;
     }
 
     public Order updateStatus(TenantPrincipal actor, String orderId, String newStatus, String reason) {

@@ -118,6 +118,12 @@ public class OrderController {
         return ApiResponse.ok(updated);
     }
 
+    @PostMapping("/orders/{orderId}/kot")
+    public ApiResponse<Order> sendToKitchen(@PathVariable String orderId) {
+        TenantPrincipal actor = guard.requireAnyTenantPermission("orders.create", "orders.add_items");
+        return ApiResponse.ok(orderService.sendOrderToKitchen(actor, orderId));
+    }
+
     public record MoveItemsBody(
             String targetTableId,
             List<String> lineIds,

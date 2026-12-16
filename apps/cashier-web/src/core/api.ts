@@ -170,6 +170,61 @@ export class KalasApiClient {
     return res.data;
   }
 
+  /** Multipart upload — do not set Content-Type so the browser adds the boundary. */
+  public async uploadFormData<T>(path: string, formData: FormData): Promise<T> {
+    const url = `${this.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
+    const headers = new Headers();
+    headers.set('X-Panel-Id', this.panelId);
+    const token = this.tokenStorage.getAccessToken();
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(url, { method: 'POST', headers, body: formData });
+    } catch (err) {
+      throw new ApiClientError(
+        err instanceof Error ? err.message : 'Network unavailable',
+        { status: 0, code: 'NETWORK_UNAVAILABLE', isNetworkError: true }
+      );
+    }
+
+    if (response.status === 401 && this.tokenStorage.getRefreshToken()) {
+      const refreshed = await this.tryRefreshToken();
+      if (refreshed) {
+        const retryHeaders = new Headers();
+        retryHeaders.set('X-Panel-Id', this.panelId);
+        const nextToken = this.tokenStorage.getAccessToken();
+        if (nextToken) retryHeaders.set('Authorization', `Bearer ${nextToken}`);
+        response = await fetch(url, { method: 'POST', headers: retryHeaders, body: formData });
+      } else {
+        this.tokenStorage.clear();
+        this.onUnauthorized?.();
+      }
+    }
+
+    if (!response.ok) {
+      let envelope: ApiErrorEnvelope | null = null;
+      try {
+        envelope = (await response.json()) as ApiErrorEnvelope;
+      } catch {
+        // non-json error body
+      }
+      throw new ApiClientError(
+        envelope?.error?.message ?? `Request failed with HTTP ${response.status}`,
+        {
+          status: response.status,
+          code: envelope?.error?.code ?? `HTTP_${response.status}`,
+          requestId: envelope?.error?.requestId,
+        }
+      );
+    }
+
+    const json = (await response.json()) as ApiResponse<T>;
+    return json.data;
+  }
+
   private async tryRefreshToken(): Promise<boolean> {
     if (this.refreshPromise) return this.refreshPromise;
     this.refreshPromise = (async () => {

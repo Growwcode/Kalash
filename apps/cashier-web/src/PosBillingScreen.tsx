@@ -37,7 +37,6 @@ export type PosSubmitAction =
   | 'SAVE_PRINT'
   | 'SAVE_EBILL'
   | 'KOT'
-  | 'KOT_PRINT'
   | 'HOLD';
 
 export interface PosOrderMetaState {
@@ -48,7 +47,6 @@ export interface PosOrderMetaState {
   orderNote: string;
   assignedWaiterId: string;
   assignedWaiterName: string;
-  bogoApplied: boolean;
   complimentary: boolean;
   discountPercent: number;
   discountReason: string;
@@ -79,6 +77,7 @@ export function PosBillingScreen({
   onUpdateMeta,
   onSubmitAction,
   onRemoveKotItem,
+  onStartNewOrder,
 }: {
   categories: MenuCategoryDto[];
   menuItems: MenuItemDto[];
@@ -100,11 +99,13 @@ export function PosBillingScreen({
   onUpdateMeta: (patch: Partial<PosOrderMetaState>) => void;
   onSubmitAction: (action: PosSubmitAction) => Promise<void>;
   onRemoveKotItem?: (orderId: string, lineId: string, quantity?: number) => Promise<void>;
+  onStartNewOrder?: () => void;
 }) {
   const [selectedCat, setSelectedCat] = useState<string>('FAVORITES');
   const [searchText, setSearchText] = useState('');
   const [shortCodeText, setShortCodeText] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const [submittingAction, setSubmittingAction] = useState<PosSubmitAction | null>(null);
+  const submitting = submittingAction !== null;
 
   const [customerModal, setCustomerModal] = useState(false);
   const [paxModal, setPaxModal] = useState(false);
@@ -214,29 +215,22 @@ export function PosBillingScreen({
   const cartEstimateMinor = useMemo(() => {
     if (meta.complimentary) return 0;
     const draftMinor = cart.reduce((sum, l) => sum + l.unitPriceMinor * l.quantity, 0);
-    if (editingOrder && cart.length === 0 && meta.discountPercent === 0 && !meta.bogoApplied) {
+    if (editingOrder && cart.length === 0 && meta.discountPercent === 0) {
       return editingOrder.totals.totalMinor;
     }
     const existingMinor = editingOrder ? editingOrder.totals.subtotalMinor : 0;
     const gross = existingMinor + draftMinor;
     if (gross === 0) return 0;
     const discountPctMinor = Math.round((gross * Math.max(0, meta.discountPercent)) / 100);
-    let bogoMinor = 0;
-    if (meta.bogoApplied) {
-      const totalQty = cart.reduce((q, l) => q + l.quantity, 0);
-      if (totalQty >= 2 && cart.length > 0) {
-        bogoMinor = Math.min(...cart.map((l) => l.unitPriceMinor));
-      }
-    }
-    return Math.max(0, gross - discountPctMinor - bogoMinor);
-  }, [cart, editingOrder, meta.bogoApplied, meta.complimentary, meta.discountPercent]);
+    return Math.max(0, gross - discountPctMinor);
+  }, [cart, editingOrder, meta.complimentary, meta.discountPercent]);
 
   const triggerAction = async (action: PosSubmitAction) => {
-    setSubmitting(true);
+    setSubmittingAction(action);
     try {
       await onSubmitAction(action);
     } finally {
-      setSubmitting(false);
+      setSubmittingAction(null);
     }
   };
 
@@ -547,6 +541,45 @@ export function PosBillingScreen({
           </div>
         </div>
 
+        {editingOrder && editingOrder.orderNumber && (
+          <div
+            className="k-between"
+            style={{
+              padding: '6px 10px',
+              background: editingOrder.status === 'PAID' ? '#ecfdf5' : '#f8fafc',
+              borderBottom: '1px solid #e5e7eb',
+              fontSize: 12,
+              flexShrink: 0,
+            }}
+          >
+            <div className="k-row" style={{ gap: 6 }}>
+              <strong className="k-mono" style={{ color: '#111827' }}>#{editingOrder.orderNumber}</strong>
+              <span
+                className={`k-badge ${
+                  editingOrder.status === 'PAID'
+                    ? 'k-badge-success'
+                    : editingOrder.status === 'BILLED'
+                      ? 'k-badge-info'
+                      : 'k-badge-warning'
+                }`}
+                style={{ fontSize: 10, padding: '1px 7px' }}
+              >
+                {editingOrder.status.replace(/_/g, ' ')}
+              </span>
+            </div>
+            {onStartNewOrder && (
+              <button
+                type="button"
+                className="pp-btn-outline"
+                style={{ padding: '2px 8px', fontSize: 11 }}
+                onClick={onStartNewOrder}
+              >
+                + New Order
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="pp-cart-header-row">
           <span>Items</span>
           <span style={{ textAlign: 'center' }}>Qty.</span>
@@ -580,16 +613,37 @@ export function PosBillingScreen({
                     ×
                   </button>
                 ) : (
-                  <span className="k-badge k-badge-info" style={{ padding: '2px 4px', fontSize: 9 }}>KOT</span>
+                  <span
+                    title={editingOrder.status}
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 999,
+                      background: editingOrder.status === 'PAID' ? '#d1fae5' : '#dbeafe',
+                      color: editingOrder.status === 'PAID' ? '#047857' : '#1d4ed8',
+                      fontSize: 11,
+                      fontWeight: 800,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    ✓
+                  </span>
                 )}
                 <div>
                   <div style={{ fontWeight: 600 }}>
                     {isAddonSnap
                       ? snap.nameSnapshot
                       : `${snap.nameSnapshot}${snap.variantName ? ` (${snap.variantName})` : ''}`}
-                    <span className="k-badge k-badge-info" style={{ padding: '1px 5px', fontSize: 9, marginLeft: 6, verticalAlign: 'middle' }}>
-                      KOT
-                    </span>
+                    {(editingOrder.kotCount ?? 0) > 0 && (
+                      <span
+                        className="k-badge k-badge-info"
+                        style={{ padding: '1px 5px', fontSize: 9, marginLeft: 6, verticalAlign: 'middle' }}
+                      >
+                        KOT
+                      </span>
+                    )}
                   </div>
                   {isAddonSnap ? (
                     <div style={{ fontSize: 11, color: '#6b7280' }}>
@@ -716,14 +770,6 @@ export function PosBillingScreen({
               <button
                 type="button"
                 className="pp-btn-red"
-                style={{ padding: '4px 9px', fontSize: 11.5, background: meta.bogoApplied ? '#16a34a' : '#d92b2b', borderColor: 'transparent' }}
-                onClick={() => onUpdateMeta({ bogoApplied: !meta.bogoApplied })}
-              >
-                {meta.bogoApplied ? 'Bogo Active ✓' : 'Bogo Offer'}
-              </button>
-              <button
-                type="button"
-                className="pp-btn-red"
                 style={{ padding: '4px 9px', fontSize: 11.5 }}
                 onClick={() => setDiscountModal(true)}
               >
@@ -785,11 +831,11 @@ export function PosBillingScreen({
           <div className="pp-action-buttons-row">
             <button
               type="button"
-              disabled={submitting || (cart.length === 0 && !editingOrder)}
+              disabled={submitting || (cart.length === 0 && !editingOrder) || editingOrder?.status === 'PAID'}
               style={{ background: '#d92b2b', color: '#fff' }}
               onClick={() => void triggerAction('SAVE')}
             >
-              Save
+              {submittingAction === 'SAVE' ? 'Saving...' : editingOrder?.status === 'PAID' ? 'Saved ✓' : 'Save'}
             </button>
             <button
               type="button"
@@ -797,7 +843,7 @@ export function PosBillingScreen({
               style={{ background: '#d92b2b', color: '#fff' }}
               onClick={() => void triggerAction('SAVE_PRINT')}
             >
-              Save & Print
+              {submittingAction === 'SAVE_PRINT' ? 'Printing...' : 'Paid & Print'}
             </button>
             <button
               type="button"
@@ -805,23 +851,19 @@ export function PosBillingScreen({
               style={{ background: '#d92b2b', color: '#fff' }}
               onClick={() => void triggerAction('SAVE_EBILL')}
             >
-              Save & eBill
+              {submittingAction === 'SAVE_EBILL' ? 'Saving...' : 'Save & eBill'}
             </button>
             <button
               type="button"
-              disabled={submitting || cart.length === 0}
+              disabled={
+                submitting ||
+                (cart.length === 0 &&
+                  !(Boolean(editingOrder) && (editingOrder!.kotCount ?? 0) === 0 && !['HOLD', 'DRAFT', 'CANCELLED'].includes(editingOrder!.status)))
+              }
               style={{ background: '#26292e', color: '#fff', borderColor: '#4b5563' }}
               onClick={() => void triggerAction('KOT')}
             >
-              KOT
-            </button>
-            <button
-              type="button"
-              disabled={submitting || cart.length === 0}
-              style={{ background: '#26292e', color: '#fff', borderColor: '#4b5563' }}
-              onClick={() => void triggerAction('KOT_PRINT')}
-            >
-              KOT & Print
+              {submittingAction === 'KOT' ? 'Sending...' : 'KOT'}
             </button>
             <button
               type="button"
@@ -830,7 +872,7 @@ export function PosBillingScreen({
               style={{ background: '#ffffff', color: '#1f2937' }}
               onClick={() => void triggerAction('HOLD')}
             >
-              Hold
+              {submittingAction === 'HOLD' ? 'Holding...' : 'Hold'}
             </button>
           </div>
         </div>

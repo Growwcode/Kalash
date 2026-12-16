@@ -2,22 +2,24 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Banknote,
   BarChart3,
+  BookOpen,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
   Clock,
   FileText,
   Flame,
+  LayoutGrid,
   Lock,
   LogOut,
   Menu,
   Plus,
   Power,
+  ReceiptIndianRupee,
   RefreshCw,
   Search,
-  ShoppingBag,
   User,
-  Utensils,
   X,
 } from 'lucide-react';
 import './posStyles.css';
@@ -46,7 +48,12 @@ import type {
   StaffMemberDto,
   SyncStatusDto,
 } from './core/contracts';
-import { PrintReceiptModal, type PrintPreviewTarget } from './PrintReceiptModal';
+import {
+  PrintReceiptModal,
+  downloadEBill,
+  printReceiptDirectly,
+  type PrintPreviewTarget,
+} from './PrintReceiptModal';
 import { VariationAddonModal, type SelectedLineResult } from './VariationAddonModal';
 import { TableViewPage } from './pages/TableViewPage';
 import {
@@ -62,6 +69,7 @@ import { ShiftControlPage } from './pages/ShiftControlPage';
 import { InvoicesRefundsPage } from './pages/InvoicesRefundsPage';
 import { SyncQueuePage } from './pages/SyncQueuePage';
 import { KitchenKotsPage } from './pages/KitchenKotsPage';
+import { MenuManagementPage } from './pages/MenuManagementPage';
 import { DaySummaryPage } from './pages/DaySummaryPage';
 
 const POS_ROUTES = [
@@ -70,6 +78,7 @@ const POS_ROUTES = [
   'part-payment',
   'active',
   'kots',
+  'menu',
   'reprints',
   'day-summary',
   'drawer',
@@ -88,7 +97,6 @@ function defaultOrderMeta(): PosOrderMetaState {
     orderNote: '',
     assignedWaiterId: '',
     assignedWaiterName: '',
-    bogoApplied: false,
     complimentary: false,
     discountPercent: 0,
     discountReason: '',
@@ -175,7 +183,6 @@ export default function App() {
           !nextMeta.orderNote &&
           !nextMeta.assignedWaiterId &&
           nextMeta.discountPercent === 0 &&
-          !nextMeta.bogoApplied &&
           !nextMeta.complimentary
         ) {
           const copy = { ...prev };
@@ -244,6 +251,10 @@ export default function App() {
   const [modalItem, setModalItem] = useState<MenuItemDto | null>(null);
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceDto | null>(null);
   const [printTarget, setPrintTarget] = useState<PrintPreviewTarget | null>(null);
+  const [posActionNotice, setPosActionNotice] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
 
   const loadData = useCallback(async () => {
     if (!user || !activeBranchId) return;
@@ -282,7 +293,7 @@ export default function App() {
       const curEditing = editingOrderRef.current;
       if (curEditing) {
         const fresh = ords.find((o) => o.id === curEditing.id);
-        if (!fresh || ['PAID', 'CANCELLED'].includes(fresh.status)) {
+        if (!fresh || fresh.status === 'CANCELLED') {
           setEditingOrder(null);
         } else if (!['HOLD', 'DRAFT'].includes(curEditing.status)) {
           setEditingOrder(fresh);
@@ -470,7 +481,16 @@ export default function App() {
     return item.basePriceMinor;
   };
 
+  const ensureOrderEditableForCart = () => {
+    if (editingOrder && ['PAID', 'BILLED', 'CANCELLED'].includes(editingOrder.status)) {
+      pushToast(`Order #${editingOrder.orderNumber} is ${editingOrder.status.toLowerCase()}. Click "+ New Order" to start a new order.`, 'info');
+      return false;
+    }
+    return true;
+  };
+
   const handlePickItem = (item: MenuItemDto) => {
+    if (!ensureOrderEditableForCart()) return;
     if (!item.available) {
       pushToast(`${item.name} is sold out`, 'error');
       return;
@@ -499,6 +519,7 @@ export default function App() {
   };
 
   const handlePickVariant = (item: MenuItemDto, variant: { id: string; name: string; priceDeltaMinor: number }) => {
+    if (!ensureOrderEditableForCart()) return;
     if (!item.available) {
       pushToast(`${item.name} is sold out`, 'error');
       return;
@@ -531,6 +552,10 @@ export default function App() {
   };
 
   const handleSaveVariantAddon = (selectionOrList: SelectedLineResult | SelectedLineResult[]) => {
+    if (!ensureOrderEditableForCart()) {
+      setModalItem(null);
+      return;
+    }
     const selections = Array.isArray(selectionOrList) ? selectionOrList : [selectionOrList];
     setCart((prev) => {
       const next = [...prev];
@@ -584,7 +609,6 @@ export default function App() {
       orderNote: ord.orderNote ?? '',
       assignedWaiterId: ord.assignedWaiterId ?? '',
       assignedWaiterName: ord.assignedWaiterName ?? '',
-      bogoApplied: Boolean(ord.bogoApplied),
       complimentary: Boolean(ord.complimentary),
       loyaltyApplied: ord.loyaltyApplied ?? true,
       sendFeedbackSms: ord.sendFeedbackSms ?? true,
@@ -685,7 +709,7 @@ export default function App() {
     return 'CASH';
   };
 
-  const buildOrderPayload = (saveAsHold: boolean) => ({
+  const buildOrderPayload = (saveAsHold: boolean, sendToKitchen: boolean) => ({
     branchId: activeBranchId,
     orderType,
     tableId: orderType === 'DINE_IN' ? selectedTableId || null : null,
@@ -699,8 +723,8 @@ export default function App() {
     assignedWaiterName: meta.assignedWaiterName || null,
     saveAsDraft: false,
     saveAsHold,
+    sendToKitchen,
     complimentary: meta.complimentary,
-    bogoApplied: meta.bogoApplied,
     loyaltyApplied: meta.loyaltyApplied,
     sendFeedbackSms: meta.sendFeedbackSms,
     discountPercent: meta.discountPercent,
@@ -720,9 +744,9 @@ export default function App() {
     try {
       if (action === 'HOLD') {
         if (editingOrder && ['HOLD', 'DRAFT'].includes(editingOrder.status)) {
-          await api.put<OrderDto>(`/api/v1/orders/${editingOrder.id}`, buildOrderPayload(true));
+          await api.put<OrderDto>(`/api/v1/orders/${editingOrder.id}`, buildOrderPayload(true, false));
         } else {
-          await api.post<OrderDto>('/api/v1/orders', buildOrderPayload(true), createIdempotencyKey('hold'));
+          await api.post<OrderDto>('/api/v1/orders', buildOrderPayload(true, false), createIdempotencyKey('hold'));
         }
         pushToast('Order placed on Hold', 'info');
         resetOrderDraft('DINE_IN', '');
@@ -731,20 +755,26 @@ export default function App() {
         return;
       }
 
-      if (action === 'KOT' || action === 'KOT_PRINT') {
+      if (action === 'KOT') {
         let resultingOrder: OrderDto;
         if (editingOrder && ['HOLD', 'DRAFT'].includes(editingOrder.status)) {
-          resultingOrder = await api.put<OrderDto>(`/api/v1/orders/${editingOrder.id}`, buildOrderPayload(false));
-        } else if (editingOrder) {
+          resultingOrder = await api.put<OrderDto>(`/api/v1/orders/${editingOrder.id}`, buildOrderPayload(false, true));
+        } else if (editingOrder && cart.length > 0) {
           resultingOrder = await api.post<OrderDto>(
             `/api/v1/orders/${editingOrder.id}/items`,
-            { items: buildOrderPayload(false).items },
+            { items: buildOrderPayload(false, true).items, sendToKitchen: true },
             createIdempotencyKey('kot-add')
+          );
+        } else if (editingOrder) {
+          resultingOrder = await api.post<OrderDto>(
+            `/api/v1/orders/${editingOrder.id}/kot`,
+            {},
+            createIdempotencyKey('kot-send')
           );
         } else {
           const res = await offline.executeOrQueue<OrderDto>({
             endpoint: '/api/v1/orders',
-            payload: buildOrderPayload(false),
+            payload: buildOrderPayload(false, true),
             description: `KOT Order (${cart.length} items, ${orderType})`,
           });
           if (!res.synced) {
@@ -754,34 +784,40 @@ export default function App() {
           }
           resultingOrder = res.data;
         }
-        pushToast(`KOT sent to kitchen (${resultingOrder.orderNumber})`, 'success');
-        resetOrderDraft('DINE_IN', '');
+        editingOrderRef.current = resultingOrder;
+        setEditingOrder(resultingOrder);
+        setCart([]);
+        setPosActionNotice({
+          title: 'Order Sent to Kitchen',
+          message: `Order #${resultingOrder.orderNumber} sent to kitchen to get ready.`,
+        });
         await loadData();
-        if (action === 'KOT_PRINT') {
-          setPrintTarget({ kind: 'KOT', order: resultingOrder });
-        }
-        setView('tables');
         return;
       }
 
       let targetOrder: OrderDto;
       if (editingOrder) {
         if (cart.length > 0 && ['HOLD', 'DRAFT'].includes(editingOrder.status)) {
-          targetOrder = await api.put<OrderDto>(`/api/v1/orders/${editingOrder.id}`, buildOrderPayload(false));
+          targetOrder = await api.put<OrderDto>(`/api/v1/orders/${editingOrder.id}`, buildOrderPayload(false, false));
         } else if (cart.length > 0 && !['BILLED', 'PAID', 'CANCELLED'].includes(editingOrder.status)) {
           targetOrder = await api.post<OrderDto>(
             `/api/v1/orders/${editingOrder.id}/items`,
-            { items: buildOrderPayload(false).items },
+            { items: buildOrderPayload(false, false).items, sendToKitchen: false },
             createIdempotencyKey('save-add')
           );
+        } else if (action === 'SAVE' && !['BILLED', 'PAID', 'CANCELLED'].includes(editingOrder.status)) {
+          targetOrder = await api.put<OrderDto>(`/api/v1/orders/${editingOrder.id}`, {
+            ...buildOrderPayload(false, false),
+            items: [],
+          });
         } else {
           targetOrder = editingOrder;
         }
       } else {
         const res = await offline.executeOrQueue<OrderDto>({
           endpoint: '/api/v1/orders',
-          payload: buildOrderPayload(false),
-          description: `POS Bill (${cart.length} items, ${orderType})`,
+          payload: buildOrderPayload(false, false),
+          description: `POS Order (${cart.length} items, ${orderType})`,
         });
         if (!res.synced) {
           pushToast('Offline: Order saved to offline device queue', 'info');
@@ -789,6 +825,18 @@ export default function App() {
           return;
         }
         targetOrder = res.data;
+      }
+
+      if (action === 'SAVE') {
+        editingOrderRef.current = targetOrder;
+        setEditingOrder(targetOrder);
+        setCart([]);
+        setPosActionNotice({
+          title: 'Order Saved',
+          message: `Order #${targetOrder.orderNumber} saved successfully.`,
+        });
+        await loadData();
+        return;
       }
 
       let invoice = invoices.find((i) => i.orderId === targetOrder.id) ?? null;
@@ -800,7 +848,6 @@ export default function App() {
             discountPercent: meta.discountPercent,
             discountReason: meta.discountReason || undefined,
             complimentary: meta.complimentary,
-            bogoApplied: meta.bogoApplied,
             loyaltyApplied: meta.loyaltyApplied,
             sendFeedbackSms: meta.sendFeedbackSms,
           },
@@ -836,23 +883,36 @@ export default function App() {
       const refreshedInvs = await api.get<InvoiceDto[]>(`/api/v1/bills?branchId=${activeBranchId}`);
       const latestInv = refreshedInvs.find((x) => x.id === invoice!.id) ?? invoice;
       setSelectedInvoice(latestInv);
+      const nextSavedOrder: OrderDto = {
+        ...targetOrder,
+        status: latestInv.status === 'PAID' ? 'PAID' : 'BILLED',
+        totals: {
+          ...targetOrder.totals,
+          subtotalMinor: latestInv.subtotalMinor,
+          discountMinor: latestInv.discountMinor,
+          serviceChargeMinor: latestInv.serviceChargeMinor,
+          taxMinor: latestInv.taxMinor,
+          totalMinor: latestInv.totalMinor,
+          currency: latestInv.currency,
+        },
+      };
+      editingOrderRef.current = nextSavedOrder;
+      setEditingOrder(nextSavedOrder);
+      setCart([]);
       pushToast(`Bill ${latestInv.invoiceNumber} saved (${latestInv.status})`, 'success');
-      resetOrderDraft('DINE_IN', '');
-      await loadData();
 
-      if (action === 'SAVE_PRINT' || action === 'SAVE_EBILL') {
-        setPrintTarget({
-          kind: 'INVOICE',
-          invoice: latestInv,
-          triggerReprint: async () => {
-            const updated = await api.post<InvoiceDto>(`/api/v1/bills/${latestInv.id}/reprint`);
-            setSelectedInvoice(updated);
-            setPrintTarget({ kind: 'INVOICE', invoice: updated });
-            await loadData();
-          },
+      if (action === 'SAVE_PRINT') {
+        printReceiptDirectly({ kind: 'INVOICE', invoice: latestInv }, activeBranch?.name ?? 'Kalas Hospitality');
+      } else if (action === 'SAVE_EBILL') {
+        downloadEBill(latestInv, activeBranch?.name ?? 'Kalas Hospitality');
+        pushToast(`eBill downloaded for ${latestInv.invoiceNumber}`, 'info');
+      } else {
+        setPosActionNotice({
+          title: 'Order Saved',
+          message: `Order #${latestInv.orderNumber} saved successfully.`,
         });
       }
-      setView('tables');
+      await loadData();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Unable to save order/bill', 'error');
     }
@@ -891,21 +951,18 @@ export default function App() {
 
   const holdOrders = orders.filter((o) => o.status === 'HOLD' || o.status === 'DRAFT');
   const activeOrdersList = orders.filter((o) => !['PAID', 'CANCELLED'].includes(o.status));
-  const openKotsCount = tickets.filter((kt) => kt.status !== 'COMPLETED' && kt.status !== 'CANCELLED').length;
-  const unpaidBillsCount = invoices.filter(
-    (i) => i.status !== 'PAID' && i.status !== 'REFUNDED' && i.status !== 'CREDITED' && i.totalMinor > i.paidMinor
-  ).length;
 
-  const navItems: Array<{ id: PosScreenView; label: string; icon: React.ReactNode; badge?: number }> = [
-    { id: 'tables', label: 'Table View', icon: <Utensils size={18} /> },
-    { id: 'billing', label: 'Order & Billing', icon: <ShoppingBag size={18} /> },
-    { id: 'active', label: 'Active & Hold Orders', icon: <ClipboardList size={18} />, badge: activeOrdersList.length },
-    { id: 'kots', label: 'Live Kitchen KOTs', icon: <Flame size={18} />, badge: openKotsCount },
-    { id: 'reprints', label: 'Bills, Dues & Refunds', icon: <FileText size={18} />, badge: unpaidBillsCount },
+  const navItems: Array<{ id: PosScreenView; label: string; icon: React.ReactNode }> = [
+    { id: 'tables', label: 'Table View', icon: <LayoutGrid size={18} /> },
+    { id: 'billing', label: 'Order & Billing', icon: <ReceiptIndianRupee size={18} /> },
+    { id: 'active', label: 'Active & Hold Orders', icon: <ClipboardList size={18} /> },
+    { id: 'kots', label: 'Live Kitchen KOTs', icon: <Flame size={18} /> },
+    { id: 'menu', label: 'Menu Management', icon: <BookOpen size={18} /> },
+    { id: 'reprints', label: 'Bills, Dues & Refunds', icon: <FileText size={18} /> },
     { id: 'day-summary', label: 'Day Summary (Z-Report)', icon: <BarChart3 size={18} /> },
     { id: 'drawer', label: 'Cash Drawer', icon: <Banknote size={18} /> },
     { id: 'shift', label: 'Shift Open / Close', icon: <Clock size={18} /> },
-    { id: 'sync', label: 'Offline Sync Queue', icon: <RefreshCw size={18} />, badge: offline.queue.length },
+    { id: 'sync', label: 'Offline Sync Queue', icon: <RefreshCw size={18} /> },
   ];
 
   const showFullNav = sidebarExpanded || mobileDrawerOpen;
@@ -992,34 +1049,24 @@ export default function App() {
         )}
 
         <nav className="pp-sidebar-nav">
-          {navItems.map((item) => {
-            const count = item.badge ?? 0;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`pp-snav-item ${view === item.id ? 'active' : ''}`}
-                title={!showFullNav ? (count > 0 ? `${item.label} (${count})` : item.label) : undefined}
-                onClick={() => {
-                  if (item.id === 'billing') {
-                    switchOrderSlot('DINE_IN', '', [], false);
-                  }
-                  setView(item.id);
-                  setMobileDrawerOpen(false);
-                }}
-              >
-                {item.icon}
-                {showFullNav ? (
-                  <>
-                    <span>{item.label}</span>
-                    {count > 0 && <span className="pp-snav-badge">{count}</span>}
-                  </>
-                ) : (
-                  count > 0 && <span className="pp-snav-dot">{count > 99 ? '99+' : count}</span>
-                )}
-              </button>
-            );
-          })}
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`pp-snav-item ${view === item.id ? 'active' : ''}`}
+              title={!showFullNav ? item.label : undefined}
+              onClick={() => {
+                if (item.id === 'billing') {
+                  switchOrderSlot('DINE_IN', '', [], false);
+                }
+                setView(item.id);
+                setMobileDrawerOpen(false);
+              }}
+            >
+              {item.icon}
+              {showFullNav && <span>{item.label}</span>}
+            </button>
+          ))}
         </nav>
 
         <div className="pp-sidebar-foot">
@@ -1093,10 +1140,10 @@ export default function App() {
             >
               <Plus size={14} /> New Order
             </button>
-            <form className="pp-bill-search" style={{ minWidth: 145, flex: '1 1 165px', maxWidth: 210, width: 'auto' }} onSubmit={handleBillSearch}>
-              <Search size={14} color="#9ca3af" style={{ marginRight: 5 }} />
+            <form className="pp-bill-search" style={{ minWidth: 145, flex: '0 1 195px', maxWidth: 205, width: 'auto' }} onSubmit={handleBillSearch}>
+              <Search size={14} color="#9ca3af" style={{ marginRight: 5, flexShrink: 0 }} />
               <input
-                placeholder="Bill # / Order # / Table (Enter)"
+                placeholder="Bill / Order / Table (↵)"
                 value={billSearch}
                 onChange={(e) => setBillSearch(e.target.value)}
               />
@@ -1344,6 +1391,7 @@ export default function App() {
           onUpdateMeta={(patch) => setMeta((prev) => ({ ...prev, ...patch }))}
           onSubmitAction={handlePosSubmitAction}
           onRemoveKotItem={handleRemoveKotItem}
+          onStartNewOrder={() => resetOrderDraft('DINE_IN', '')}
         />
       )}
 
@@ -1355,7 +1403,7 @@ export default function App() {
             resetOrderDraft('DINE_IN', '');
             setView('billing');
           }}
-          onOpenPrint={(inv) => setPrintTarget({ kind: 'INVOICE', invoice: inv })}
+          onOpenPrint={(inv) => printReceiptDirectly({ kind: 'INVOICE', invoice: inv }, activeBranch?.name ?? 'Kalas Hospitality')}
           onSubmitSplit={async (tenders: SplitTenderLine[], postAction) => {
             if (!selectedInvoice) return;
             await api.post('/api/v1/payments/batch', {
@@ -1372,8 +1420,15 @@ export default function App() {
             setSelectedInvoice(updatedInv);
             pushToast('Split payment recorded', 'success');
             await loadData();
-            if (postAction === 'PRINT' || postAction === 'EBILL') {
-              setPrintTarget({ kind: 'INVOICE', invoice: updatedInv });
+            if (postAction === 'PRINT') {
+              printReceiptDirectly({ kind: 'INVOICE', invoice: updatedInv }, activeBranch?.name ?? 'Kalas Hospitality');
+              resetOrderDraft('DINE_IN', '');
+              setView('tables');
+            } else if (postAction === 'EBILL') {
+              downloadEBill(updatedInv, activeBranch?.name ?? 'Kalas Hospitality');
+              pushToast(`eBill downloaded for ${updatedInv.invoiceNumber}`, 'info');
+              resetOrderDraft('DINE_IN', '');
+              setView('tables');
             } else {
               resetOrderDraft('DINE_IN', '');
               setView('billing');
@@ -1407,7 +1462,17 @@ export default function App() {
           orders={orders}
           kotError={kotLoadError}
           onOpenOrder={(o) => loadOrderIntoBilling(o)}
+          onPrintKot={(o) => setPrintTarget({ kind: 'KOT', order: o })}
           onRefresh={loadData}
+        />
+      )}
+
+      {view === 'menu' && (
+        <MenuManagementPage
+          api={api}
+          categories={categories}
+          menuItems={menuItems}
+          onReload={loadData}
         />
       )}
 
@@ -1479,6 +1544,26 @@ export default function App() {
         branchName={activeBranch?.name ?? 'Kalas Hospitality'}
         onClose={() => setPrintTarget(null)}
       />
+
+      <Modal
+        open={Boolean(posActionNotice)}
+        title={posActionNotice?.title ?? ''}
+        onClose={() => setPosActionNotice(null)}
+      >
+        {posActionNotice && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className="k-row" style={{ gap: 10, fontSize: 14, color: '#111827' }}>
+              <CheckCircle2 size={20} color="#059669" style={{ flexShrink: 0 }} />
+              <span>{posActionNotice.message}</span>
+            </div>
+            <div className="k-row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="pp-btn-red" onClick={() => setPosActionNotice(null)}>
+                OK
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal open={pwOpen} title="Change Cashier Password" onClose={() => setPwOpen(false)}>
         <form
