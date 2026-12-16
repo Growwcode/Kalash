@@ -476,6 +476,10 @@ export default function App() {
     if (clearTargetDraft) {
       clearSlotDraft(nextKey);
     }
+    orderTypeRef.current = nextType;
+    selectedTableIdRef.current = nextTableId;
+    selectedChairNumbersRef.current = nextChairs;
+    editingOrderRef.current = null;
     setOrderType(nextType);
     setSelectedTableId(nextTableId);
     setSelectedChairNumbers(nextChairs);
@@ -1045,9 +1049,13 @@ export default function App() {
 
       if (action === 'SAVE_PRINT') {
         printReceiptDirectly({ kind: 'INVOICE', invoice: latestInv }, activeBranch?.name ?? 'Kalas Hospitality');
+        resetOrderDraft('DINE_IN', '');
       } else if (action === 'SAVE_EBILL') {
         downloadEBill(latestInv, activeBranch?.name ?? 'Kalas Hospitality');
         pushToast(`eBill downloaded for ${latestInv.invoiceNumber}`, 'info');
+        if (latestInv.status === 'PAID') {
+          resetOrderDraft('DINE_IN', '');
+        }
       } else {
         setPosActionNotice({
           title: 'Order Saved',
