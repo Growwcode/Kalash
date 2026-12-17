@@ -97,11 +97,11 @@ export function ReportsPage({
   }, [validOrders]);
 
   const itemSales = useMemo(() => {
-    const map = new Map<string, { name: string; station: string; qty: number; revenueMinor: number }>();
+    const map = new Map<string, { name: string; qty: number; revenueMinor: number }>();
     for (const o of validOrders) {
       for (const it of o.items) {
         const key = it.nameSnapshot;
-        const cur = map.get(key) ?? { name: it.nameSnapshot, station: it.station, qty: 0, revenueMinor: 0 };
+        const cur = map.get(key) ?? { name: it.nameSnapshot, qty: 0, revenueMinor: 0 };
         cur.qty += it.quantity;
         cur.revenueMinor += (it.unitPriceMinor + it.modifierTotalMinor) * it.quantity;
         map.set(key, cur);
@@ -161,9 +161,9 @@ export function ReportsPage({
       );
       triggerDownload(`kalas-sales-gst-${activeBranchId}.csv`, headers.concat(rows));
     } else if (tab === 'items') {
-      const headers = ['ItemName,Station,QuantitySold,RevenueINR'];
+      const headers = ['ItemName,QuantitySold,RevenueINR'];
       const rows = itemSales.map((it) =>
-        [`"${it.name.replace(/"/g, '""')}"`, it.station, it.qty, (it.revenueMinor / 100).toFixed(2)].join(',')
+        [`"${it.name.replace(/"/g, '""')}"`, it.qty, (it.revenueMinor / 100).toFixed(2)].join(',')
       );
       triggerDownload(`kalas-item-sales-${activeBranchId}.csv`, headers.concat(rows));
     } else if (tab === 'payments') {
@@ -333,7 +333,7 @@ export function ReportsPage({
             <div className="k-table-wrap">
               <table className="k-table">
                 <thead>
-                  <tr><th>Menu Item</th><th>Kitchen Station</th><th>Qty Sold</th><th>Gross Revenue</th><th>Share</th></tr>
+                  <tr><th>Menu Item</th><th>Qty Sold</th><th>Gross Revenue</th><th>Share</th></tr>
                 </thead>
                 <tbody>
                   {itemSales.map((it) => {
@@ -341,7 +341,6 @@ export function ReportsPage({
                     return (
                       <tr key={it.name}>
                         <td><strong>{it.name}</strong></td>
-                        <td className="k-muted">{it.station}</td>
                         <td><strong>{it.qty}</strong></td>
                         <td><strong>{formatMoneyMinor(it.revenueMinor)}</strong></td>
                         <td>{pct}%</td>

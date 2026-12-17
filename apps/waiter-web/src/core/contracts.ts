@@ -344,6 +344,7 @@ export interface MenuItemDto {
   variants: MenuVariantDto[];
   modifiers: MenuModifierDto[];
   addonGroups?: MenuAddonGroupDto[];
+  includedItems?: string[];
   imageUrl?: string;
 }
 

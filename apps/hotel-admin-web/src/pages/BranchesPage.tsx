@@ -37,7 +37,7 @@ export function BranchesPage({
     <>
       <PageHeader
         title="Branches"
-        subtitle="Configure physical locations, tax/service rules, kitchen stations, and ordering channels."
+        subtitle="Configure physical locations, tax/service rules, and ordering channels."
         actions={<button type="button" className="k-btn k-btn-primary" onClick={() => setBranchModal(true)}>+ Add Branch</button>}
       />
       <div className="k-grid k-grid-2">
@@ -52,9 +52,6 @@ export function BranchesPage({
             </div>
             <div style={{ marginTop: 12, fontSize: 13 }}>
               Tax: {(b.taxRateBps / 100).toFixed(2)}% · Service Charge: {(b.serviceChargeBps / 100).toFixed(2)}% · Hours: {b.businessHours}
-            </div>
-            <div className="k-row" style={{ marginTop: 10 }}>
-              {b.kitchenStations.map((st) => <span key={st} className="k-badge k-badge-neutral">{st}</span>)}
             </div>
             <div className="k-row" style={{ marginTop: 12 }}>
               <button type="button" className="k-btn k-btn-sm" onClick={async () => {

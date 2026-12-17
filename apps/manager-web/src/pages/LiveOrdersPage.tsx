@@ -221,13 +221,12 @@ export function LiveOrdersPage({
             </div>
             <div className="k-table-wrap">
               <table className="k-table">
-                <thead><tr><th>Item</th><th>Qty</th><th>Station</th><th>Kitchen</th><th>Price</th></tr></thead>
+                <thead><tr><th>Item</th><th>Qty</th><th>Kitchen</th><th>Price</th></tr></thead>
                 <tbody>
                   {detailOrder.items.map((it) => (
                     <tr key={it.lineId}>
                       <td><strong>{it.nameSnapshot}</strong>{it.variantName ? ` (${it.variantName})` : ''}</td>
                       <td>{it.quantity}</td>
-                      <td className="k-muted">{it.station}</td>
                       <td><StatusBadge status={it.kitchenStatus} /></td>
                       <td>{formatMoneyMinor((it.unitPriceMinor + it.modifierTotalMinor) * it.quantity, detailOrder.totals.currency)}</td>
                     </tr>

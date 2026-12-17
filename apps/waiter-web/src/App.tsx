@@ -16,7 +16,6 @@ import {
   useRealtimeBranch,
   useToast,
 } from './core/ui';
-import { VariationAddonModal, type WaiterSelectedLine } from './VariationAddonModal';
 import type { DiningTableDto, MenuCategoryDto, MenuItemDto, OrderDto, WaiterCallDto } from './core/contracts';
 import { MyTablesPage } from './pages/MyTablesPage';
 import { FloorPlanPage } from './pages/FloorPlanPage';
@@ -76,7 +75,6 @@ export default function App() {
       return [];
     }
   });
-  const [itemModal, setItemModal] = useState<MenuItemDto | null>(null);
   const [addToOrderTarget, setAddToOrderTarget] = useState<OrderDto | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -161,52 +159,26 @@ export default function App() {
 
   const openAddDialog = (item: MenuItemDto) => {
     if (!item.available) return;
-    const hasChoices =
-      (item.variants && item.variants.length > 0) ||
-      (item.addonGroups && item.addonGroups.length > 0) ||
-      (item.modifiers && item.modifiers.length > 0);
-    if (!hasChoices) {
-      setDraftLines((prev) => {
-        const idx = prev.findIndex((p) => p.menuItem.id === item.id && !p.variantId && p.modifierIds.length === 0 && !p.notes);
-        if (idx >= 0) {
-          const next = [...prev];
-          next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
-          return next;
-        }
-        return [
-          ...prev,
-          {
-            id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            menuItem: item,
-            modifierIds: [],
-            addonNames: [],
-            unitPriceMinor: item.basePriceMinor,
-            quantity: 1,
-            notes: '',
-          },
-        ];
-      });
-      return;
-    }
-    setItemModal(item);
-  };
-
-  const confirmLineAdd = (line: WaiterSelectedLine) => {
-    setDraftLines((prev) => [
-      ...prev,
-      {
-        id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        menuItem: line.menuItem,
-        variantId: line.variantId,
-        variantName: line.variantName,
-        modifierIds: line.modifierIds,
-        addonNames: line.addonNames,
-        unitPriceMinor: line.unitPriceMinor,
-        quantity: 1,
-        notes: line.notes,
-      },
-    ]);
-    setItemModal(null);
+    setDraftLines((prev) => {
+      const idx = prev.findIndex((p) => p.menuItem.id === item.id && !p.variantId && p.modifierIds.length === 0 && !p.notes);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
+        return next;
+      }
+      return [
+        ...prev,
+        {
+          id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          menuItem: item,
+          modifierIds: [],
+          addonNames: [],
+          unitPriceMinor: item.basePriceMinor,
+          quantity: 1,
+          notes: '',
+        },
+      ];
+    });
   };
 
   const submitOrder = async (saveAsDraft: boolean) => {
@@ -410,12 +382,6 @@ export default function App() {
           onFlushSync={() => void offline.flushQueue().then(() => loadData())}
         />
       )}
-
-      <VariationAddonModal
-        item={itemModal}
-        onClose={() => setItemModal(null)}
-        onSave={confirmLineAdd}
-      />
     </AppShell>
   );
 }

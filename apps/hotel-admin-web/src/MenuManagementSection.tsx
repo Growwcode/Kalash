@@ -16,11 +16,11 @@ interface ItemFormState {
   takeawayRupees: string;
   deliveryRupees: string;
   taxPercent: string;
-  station: string;
   dietaryType: 'VEG' | 'NON_VEG' | 'EGG';
   favorite: boolean;
   available: boolean;
   prepTimeMinutes: number;
+  includedItems: string[];
 }
 
 function toRupeesString(minor?: number | null): string {
@@ -45,11 +45,11 @@ function makeEmptyForm(defaultCatId: string): ItemFormState {
     takeawayRupees: '',
     deliveryRupees: '',
     taxPercent: '5',
-    station: 'MAIN_KITCHEN',
     dietaryType: 'VEG',
     favorite: false,
     available: true,
     prepTimeMinutes: 15,
+    includedItems: [],
   };
 }
 
@@ -65,11 +65,11 @@ function itemToForm(item: MenuItemDto): ItemFormState {
     takeawayRupees: toRupeesString(item.takeawayPriceMinor),
     deliveryRupees: toRupeesString(item.deliveryPriceMinor),
     taxPercent: String((item.taxRateBps ?? 500) / 100),
-    station: item.station || 'MAIN_KITCHEN',
     dietaryType: item.dietaryType ?? (item.vegetarian ? 'VEG' : 'NON_VEG'),
     favorite: Boolean(item.favorite),
     available: item.available,
     prepTimeMinutes: item.prepTimeMinutes || 15,
+    includedItems: item.includedItems ? [...item.includedItems] : [],
   };
 }
 
@@ -94,6 +94,7 @@ export function MenuManagementSection({
   const [inlinePriceRupees, setInlinePriceRupees] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<ItemFormState>(() => makeEmptyForm(categories[0]?.id ?? ''));
+  const [includedDraft, setIncludedDraft] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
 
   const filteredItems = useMemo(() => {
@@ -111,12 +112,30 @@ export function MenuManagementSection({
 
   const openCreate = () => {
     setForm(makeEmptyForm(selectedCat || categories[0]?.id || ''));
+    setIncludedDraft('');
     setModalOpen(true);
   };
 
   const openEdit = (item: MenuItemDto) => {
     setForm(itemToForm(item));
+    setIncludedDraft('');
     setModalOpen(true);
+  };
+
+  const parseIncludedParts = (raw: string) =>
+    raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  const addIncludedFromDraft = () => {
+    const parts = parseIncludedParts(includedDraft);
+    if (parts.length === 0) return;
+    setForm((prev) => ({
+      ...prev,
+      includedItems: [...prev.includedItems, ...parts],
+    }));
+    setIncludedDraft('');
   };
 
   const openCreateCategory = () => {
@@ -182,6 +201,7 @@ export function MenuManagementSection({
   const handleSaveItem = async (e: React.FormEvent) => {
     e.preventDefault();
     const basePriceMinor = toMinor(form.dineInRupees, 0);
+    const finalIncludedItems = [...form.includedItems, ...parseIncludedParts(includedDraft)];
     const payload = {
       categoryId: form.categoryId || categories[0]?.id,
       name: form.name.trim(),
@@ -193,7 +213,7 @@ export function MenuManagementSection({
       deliveryPriceMinor: form.deliveryRupees.trim() ? toMinor(form.deliveryRupees) : basePriceMinor,
       currency: 'INR',
       taxRateBps: Math.round(Number(form.taxPercent || '5') * 100),
-      station: form.station,
+      station: 'MAIN_KITCHEN',
       dietaryType: form.dietaryType,
       vegetarian: form.dietaryType === 'VEG',
       favorite: form.favorite,
@@ -202,6 +222,7 @@ export function MenuManagementSection({
       variants: [],
       modifiers: [],
       addonGroups: [],
+      includedItems: finalIncludedItems,
     };
 
     if (form.id) {
@@ -248,6 +269,64 @@ export function MenuManagementSection({
               <div className="k-field">
                 <label className="k-label">Item Name</label>
                 <input className="k-input" required placeholder="e.g. Smoked Paneer Tikka" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              </div>
+
+              <div className="k-field">
+                <label className="k-label">Included Items (Optional — e.g. for Thali / Combo)</label>
+                <div className="k-row" style={{ gap: 8 }}>
+                  <input
+                    className="k-input"
+                    style={{ flex: 1 }}
+                    placeholder="e.g. 2 Chapati, Dal Tadka, Paneer Masala, Jeera Rice (Enter or + Add)"
+                    value={includedDraft}
+                    onChange={(e) => setIncludedDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addIncludedFromDraft();
+                      }
+                    }}
+                  />
+                  <button type="button" className="k-btn" onClick={addIncludedFromDraft}>
+                    + Add
+                  </button>
+                </div>
+                {form.includedItems.length > 0 && (
+                  <div className="k-row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                    {form.includedItems.map((inc, idx) => (
+                      <span
+                        key={`${inc}-${idx}`}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '4px 10px',
+                          borderRadius: 999,
+                          background: '#fef2f2',
+                          border: '1px solid #fecaca',
+                          color: '#991b1b',
+                          fontSize: 12,
+                          fontWeight: 600,
+                        }}
+                      >
+                        {inc}
+                        <button
+                          type="button"
+                          aria-label={`Remove ${inc}`}
+                          style={{ border: 'none', background: 'transparent', color: '#991b1b', cursor: 'pointer', fontWeight: 800, padding: 0, lineHeight: 1 }}
+                          onClick={() =>
+                            setForm((prev) => ({
+                              ...prev,
+                              includedItems: prev.includedItems.filter((_, i) => i !== idx),
+                            }))
+                          }
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="k-field">
@@ -321,22 +400,13 @@ export function MenuManagementSection({
                 </div>
               </div>
 
-              <div className="k-grid k-grid-3">
+              <div className="k-grid k-grid-2">
                 <div className="k-field">
                   <label className="k-label">Dietary Strip</label>
                   <select className="k-select" value={form.dietaryType} onChange={(e) => setForm({ ...form, dietaryType: e.target.value as 'VEG' | 'NON_VEG' | 'EGG' })}>
                     <option value="VEG">Veg (Green)</option>
                     <option value="NON_VEG">Non-Veg (Red)</option>
                     <option value="EGG">Egg (Yellow)</option>
-                  </select>
-                </div>
-                <div className="k-field">
-                  <label className="k-label">Kitchen Station</label>
-                  <select className="k-select" value={form.station} onChange={(e) => setForm({ ...form, station: e.target.value })}>
-                    <option value="MAIN_KITCHEN">MAIN_KITCHEN</option>
-                    <option value="TANDOOR">TANDOOR</option>
-                    <option value="BEVERAGES">BEVERAGES</option>
-                    <option value="DESSERTS">DESSERTS</option>
                   </select>
                 </div>
                 <div className="k-field">
@@ -461,7 +531,12 @@ export function MenuManagementSection({
                   <td className="k-mono">{m.shortCode || '-'}</td>
                   <td>
                     <strong>{m.name}</strong>
-                    <div className="k-muted">{m.station} {m.taxRateBps ? `· GST ${(m.taxRateBps / 100).toFixed(0)}%` : ''}</div>
+                    {m.includedItems && m.includedItems.length > 0 && (
+                      <div style={{ fontSize: 11.5, color: '#4b5563', marginTop: 2 }}>
+                        Includes: {m.includedItems.join(', ')}
+                      </div>
+                    )}
+                    <div className="k-muted">{m.taxRateBps ? `GST ${(m.taxRateBps / 100).toFixed(0)}%` : ''}</div>
                   </td>
                   <td>{m.categoryName}</td>
                   <td>

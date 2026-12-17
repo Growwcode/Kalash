@@ -78,6 +78,7 @@ public class MenuTableService {
             m.put("variants", item.getVariants());
             m.put("modifiers", item.getModifiers());
             m.put("addonGroups", item.getAddonGroups());
+            m.put("includedItems", item.getIncludedItems());
             m.put("imageUrl", item.getImageUrl());
             return m;
         }).toList();
@@ -113,6 +114,7 @@ public class MenuTableService {
             List<MenuItem.MenuVariant> variants,
             List<MenuItem.MenuModifier> modifiers,
             List<MenuItem.AddonGroup> addonGroups,
+            List<String> includedItems,
             String imageUrl) {}
 
     public MenuItem updateMenuItem(TenantPrincipal actor, String itemId, MenuItemPatchRequest patch) {
@@ -140,6 +142,7 @@ public class MenuTableService {
         if (patch.variants() != null) item.setVariants(patch.variants());
         if (patch.modifiers() != null) item.setModifiers(patch.modifiers());
         if (patch.addonGroups() != null) item.setAddonGroups(patch.addonGroups());
+        if (patch.includedItems() != null) item.setIncludedItems(patch.includedItems());
         if (patch.imageUrl() != null) {
             item.setImageUrl(patch.imageUrl().isBlank() ? null : patch.imageUrl().trim());
         }
@@ -172,6 +175,15 @@ public class MenuTableService {
                     }
                 }
             }
+        }
+        if (item.getIncludedItems() != null) {
+            item.setIncludedItems(
+                    item.getIncludedItems().stream()
+                            .filter(Objects::nonNull)
+                            .map(String::trim)
+                            .filter(s -> !s.isBlank())
+                            .toList()
+            );
         }
     }
 

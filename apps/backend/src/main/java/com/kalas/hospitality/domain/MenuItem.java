@@ -26,6 +26,7 @@ public class MenuItem extends BaseTenantDocument {
     private String dietaryType = "VEG"; // VEG, NON_VEG, EGG
     private boolean favorite;
     private List<AddonGroup> addonGroups = List.of();
+    private List<String> includedItems = List.of();
 
     public static class AddonOption {
         private String id;
@@ -171,4 +172,6 @@ public class MenuItem extends BaseTenantDocument {
     public void setFavorite(boolean favorite) { this.favorite = favorite; }
     public List<AddonGroup> getAddonGroups() { return addonGroups; }
     public void setAddonGroups(List<AddonGroup> addonGroups) { this.addonGroups = addonGroups != null ? addonGroups : List.of(); }
+    public List<String> getIncludedItems() { return includedItems; }
+    public void setIncludedItems(List<String> includedItems) { this.includedItems = includedItems != null ? includedItems : List.of(); }
 }

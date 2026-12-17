@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth, usePanelRoute, useToast } from './core/ui';
 import { createIdempotencyKey } from './core/permissions';
-import { VariationAddonModal, getChannelBasePriceMinor, type CustomerSelectedLine } from './VariationAddonModal';
+import { getChannelBasePriceMinor, type CustomerSelectedLine } from './VariationAddonModal';
 import { CustomerShell } from './components/CustomerShell';
 import type {
   CartQuoteResponse,
@@ -61,7 +61,6 @@ export default function App() {
   const [menuItems, setMenuItems] = useState<MenuItemDto[]>([]);
 
   const [cart, setCart] = useState<CartEntry[]>([]);
-  const [customizingItem, setCustomizingItem] = useState<MenuItemDto | null>(null);
   const [orderType, setOrderType] = useState<OrderType>('ONLINE_PICKUP');
   const [selectedTableId, setSelectedTableId] = useState('');
   const [selectedChairNumbers, setSelectedChairNumbers] = useState<number[]>([]);
@@ -254,14 +253,6 @@ export default function App() {
   };
 
   const addToCart = (item: MenuItemDto) => {
-    const hasCustomizations =
-      (item.variants && item.variants.length > 0) ||
-      (item.addonGroups && item.addonGroups.length > 0) ||
-      (item.modifiers && item.modifiers.length > 0);
-    if (hasCustomizations) {
-      setCustomizingItem(item);
-      return;
-    }
     appendCartLine({
       item,
       modifierIds: [],
@@ -398,15 +389,6 @@ export default function App() {
           onViewCart={() => setSection('cart')}
           onAddToCart={addToCart}
         />
-        <VariationAddonModal
-          item={customizingItem}
-          orderType={orderType}
-          onClose={() => setCustomizingItem(null)}
-          onSave={(line) => {
-            appendCartLine(line);
-            setCustomizingItem(null);
-          }}
-        />
       </>
     );
   }
@@ -502,16 +484,6 @@ export default function App() {
         />
       )}
       {section === 'tracking' && <OrderTrackingPage trackedOrder={trackedOrder} />}
-
-      <VariationAddonModal
-        item={customizingItem}
-        orderType={orderType}
-        onClose={() => setCustomizingItem(null)}
-        onSave={(line) => {
-          appendCartLine(line);
-          setCustomizingItem(null);
-        }}
-      />
     </CustomerShell>
   );
 }

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Heart, Search, Settings2, ShoppingBag } from 'lucide-react';
+import { ArrowLeft, Heart, Search, ShoppingBag } from 'lucide-react';
 import { formatMoneyMinor } from '../core/permissions';
 import { getChannelBasePriceMinor } from '../VariationAddonModal';
 import type { MenuCategoryDto, MenuItemDto, OrderType, PublicRestaurantDto } from '../core/contracts';
@@ -220,10 +220,6 @@ export function MenuPage({
               </div>
               <div className="cust-menu-list">
                 {items.map((item) => {
-                  const hasCustom =
-                    (item.variants && item.variants.length > 0) ||
-                    (item.addonGroups && item.addonGroups.length > 0) ||
-                    (item.modifiers && item.modifiers.length > 0);
                   const price = getChannelBasePriceMinor(item, orderType);
                   const liked = Boolean(favorites[item.id]);
                   return (
@@ -251,15 +247,15 @@ export function MenuPage({
                           </button>
                         </div>
                         <p className="cust-menu-desc">{item.description}</p>
+                        {item.includedItems && item.includedItems.length > 0 && (
+                          <div style={{ marginTop: 4, marginBottom: 6, fontSize: 11.5, color: '#4b5563', lineHeight: 1.4 }}>
+                            <span style={{ fontWeight: 700, color: '#1f2937' }}>Includes: </span>
+                            {item.includedItems.join(' · ')}
+                          </div>
+                        )}
                         <div className="cust-menu-item-bottom">
                           <div>
                             <div className="cust-menu-price">{formatMoneyMinor(price, item.currency)}</div>
-                            {hasCustom && (
-                              <div className="cust-menu-custom">
-                                <Settings2 size={12} />
-                                Customizable
-                              </div>
-                            )}
                           </div>
                           <button
                             type="button"

@@ -17,13 +17,6 @@ export function isTicketDelayed(kt: KitchenTicketDto, nowMs: number): boolean {
   return formatElapsedSeconds(kt.createdAt, nowMs).seconds > kt.targetPrepMinutes * 60;
 }
 
-function formatStationName(code: string): string {
-  return code
-    .replace(/_/g, ' ')
-    .toLowerCase()
-    .replace(/\b\w/g, (ch) => ch.toUpperCase());
-}
-
 function formatChannelLabel(orderType: string, tableNumber?: string | null): string {
   if (tableNumber && tableNumber !== 'NA') return `Table ${tableNumber}`;
   if (orderType === 'DINE_IN') return 'Dine-In (NA)';
@@ -77,10 +70,6 @@ interface OrderGroup {
 export function KitchenTicketBoard({
   title,
   tickets,
-  stations,
-  selectedStation,
-  onSelectStation,
-  showStationFilter = false,
   nowMs,
   api,
   onReload,
@@ -88,9 +77,9 @@ export function KitchenTicketBoard({
 }: {
   title: string;
   tickets: KitchenTicketDto[];
-  stations: KitchenStationDto[];
-  selectedStation: string;
-  onSelectStation: (stationCode: string) => void;
+  stations?: KitchenStationDto[];
+  selectedStation?: string;
+  onSelectStation?: (stationCode: string) => void;
   showStationFilter?: boolean;
   nowMs: number;
   api: KalasApiClient;
@@ -101,14 +90,9 @@ export function KitchenTicketBoard({
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  const stationFiltered = useMemo(() => {
-    if (!showStationFilter || selectedStation === 'ALL') return tickets;
-    return tickets.filter((kt) => kt.station === selectedStation);
-  }, [tickets, showStationFilter, selectedStation]);
-
   const orderGroups = useMemo<OrderGroup[]>(() => {
     const map = new Map<string, OrderGroup>();
-    for (const kt of stationFiltered) {
+    for (const kt of tickets) {
       const key = kt.orderId || kt.orderNumber;
       const existing = map.get(key);
       if (!existing) {
@@ -132,7 +116,7 @@ export function KitchenTicketBoard({
       }
     }
     return Array.from(map.values());
-  }, [stationFiltered]);
+  }, [tickets]);
 
   useEffect(() => {
     if (orderGroups.length === 0) {
@@ -172,31 +156,6 @@ export function KitchenTicketBoard({
           {orderGroups.length} {orderGroups.length === 1 ? 'order' : 'orders'}
         </span>
       </div>
-
-      {showStationFilter && (
-        <div className="k-row" style={{ marginBottom: 14, gap: 6, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className={`k-btn k-btn-sm ${selectedStation === 'ALL' ? 'k-btn-primary' : ''}`}
-            onClick={() => onSelectStation('ALL')}
-          >
-            All Stations ({tickets.length})
-          </button>
-          {stations.map((s) => {
-            const stCount = tickets.filter((t) => t.station === s.code).length;
-            return (
-              <button
-                key={s.id}
-                type="button"
-                className={`k-btn k-btn-sm ${selectedStation === s.code ? 'k-btn-primary' : ''}`}
-                onClick={() => onSelectStation(s.code)}
-              >
-                {formatStationName(s.code)} ({stCount})
-              </button>
-            );
-          })}
-        </div>
-      )}
 
       {orderGroups.length === 0 ? (
         <div className="k-card" style={{ textAlign: 'center', padding: 40, color: '#6b7280' }}>

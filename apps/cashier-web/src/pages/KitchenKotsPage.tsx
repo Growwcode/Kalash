@@ -650,7 +650,7 @@ export function KitchenKotsPage({
       ) : filteredList.length === 0 ? (
         <EmptyState
           title="No kitchen tickets match this view"
-          description="Try clearing search/station filters or switching back to the Active Board."
+          description="Try clearing search/channel filters or switching back to the Active Board."
           action={
             <button type="button" className="pp-btn-red" onClick={resetAllFilters}>
               Reset Filters

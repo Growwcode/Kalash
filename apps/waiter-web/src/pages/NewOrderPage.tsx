@@ -380,18 +380,9 @@ export function NewOrderPage({
                 </div>
                 <div className="w-menu-list">
                   {sec.items.map((item) => {
-                    const hasCustom =
-                      (item.variants && item.variants.length > 0) ||
-                      (item.addonGroups && item.addonGroups.length > 0) ||
-                      (item.modifiers && item.modifiers.length > 0);
-                    const simpleLineIdx = !hasCustom
-                      ? draftLines.findIndex(
-                          (l) => l.menuItem.id === item.id && !l.variantId && l.modifierIds.length === 0 && !l.notes
-                        )
-                      : -1;
-                    const customCount = hasCustom
-                      ? draftLines.filter((l) => l.menuItem.id === item.id).reduce((s, l) => s + l.quantity, 0)
-                      : 0;
+                    const simpleLineIdx = draftLines.findIndex(
+                      (l) => l.menuItem.id === item.id && !l.variantId && l.modifierIds.length === 0 && !l.notes
+                    );
 
                     return (
                       <article key={item.id} className={`w-menu-item w-menu-item-simple ${!item.available ? 'is-unavailable' : ''}`}>
@@ -413,6 +404,11 @@ export function NewOrderPage({
                           <div className="w-menu-price">
                             {formatMoneyMinor(item.basePriceMinor, item.currency)}
                           </div>
+                          {item.includedItems && item.includedItems.length > 0 && (
+                            <div style={{ fontSize: 11.5, color: '#4b5563', marginTop: 3, lineHeight: 1.35 }}>
+                              <strong style={{ color: '#1f2937' }}>Includes:</strong> {item.includedItems.join(', ')}
+                            </div>
+                          )}
                         </div>
 
                         <div className="w-menu-item-action">
@@ -441,7 +437,7 @@ export function NewOrderPage({
                               disabled={!item.available}
                               onClick={() => onPickItem(item)}
                             >
-                              {item.available ? (customCount > 0 ? `Add + (${customCount})` : 'Add +') : 'Sold out'}
+                              {item.available ? 'Add +' : 'Sold out'}
                             </button>
                           )}
                         </div>
