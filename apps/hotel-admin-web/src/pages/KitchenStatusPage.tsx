@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Flame, PauseCircle, PlayCircle } from 'lucide-react';
 import type { KalasApiClient } from '../core/api';
 import { formatElapsedSeconds } from '../core/permissions';
-import type { KitchenTicketDto } from '../core/contracts';
+import { EmptyState, StatusBadge } from '../core/ui';
+import { KitchenStations3DScene } from '../components/Live3DScenes';
+import type { KitchenStationDto, KitchenTicketDto } from '../core/contracts';
 
 function isTicketDelayed(kt: KitchenTicketDto, nowMs: number): boolean {
   if (kt.status === 'COMPLETED' || kt.status === 'READY') return false;
@@ -27,9 +29,7 @@ function formatDurationCompact(seconds: number): string {
   }
   const hours = Math.floor(safe / 3600);
   const mins = Math.floor((safe % 3600) / 60);
-  if (hours < 24) {
-    return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
-  }
+  if (hours < 24) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
   const days = Math.floor(hours / 24);
   const remHours = hours % 24;
   return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
@@ -62,15 +62,18 @@ interface OrderGroup {
 export function KitchenStatusPage({
   api,
   tickets,
+  stations,
   onReload,
   pushToast,
 }: {
   api: KalasApiClient;
   tickets: KitchenTicketDto[];
+  stations: KitchenStationDto[];
   onReload: () => Promise<void>;
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
-  const [viewMode, setViewMode] = useState<'ACTIVE' | 'COMPLETED'>('ACTIVE');
+  const [viewMode, setViewMode] = useState<'ACTIVE' | 'COMPLETED' | 'STATIONS'>('ACTIVE');
+  const [stationFilter, setStationFilter] = useState<string | null>(null);
   const [selectedOrderKey, setSelectedOrderKey] = useState<string | null>(null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -82,10 +85,13 @@ export function KitchenStatusPage({
   }, []);
 
   const scopedTickets = useMemo(() => {
-    return tickets.filter((kt) =>
-      viewMode === 'ACTIVE' ? kt.status !== 'COMPLETED' : kt.status === 'COMPLETED'
-    );
-  }, [tickets, viewMode]);
+    return tickets.filter((kt) => {
+      const modeOk = viewMode === 'COMPLETED' ? kt.status === 'COMPLETED' : kt.status !== 'COMPLETED';
+      if (!modeOk) return false;
+      if (stationFilter && (kt.station || 'MAIN_KITCHEN') !== stationFilter) return false;
+      return true;
+    });
+  }, [tickets, viewMode, stationFilter]);
 
   const orderGroups = useMemo<OrderGroup[]>(() => {
     const map = new Map<string, OrderGroup>();
@@ -104,12 +110,8 @@ export function KitchenStatusPage({
         });
       } else {
         existing.tickets.push(kt);
-        if (kt.createdAt < existing.earliestCreatedAt) {
-          existing.earliestCreatedAt = kt.createdAt;
-        }
-        if (kt.revision > existing.maxRevision) {
-          existing.maxRevision = kt.revision;
-        }
+        if (kt.createdAt < existing.earliestCreatedAt) existing.earliestCreatedAt = kt.createdAt;
+        if (kt.revision > existing.maxRevision) existing.maxRevision = kt.revision;
       }
     }
     return Array.from(map.values());
@@ -150,14 +152,20 @@ export function KitchenStatusPage({
       <div className="kds-header-bar">
         <div className="kds-header-title-row">
           <h1 className="kds-page-title">
-            {viewMode === 'ACTIVE' ? 'Kitchen Queue' : 'Completed Orders'}
+            {viewMode === 'ACTIVE'
+              ? 'Kitchen Queue'
+              : viewMode === 'COMPLETED'
+                ? 'Completed Orders'
+                : 'Kitchen Stations & SLA'}
           </h1>
-          <span className="kds-order-count">
-            {orderGroups.length} {orderGroups.length === 1 ? 'order' : 'orders'}
-          </span>
+          {viewMode !== 'STATIONS' && (
+            <span className="kds-order-count">
+              {orderGroups.length} {orderGroups.length === 1 ? 'order' : 'orders'}
+            </span>
+          )}
         </div>
 
-        <div className="kds-mode-tabs" role="tablist" aria-label="Kitchen order state">
+        <div className="kds-mode-tabs" role="tablist" aria-label="Kitchen view mode">
           <button
             type="button"
             role="tab"
@@ -165,7 +173,7 @@ export function KitchenStatusPage({
             className={`kds-mode-tab${viewMode === 'ACTIVE' ? ' active' : ''}`}
             onClick={() => setViewMode('ACTIVE')}
           >
-            Active
+            Active Queue
           </button>
           <button
             type="button"
@@ -176,10 +184,113 @@ export function KitchenStatusPage({
           >
             Completed
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'STATIONS'}
+            className={`kds-mode-tab${viewMode === 'STATIONS' ? ' active' : ''}`}
+            onClick={() => setViewMode('STATIONS')}
+          >
+            Stations &amp; SLA ({stations.length})
+          </button>
         </div>
       </div>
 
-      {orderGroups.length === 0 ? (
+      <KitchenStations3DScene
+        stations={stations}
+        tickets={tickets}
+        nowMs={nowMs}
+        onSelectStation={(code) => {
+          setStationFilter((prev) => (prev === code ? null : code));
+          if (viewMode === 'STATIONS') setViewMode('ACTIVE');
+        }}
+        onSelectOrderKey={(key) => {
+          setViewMode('ACTIVE');
+          setStationFilter(null);
+          setSelectedOrderKey(key);
+          setMobileDetailOpen(true);
+        }}
+      />
+
+      {stationFilter && viewMode !== 'STATIONS' && (
+        <div className="k-banner k-banner-info" style={{ marginBottom: 12 }}>
+          <span>Filtering queue by station: <strong>{stationFilter.replace(/_/g, ' ')}</strong></span>
+          <button type="button" className="k-btn k-btn-sm" onClick={() => setStationFilter(null)}>
+            Show All Stations
+          </button>
+        </div>
+      )}
+
+      {viewMode === 'STATIONS' ? (
+        stations.length === 0 ? (
+          <EmptyState title="No kitchen stations found" description="Stations are initialized automatically per branch." />
+        ) : (
+          <div className="k-grid k-grid-2">
+            {stations.map((st) => {
+              const activeCount = tickets.filter(
+                (kt) => kt.station === st.code && kt.status !== 'COMPLETED'
+              ).length;
+              return (
+                <div key={st.id} className="k-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div className="k-between">
+                    <div className="k-row" style={{ gap: 8 }}>
+                      <Flame size={18} color={st.active ? 'var(--primary)' : '#9ca3af'} />
+                      <div>
+                        <strong style={{ fontSize: 15 }}>{st.name || st.code}</strong>
+                        <div className="k-muted k-mono">{st.code} · {activeCount} active tickets</div>
+                      </div>
+                    </div>
+                    <StatusBadge status={st.active ? 'ACTIVE' : 'PAUSED'} />
+                  </div>
+
+                  <div className="k-between" style={{ paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+                    <div className="k-row" style={{ gap: 8 }}>
+                      <span className="k-muted">Target Prep SLA:</span>
+                      <select
+                        className="k-select"
+                        style={{ width: 'auto' }}
+                        disabled={busyKey === st.id}
+                        value={st.targetPrepMinutes}
+                        onChange={(e) =>
+                          void runAction(st.id, async () => {
+                            await api.patch(`/api/v1/kitchen/stations/${st.id}`, {
+                              targetPrepMinutes: Number(e.target.value),
+                              active: st.active,
+                            });
+                            pushToast(`Updated ${st.name} SLA to ${e.target.value} mins`, 'success');
+                          })
+                        }
+                      >
+                        {[10, 12, 15, 20, 25, 30, 45].map((m) => (
+                          <option key={m} value={m}>{m} mins</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      className={`k-btn k-btn-sm ${st.active ? '' : 'k-btn-success'}`}
+                      disabled={busyKey === st.id}
+                      onClick={() =>
+                        void runAction(st.id, async () => {
+                          await api.patch(`/api/v1/kitchen/stations/${st.id}`, {
+                            targetPrepMinutes: st.targetPrepMinutes,
+                            active: !st.active,
+                          });
+                          pushToast(`${st.name} ${st.active ? 'paused' : 'resumed'}`, 'success');
+                        })
+                      }
+                    >
+                      {st.active ? <PauseCircle size={14} /> : <PlayCircle size={14} />}
+                      {st.active ? 'Pause Station' : 'Resume Station'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : orderGroups.length === 0 ? (
         <div className="k-card" style={{ textAlign: 'center', padding: 40, color: '#6b7280' }}>
           No orders in this kitchen view.
         </div>
@@ -252,11 +363,7 @@ export function KitchenStatusPage({
                 return (
                   <>
                     <div className="kds-detail-head">
-                      <button
-                        type="button"
-                        className="kds-mobile-back"
-                        onClick={() => setMobileDetailOpen(false)}
-                      >
+                      <button type="button" className="kds-mobile-back" onClick={() => setMobileDetailOpen(false)}>
                         <ArrowLeft size={14} /> All Orders
                       </button>
                       <div className="kds-detail-head-row">
@@ -267,9 +374,7 @@ export function KitchenStatusPage({
                           <div className="kds-detail-sub">
                             <span>Order #{selectedGroup.orderNumber}</span>
                             <span aria-hidden="true">·</span>
-                            <span>
-                              {totalDishes} {totalDishes === 1 ? 'item' : 'items'}
-                            </span>
+                            <span>{totalDishes} {totalDishes === 1 ? 'item' : 'items'}</span>
                             {selectedGroup.maxRevision > 1 && (
                               <>
                                 <span aria-hidden="true">·</span>
@@ -317,9 +422,7 @@ export function KitchenStatusPage({
                                     <div className="kds-item-mod">+ {item.modifiers.join(', ')}</div>
                                   )
                                 )}
-                                {item.notes && (
-                                  <div className="kds-item-note">Note: {item.notes}</div>
-                                )}
+                                {item.notes && <div className="kds-item-note">Note: {item.notes}</div>}
                               </div>
                             </div>
                           );

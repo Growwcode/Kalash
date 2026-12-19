@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Download, Plus, RefreshCw, Search } from 'lucide-react';
+import { Download, Eye, Lock, Plus, Printer, RefreshCw, Search } from 'lucide-react';
 import { EmptyState, Modal, PageHeader, StatCard, StatusBadge } from '../core/ui';
 import type { KalasApiClient } from '../core/api';
 import { formatMoneyMinor } from '../core/permissions';
-import type { CashShiftDto, ExpenseDto, PaymentDto } from '../core/contracts';
+import type { CashShiftDto, DayCloseRecordDto, ExpenseDto, PaymentDto, ZReportDto } from '../core/contracts';
 
 const EXPENSE_CATEGORIES = [
   'SUPPLIES',
@@ -23,6 +23,8 @@ export function FinancePage({
   expenses,
   payments,
   cashShifts,
+  zReport = null,
+  dayCloses = [],
   onReload,
   pushToast,
 }: {
@@ -33,14 +35,20 @@ export function FinancePage({
   expenses: ExpenseDto[];
   payments: PaymentDto[];
   cashShifts: CashShiftDto[];
+  zReport?: ZReportDto | null;
+  dayCloses?: DayCloseRecordDto[];
   onReload: () => Promise<void>;
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
   const [modalOpen, setModalOpen] = useState(false);
+  const [zModalOpen, setZModalOpen] = useState(false);
+  const [zCloseNotes, setZCloseNotes] = useState('');
+  const [closingDay, setClosingDay] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState<string>('ALL');
+  const [selectedShift, setSelectedShift] = useState<CashShiftDto | null>(null);
   const [newExpense, setNewExpense] = useState({
     category: 'SUPPLIES',
     description: '',
@@ -196,6 +204,9 @@ export function FinancePage({
             >
               <RefreshCw size={15} /> Refresh
             </button>
+            <button type="button" className="k-btn" onClick={() => setZModalOpen(true)}>
+              <Lock size={15} /> Daily Z-Report ({zReport?.businessDate ?? 'Today'})
+            </button>
             <button type="button" className="k-btn" onClick={exportCsv}>
               <Download size={15} /> Export Expenses CSV
             </button>
@@ -347,6 +358,54 @@ export function FinancePage({
         </>
       )}
 
+      {/* Row 3b: Individual Cashier Shifts Audit */}
+      {cashShifts.length > 0 && (
+        <div className="k-card" style={{ marginBottom: 16 }}>
+          <div className="k-between" style={{ marginBottom: 10 }}>
+            <h3 className="k-card-title" style={{ margin: 0 }}>Cashier Shifts Drawer Log ({cashShifts.length})</h3>
+            <span className="k-muted">Inspect cash-in, safe drops, and drawer variance per shift</span>
+          </div>
+          <div className="k-table-wrap">
+            <table className="k-table">
+              <thead>
+                <tr>
+                  <th>Cashier</th>
+                  <th>Opened</th>
+                  <th>Opening Float</th>
+                  <th>Cash Sales</th>
+                  <th>Expected</th>
+                  <th>Counted</th>
+                  <th>Variance</th>
+                  <th>Status</th>
+                  <th>Movements</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cashShifts.slice(0, 12).map((sh) => (
+                  <tr key={sh.id}>
+                    <td><strong>{sh.cashierName}</strong></td>
+                    <td className="k-muted">{new Date(sh.openedAt).toLocaleString()}</td>
+                    <td>{formatMoneyMinor(sh.openingFloatMinor, sh.currency)}</td>
+                    <td>{formatMoneyMinor(sh.cashSalesMinor, sh.currency)}</td>
+                    <td>{formatMoneyMinor(sh.expectedCashMinor, sh.currency)}</td>
+                    <td>{sh.countedCashMinor !== undefined ? formatMoneyMinor(sh.countedCashMinor, sh.currency) : '-'}</td>
+                    <td style={{ fontWeight: 600, color: (sh.varianceMinor ?? 0) < 0 ? 'var(--danger)' : 'var(--success)' }}>
+                      {sh.varianceMinor !== undefined ? formatMoneyMinor(sh.varianceMinor, sh.currency) : '-'}
+                    </td>
+                    <td><StatusBadge status={sh.status} /></td>
+                    <td>
+                      <button type="button" className="k-btn k-btn-sm" onClick={() => setSelectedShift(sh)}>
+                        <Eye size={13} /> {sh.movements?.length ?? 0}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Row 4: Searchable & Filterable Expenses Ledger */}
       <div className="k-card">
         <div className="k-between" style={{ marginBottom: 12 }}>
@@ -464,6 +523,150 @@ export function FinancePage({
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(selectedShift)}
+        title={selectedShift ? `Shift Drawer — ${selectedShift.cashierName}` : ''}
+        onClose={() => setSelectedShift(null)}
+      >
+        {selectedShift && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="k-between">
+              <span className="k-muted">Opened: {new Date(selectedShift.openedAt).toLocaleString()}</span>
+              <StatusBadge status={selectedShift.status} />
+            </div>
+            {(!selectedShift.movements || selectedShift.movements.length === 0) ? (
+              <div className="k-muted">No drawer movements logged in this shift.</div>
+            ) : (
+              <div className="k-table-wrap">
+                <table className="k-table">
+                  <thead><tr><th>Type</th><th>Amount</th><th>Reason</th><th>By</th><th>Time</th></tr></thead>
+                  <tbody>
+                    {selectedShift.movements.map((mv) => (
+                      <tr key={mv.id}>
+                        <td><span className="k-badge k-badge-neutral">{mv.type.replace(/_/g, ' ')}</span></td>
+                        <td><strong>{formatMoneyMinor(mv.amountMinor, selectedShift.currency)}</strong></td>
+                        <td>{mv.reason || '-'}</td>
+                        <td className="k-muted">{mv.recordedBy}</td>
+                        <td className="k-muted">{new Date(mv.recordedAt).toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={zModalOpen}
+        title={`Daily Business Z-Report — ${zReport?.businessDate ?? 'Today'}`}
+        onClose={() => setZModalOpen(false)}
+        maxWidth={560}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {!zReport ? (
+            <div className="k-muted">Daily Z-Report feed not loaded yet. Click Refresh and retry.</div>
+          ) : (
+            <>
+              <div className="k-grid k-grid-3" style={{ gap: 10 }}>
+                <div style={{ padding: 10, borderRadius: 8, background: 'var(--surface-muted)' }}>
+                  <div className="k-muted" style={{ fontSize: 11 }}>Net Sales</div>
+                  <strong style={{ fontSize: 16 }}>{formatMoneyMinor(zReport.netSalesMinor, zReport.currency)}</strong>
+                  <div className="k-muted" style={{ fontSize: 11 }}>{zReport.ordersCount} valid · {zReport.cancelledCount} void</div>
+                </div>
+                <div style={{ padding: 10, borderRadius: 8, background: 'var(--surface-muted)' }}>
+                  <div className="k-muted" style={{ fontSize: 11 }}>GST (CGST + SGST)</div>
+                  <strong style={{ fontSize: 16 }}>{formatMoneyMinor(zReport.taxMinor, zReport.currency)}</strong>
+                  <div className="k-muted" style={{ fontSize: 11 }}>CGST {formatMoneyMinor(zReport.cgstMinor, zReport.currency)} + SGST {formatMoneyMinor(zReport.sgstMinor, zReport.currency)}</div>
+                </div>
+                <div style={{ padding: 10, borderRadius: 8, background: '#ecfdf5', border: '1px solid #a7f3d0' }}>
+                  <div className="k-muted" style={{ fontSize: 11 }}>Net Collected</div>
+                  <strong style={{ fontSize: 16, color: '#065f46' }}>{formatMoneyMinor(zReport.totalCollectedMinor, zReport.currency)}</strong>
+                  <div className="k-muted" style={{ fontSize: 11 }}>{zReport.invoicesCount} bills</div>
+                </div>
+              </div>
+
+              <div className="k-table-wrap">
+                <table className="k-table">
+                  <tbody>
+                    <tr><td>Cash Collected</td><td><strong>{formatMoneyMinor(zReport.cashCollectedMinor, zReport.currency)}</strong></td></tr>
+                    <tr><td>UPI Collected</td><td><strong>{formatMoneyMinor(zReport.upiCollectedMinor, zReport.currency)}</strong></td></tr>
+                    <tr><td>Card Collected</td><td><strong>{formatMoneyMinor(zReport.cardCollectedMinor, zReport.currency)}</strong></td></tr>
+                    <tr><td>Discounts Given</td><td>{formatMoneyMinor(zReport.discountsMinor, zReport.currency)}</td></tr>
+                    <tr><td>Refunds Processed</td><td>{formatMoneyMinor(zReport.refundsMinor, zReport.currency)}</td></tr>
+                    <tr><td>Branch Expenses</td><td>{formatMoneyMinor(zReport.expensesMinor, zReport.currency)}</td></tr>
+                    <tr><td>Shift Cash Variance</td><td style={{ color: zReport.varianceMinor < 0 ? 'var(--danger)' : 'inherit' }}><strong>{formatMoneyMinor(zReport.varianceMinor, zReport.currency)}</strong></td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="k-field">
+                <label className="k-label">Closing Verification Note (optional)</label>
+                <input
+                  className="k-input"
+                  placeholder="e.g. Safe drop verified with Cashier Priya"
+                  value={zCloseNotes}
+                  onChange={(e) => setZCloseNotes(e.target.value)}
+                />
+              </div>
+
+              <div className="k-between">
+                <button type="button" className="k-btn" onClick={() => window.print()}>
+                  <Printer size={14} /> Print Z-Report
+                </button>
+                <button
+                  type="button"
+                  className="k-btn k-btn-primary"
+                  disabled={closingDay}
+                  onClick={async () => {
+                    setClosingDay(true);
+                    try {
+                      await api.post(`/api/v1/reports/z-report/close?branchId=${activeBranchId}`, {
+                        date: zReport.businessDate,
+                        notes: zCloseNotes.trim() || 'Day-End Z-Report closed by Owner',
+                      });
+                      pushToast(`Locked & saved Z-Report for ${zReport.businessDate}`, 'success');
+                      setZCloseNotes('');
+                      setZModalOpen(false);
+                      await onReload();
+                    } catch (err) {
+                      pushToast(err instanceof Error ? err.message : 'Unable to lock Z-Report', 'error');
+                    } finally {
+                      setClosingDay(false);
+                    }
+                  }}
+                >
+                  <Lock size={14} /> {closingDay ? 'Locking...' : 'Close & Archive Business Day'}
+                </button>
+              </div>
+            </>
+          )}
+
+          {dayCloses.length > 0 && (
+            <div style={{ paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+              <strong style={{ fontSize: 12.5 }}>Recent Archived Day Closes ({dayCloses.length})</strong>
+              <div className="k-table-wrap" style={{ marginTop: 8 }}>
+                <table className="k-table">
+                  <thead><tr><th>Date</th><th>Collected</th><th>GST</th><th>Orders</th><th>Closed By</th></tr></thead>
+                  <tbody>
+                    {dayCloses.slice(0, 5).map((dc) => (
+                      <tr key={dc.id}>
+                        <td className="k-mono"><strong>{dc.businessDate}</strong></td>
+                        <td>{formatMoneyMinor(dc.totalCollectedMinor)}</td>
+                        <td>{formatMoneyMinor(dc.taxMinor)}</td>
+                        <td>{dc.ordersCount}</td>
+                        <td className="k-muted">{dc.closedByEmail}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
       </Modal>
     </>
   );

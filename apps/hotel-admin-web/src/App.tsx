@@ -17,29 +17,40 @@ import {
   Users,
   UtensilsCrossed,
 } from 'lucide-react';
-import { AppShell, LoginView, useAuth, usePanelRoute, useRealtimeBranch, useToast } from './core/ui';
+import { AppShell, LoginView, type NavSectionItem, useAuth, usePanelRoute, useRealtimeBranch, useToast } from './core/ui';
 import type {
   ApprovalRequestDto,
   AuditLogDto,
+  CampaignRecordDto,
   CashShiftDto,
   CustomerProfileDto,
+  DayCloseRecordDto,
   DiningTableDto,
   ExpenseDto,
+  FeedbackDto,
   FloorSectionDto,
+  Gstr1SummaryDto,
   HotelSettingsDto,
   IngredientDto,
   InvoiceDto,
+  KitchenStationDto,
   KitchenTicketDto,
   MenuCategoryDto,
   MenuItemDto,
   OrderDto,
   PaymentDto,
+  PromoCouponDto,
   PurchaseOrderDto,
   RecipeDto,
+  RefundRecordDto,
   StaffMemberDto,
+  StaffShiftLogDto,
   StockMovementDto,
   SupplierDto,
+  SyncEventDto,
   SyncStatusDto,
+  WaiterCallDto,
+  ZReportDto,
 } from './core/contracts';
 import { DashboardPage } from './pages/DashboardPage';
 import { BranchesPage } from './pages/BranchesPage';
@@ -60,42 +71,45 @@ import { AuditLogsPage } from './pages/AuditLogsPage';
 
 const ROUTES = [
   'dashboard',
-  'billing',
-  'tables',
-  'menu',
-  'inventory',
-  'customers',
-  'finance',
-  'reports',
-  'settings',
-  'staff',
-  'suppliers',
-  'branches',
   'orders',
   'kitchen',
+  'tables',
+  'billing',
+  'menu',
+  'inventory',
+  'suppliers',
+  'staff',
+  'finance',
+  'reports',
+  'customers',
+  'branches',
+  'settings',
   'integrations',
   'audit',
 ] as const;
 
 type HotelAdminRoute = (typeof ROUTES)[number];
 
-const NAV: { id: HotelAdminRoute; label: string; icon: React.ReactNode }[] = [
-  { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={16} /> },
-  { id: 'billing', label: 'Orders & Billing', icon: <Receipt size={16} /> },
-  { id: 'tables', label: 'Tables & Areas', icon: <Grid size={16} /> },
-  { id: 'menu', label: 'Menu Management', icon: <UtensilsCrossed size={16} /> },
-  { id: 'inventory', label: 'Inventory', icon: <Package size={16} /> },
-  { id: 'customers', label: 'CRM & Loyalty', icon: <HeartHandshake size={16} /> },
-  { id: 'finance', label: 'Accounting', icon: <IndianRupee size={16} /> },
-  { id: 'reports', label: 'Reports', icon: <FileBarChart size={16} /> },
-  { id: 'settings', label: 'Configuration', icon: <Settings size={16} /> },
-  { id: 'staff', label: 'User Management', icon: <Users size={16} /> },
-  { id: 'suppliers', label: 'Suppliers & PO', icon: <Truck size={16} /> },
-  { id: 'branches', label: 'Outlets / Branches', icon: <Building size={16} /> },
-  { id: 'orders', label: 'Live Order Feed', icon: <ClipboardList size={16} /> },
-  { id: 'kitchen', label: 'Kitchen Status', icon: <Flame size={16} /> },
-  { id: 'integrations', label: 'Marketplace & Sync', icon: <Plug size={16} /> },
-  { id: 'audit', label: 'Audit Logs', icon: <ScrollText size={16} /> },
+const NAV: (NavSectionItem & { id: HotelAdminRoute })[] = [
+  { id: 'dashboard', label: 'Dashboard', group: 'Overview', icon: <LayoutDashboard size={16} /> },
+
+  { id: 'orders', label: 'Live Order Feed', group: 'Live Operations', icon: <ClipboardList size={16} /> },
+  { id: 'kitchen', label: 'Kitchen & Stations', group: 'Live Operations', icon: <Flame size={16} /> },
+  { id: 'tables', label: 'Tables & Reservations', group: 'Live Operations', icon: <Grid size={16} /> },
+  { id: 'billing', label: 'Billing & Approvals', group: 'Live Operations', icon: <Receipt size={16} /> },
+
+  { id: 'menu', label: 'Menu & Pricing', group: 'Menu, Stock & Team', icon: <UtensilsCrossed size={16} /> },
+  { id: 'inventory', label: 'Inventory & Recipes', group: 'Menu, Stock & Team', icon: <Package size={16} /> },
+  { id: 'suppliers', label: 'Suppliers & PO', group: 'Menu, Stock & Team', icon: <Truck size={16} /> },
+  { id: 'staff', label: 'Staff & Duty', group: 'Menu, Stock & Team', icon: <Users size={16} /> },
+
+  { id: 'finance', label: 'Accounting', group: 'Money, Guests & Setup', icon: <IndianRupee size={16} /> },
+  { id: 'reports', label: 'Reports', group: 'Money, Guests & Setup', icon: <FileBarChart size={16} /> },
+  { id: 'customers', label: 'Guests & Feedback', group: 'Money, Guests & Setup', icon: <HeartHandshake size={16} /> },
+  { id: 'branches', label: 'Outlets / Branches', group: 'Money, Guests & Setup', icon: <Building size={16} /> },
+  { id: 'settings', label: 'Tax & Receipt Setup', group: 'Money, Guests & Setup', icon: <Settings size={16} /> },
+  { id: 'integrations', label: 'Sync & API', group: 'Money, Guests & Setup', icon: <Plug size={16} /> },
+  { id: 'audit', label: 'Audit Logs', group: 'Money, Guests & Setup', icon: <ScrollText size={16} /> },
 ];
 
 export default function App() {
@@ -113,8 +127,10 @@ export default function App() {
   const [tables, setTables] = useState<DiningTableDto[]>([]);
   const [orders, setOrders] = useState<OrderDto[]>([]);
   const [tickets, setTickets] = useState<KitchenTicketDto[]>([]);
+  const [stations, setStations] = useState<KitchenStationDto[]>([]);
   const [invoices, setInvoices] = useState<InvoiceDto[]>([]);
   const [payments, setPayments] = useState<PaymentDto[]>([]);
+  const [refunds, setRefunds] = useState<RefundRecordDto[]>([]);
   const [approvals, setApprovals] = useState<ApprovalRequestDto[]>([]);
   const [ingredients, setIngredients] = useState<IngredientDto[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovementDto[]>([]);
@@ -125,13 +141,25 @@ export default function App() {
   const [cashShifts, setCashShifts] = useState<CashShiftDto[]>([]);
   const [finance, setFinance] = useState<Record<string, unknown> | null>(null);
   const [customers, setCustomers] = useState<CustomerProfileDto[]>([]);
+  const [feedbacks, setFeedbacks] = useState<FeedbackDto[]>([]);
+  const [waiterCalls, setWaiterCalls] = useState<WaiterCallDto[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogDto[]>([]);
   const [syncStatus, setSyncStatus] = useState<SyncStatusDto | null>(null);
+  const [syncEvents, setSyncEvents] = useState<SyncEventDto[]>([]);
+  const [coupons, setCoupons] = useState<PromoCouponDto[]>([]);
+  const [campaigns, setCampaigns] = useState<CampaignRecordDto[]>([]);
+  const [staffShifts, setStaffShifts] = useState<StaffShiftLogDto[]>([]);
+  const [zReport, setZReport] = useState<ZReportDto | null>(null);
+  const [dayCloses, setDayCloses] = useState<DayCloseRecordDto[]>([]);
+  const [gstr1, setGstr1] = useState<Gstr1SummaryDto | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const bQuery = activeBranchId && !branchScopeAll ? `?branchId=${encodeURIComponent(activeBranchId)}` : '';
-  const scopedQuery = activeBranchId && !branchScopeAll ? `?branchId=${encodeURIComponent(activeBranchId)}` : '?allBranches=true';
+  const scopedQuery =
+    activeBranchId && !branchScopeAll
+      ? `?branchId=${encodeURIComponent(activeBranchId)}`
+      : '?allBranches=true';
 
   const loadData = useCallback(async () => {
     if (!user || !activeBranchId) return;
@@ -143,12 +171,12 @@ export default function App() {
       api.get<StaffMemberDto[]>(`/api/v1/staff${bQuery}`),
       api.get<MenuCategoryDto[]>('/api/v1/menu/categories'),
       api.get<MenuItemDto[]>('/api/v1/menu/items'),
-      api.get<FloorSectionDto[]>(`/api/v1/tables/sections?branchId=${activeBranchId}`),
-      api.get<DiningTableDto[]>(`/api/v1/tables?branchId=${activeBranchId}`),
-      api.get<OrderDto[]>(`/api/v1/orders?branchId=${activeBranchId}`),
-      api.get<InvoiceDto[]>(`/api/v1/bills?branchId=${activeBranchId}`),
-      api.get<PaymentDto[]>(`/api/v1/payments?branchId=${activeBranchId}`),
-      api.get<ApprovalRequestDto[]>(`/api/v1/approvals?branchId=${activeBranchId}`),
+      api.get<FloorSectionDto[]>(`/api/v1/tables/sections${scopedQuery}`),
+      api.get<DiningTableDto[]>(`/api/v1/tables${scopedQuery}`),
+      api.get<OrderDto[]>(`/api/v1/orders${scopedQuery}`),
+      api.get<InvoiceDto[]>(`/api/v1/bills${scopedQuery}`),
+      api.get<PaymentDto[]>(`/api/v1/payments${scopedQuery}`),
+      api.get<ApprovalRequestDto[]>(`/api/v1/approvals${scopedQuery}`),
       api.get<IngredientDto[]>(`/api/v1/inventory/summary${scopedQuery}`),
       api.get<SupplierDto[]>('/api/v1/suppliers'),
       api.get<PurchaseOrderDto[]>(`/api/v1/purchases${scopedQuery}`),
@@ -160,7 +188,18 @@ export default function App() {
       api.get<StockMovementDto[]>(`/api/v1/inventory/movements${scopedQuery}`),
       api.get<RecipeDto[]>('/api/v1/inventory/recipes'),
       api.get<CashShiftDto[]>(`/api/v1/cash-shifts${scopedQuery}`),
-      api.get<KitchenTicketDto[]>(`/api/v1/kitchen/tickets?branchId=${activeBranchId}`),
+      api.get<KitchenTicketDto[]>(`/api/v1/kitchen/tickets${scopedQuery}`),
+      api.get<RefundRecordDto[]>(`/api/v1/refunds${scopedQuery}`),
+      api.get<KitchenStationDto[]>(`/api/v1/kitchen/stations?branchId=${encodeURIComponent(activeBranchId)}`),
+      api.get<FeedbackDto[]>(`/api/v1/feedback${scopedQuery}`),
+      api.get<SyncEventDto[]>('/api/v1/sync/events'),
+      api.get<WaiterCallDto[]>(`/api/v1/waiter/calls?branchId=${encodeURIComponent(activeBranchId)}`),
+      api.get<PromoCouponDto[]>('/api/v1/business/coupons'),
+      api.get<CampaignRecordDto[]>('/api/v1/business/campaigns'),
+      api.get<StaffShiftLogDto[]>(`/api/v1/staff/shifts${bQuery}`),
+      api.get<ZReportDto>(`/api/v1/reports/z-report${bQuery}`),
+      api.get<DayCloseRecordDto[]>(`/api/v1/reports/day-closes${bQuery}`),
+      api.get<Gstr1SummaryDto>(`/api/v1/reports/gstr1${bQuery}`),
     ]);
 
     const errors: string[] = [];
@@ -197,6 +236,17 @@ export default function App() {
     pick<RecipeDto[]>(20, setRecipes);
     pick<CashShiftDto[]>(21, setCashShifts);
     pick<KitchenTicketDto[]>(22, setTickets);
+    pick<RefundRecordDto[]>(23, setRefunds);
+    pick<KitchenStationDto[]>(24, setStations);
+    pick<FeedbackDto[]>(25, setFeedbacks);
+    pick<SyncEventDto[]>(26, setSyncEvents);
+    pick<WaiterCallDto[]>(27, setWaiterCalls);
+    pick<PromoCouponDto[]>(28, setCoupons);
+    pick<CampaignRecordDto[]>(29, setCampaigns);
+    pick<StaffShiftLogDto[]>(30, setStaffShifts);
+    pick<ZReportDto>(31, setZReport);
+    pick<DayCloseRecordDto[]>(32, setDayCloses);
+    pick<Gstr1SummaryDto>(33, setGstr1);
 
     if (errors.length > 0) {
       setLoadError(`${errors.length} data feed(s) failed (${errors[0]})`);
@@ -229,19 +279,34 @@ export default function App() {
     );
   }
 
+  const pendingApprovalCount = approvals.filter((a) => a.status === 'PENDING').length;
+  const awaitingOrderCount = orders.filter((o) => o.status === 'PENDING_WAITER').length;
+  const openWaiterCallCount = waiterCalls.filter((w) => w.status === 'OPEN').length;
+  const openFeedbackCount = feedbacks.filter((f) => f.status === 'OPEN').length;
+  const lowStockCount = ingredients.filter((i) => i.lowStock).length;
+
   return (
     <AppShell
       brandTitle={settings?.businessName ?? 'Kalas Business'}
-      brandSubtitle="Hotel Admin (/owner)"
+      brandSubtitle="Hotel Admin Console"
       navItems={NAV.map((n) => ({
         ...n,
-        badge: n.id === 'billing' ? approvals.filter((a) => a.status === 'PENDING').length : undefined,
+        badge:
+          n.id === 'billing'
+            ? pendingApprovalCount
+            : n.id === 'orders'
+              ? awaitingOrderCount + openWaiterCallCount
+              : n.id === 'inventory'
+                ? lowStockCount
+                : n.id === 'customers'
+                  ? openFeedbackCount
+                  : undefined,
       }))}
       activeSection={section}
       onSelectSection={(id) => setSection(id as HotelAdminRoute)}
       wsConnected={connected}
       topbarExtra={
-        <label className="k-row" style={{ fontSize: 12.5, cursor: 'pointer' }}>
+        <label className="k-row" style={{ fontSize: 12.5, cursor: 'pointer', gap: 6 }}>
           <input type="checkbox" checked={branchScopeAll} onChange={(e) => setBranchScopeAll(e.target.checked)} />
           All Branches
         </label>
@@ -260,16 +325,26 @@ export default function App() {
           api={api}
           dashboard={dashboard}
           finance={finance}
+          settings={settings}
           orders={orders}
           payments={payments}
           expenses={expenses}
           tables={tables}
+          menuItems={menuItems}
+          staff={staff}
+          feedbacks={feedbacks}
+          waiterCalls={waiterCalls}
           branchScopeAll={branchScopeAll}
           approvals={approvals}
           branches={branches}
           ingredients={ingredients}
+          tickets={tickets}
+          cashShifts={cashShifts}
+          pos={pos}
+          syncStatus={syncStatus}
           dataLoading={dataLoading}
           loadError={loadError}
+          onNavigate={(r) => setSection(r as HotelAdminRoute)}
           onReload={loadData}
           pushToast={pushToast}
         />
@@ -287,6 +362,7 @@ export default function App() {
         <StaffManagementPage
           api={api}
           staff={staff}
+          staffShifts={staffShifts}
           branches={branches}
           activeBranchId={activeBranchId}
           settings={settings}
@@ -308,15 +384,28 @@ export default function App() {
           activeBranchId={activeBranchId}
           sections={sections}
           tables={tables}
+          waiterCalls={waiterCalls}
           onReload={loadData}
           pushToast={pushToast}
         />
       )}
       {section === 'orders' && (
-        <OrdersFeedPage api={api} orders={orders} onReload={loadData} pushToast={pushToast} />
+        <OrdersFeedPage
+          api={api}
+          orders={orders}
+          waiterCalls={waiterCalls}
+          onReload={loadData}
+          pushToast={pushToast}
+        />
       )}
       {section === 'kitchen' && (
-        <KitchenStatusPage api={api} tickets={tickets} onReload={loadData} pushToast={pushToast} />
+        <KitchenStatusPage
+          api={api}
+          tickets={tickets}
+          stations={stations}
+          onReload={loadData}
+          pushToast={pushToast}
+        />
       )}
       {section === 'billing' && (
         <BillingPage
@@ -324,6 +413,7 @@ export default function App() {
           orders={orders}
           invoices={invoices}
           payments={payments}
+          refunds={refunds}
           approvals={approvals}
           onReload={loadData}
           pushToast={pushToast}
@@ -333,6 +423,7 @@ export default function App() {
         <InventoryPage
           api={api}
           activeBranchId={activeBranchId}
+          branches={branches}
           ingredients={ingredients}
           movements={stockMovements}
           recipes={recipes}
@@ -361,11 +452,24 @@ export default function App() {
           expenses={expenses}
           payments={payments}
           cashShifts={cashShifts}
+          zReport={zReport}
+          dayCloses={dayCloses}
           onReload={loadData}
           pushToast={pushToast}
         />
       )}
-      {section === 'customers' && <CustomersCrmPage customers={customers} />}
+      {section === 'customers' && (
+        <CustomersCrmPage
+          api={api}
+          customers={customers}
+          feedbacks={feedbacks}
+          orders={orders}
+          coupons={coupons}
+          campaigns={campaigns}
+          onReload={loadData}
+          pushToast={pushToast}
+        />
+      )}
       {section === 'reports' && (
         <ReportsPage
           activeBranchId={activeBranchId}
@@ -376,9 +480,19 @@ export default function App() {
           ingredients={ingredients}
           movements={stockMovements}
           cashShifts={cashShifts}
+          gstr1={gstr1}
+          dayCloses={dayCloses}
         />
       )}
-      {section === 'integrations' && <IntegrationsSyncPage syncStatus={syncStatus} />}
+      {section === 'integrations' && (
+        <IntegrationsSyncPage
+          api={api}
+          syncStatus={syncStatus}
+          syncEvents={syncEvents}
+          onReload={loadData}
+          pushToast={pushToast}
+        />
+      )}
       {section === 'settings' && (
         <SettingsPage
           api={api}

@@ -10,6 +10,8 @@ public class Ingredient extends BaseTenantDocument {
     private double reorderThreshold;
     private long unitCostMinor;
     private String currency = "INR";
+    private String batchCode;
+    private String expiryDate;
 
     public boolean isLowStock() {
         return currentQuantity <= reorderThreshold;
@@ -27,4 +29,8 @@ public class Ingredient extends BaseTenantDocument {
     public void setUnitCostMinor(long unitCostMinor) { this.unitCostMinor = unitCostMinor; }
     public String getCurrency() { return currency; }
     public void setCurrency(String currency) { this.currency = currency; }
+    public String getBatchCode() { return batchCode; }
+    public void setBatchCode(String batchCode) { this.batchCode = batchCode; }
+    public String getExpiryDate() { return expiryDate; }
+    public void setExpiryDate(String expiryDate) { this.expiryDate = expiryDate; }
 }

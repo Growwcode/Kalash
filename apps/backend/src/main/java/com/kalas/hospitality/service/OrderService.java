@@ -936,7 +936,9 @@ public class OrderService {
     }
 
     public List<Order> listOrders(TenantPrincipal actor, String branchId, boolean assignedOnly, List<String> statuses) {
-        List<Order> all = orderRepo.findByTenantIdAndBranchIdOrderByCreatedAtDesc(actor.tenantId(), branchId);
+        List<Order> all = (branchId == null || branchId.isBlank())
+                ? orderRepo.findByTenantIdOrderByCreatedAtDesc(actor.tenantId())
+                : orderRepo.findByTenantIdAndBranchIdOrderByCreatedAtDesc(actor.tenantId(), branchId);
         return all.stream()
                 .filter(o -> !assignedOnly || actor.userId().equals(o.getCreatedBy()))
                 .filter(o -> statuses == null || statuses.isEmpty() || statuses.contains(o.getStatus()))

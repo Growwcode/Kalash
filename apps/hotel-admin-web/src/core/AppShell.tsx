@@ -1,11 +1,13 @@
-import React, { useState } from 'react';
-import { Lock, LogOut, Wifi, WifiOff } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Lock, LogOut, Menu, Wifi, WifiOff, X } from 'lucide-react';
+import { AnimatePresence, motion, useScroll, useSpring } from 'framer-motion';
 import { type NodeTargetMode, useAuth } from './AuthContext';
 import { Modal, useToast } from './components';
 
 export interface NavSectionItem {
   id: string;
   label: string;
+  group?: string;
   icon?: React.ReactNode;
   badge?: string | number;
 }
@@ -40,6 +42,30 @@ export function AppShell({
   const [pwOpen, setPwOpen] = useState(false);
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [pwSaving, setPwSaving] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const { scrollYProgress } = useScroll();
+  const scrollScaleX = useSpring(scrollYProgress, { stiffness: 280, damping: 32, restDelta: 0.001 });
+
+  const groupedNav = useMemo(() => {
+    const groups: { title?: string; items: NavSectionItem[] }[] = [];
+    for (const item of navItems) {
+      const last = groups[groups.length - 1];
+      if (!last || last.title !== item.group) {
+        groups.push({ title: item.group, items: [item] });
+      } else {
+        last.items.push(item);
+      }
+    }
+    return groups;
+  }, [navItems]);
+
+  const activeNav = navItems.find((n) => n.id === activeSection);
+
+  const handleSelect = (id: string) => {
+    onSelectSection(id);
+    setMobileMenuOpen(false);
+  };
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,56 +93,126 @@ export function AppShell({
     }
   };
 
-  return (
-    <div className="k-shell">
-      <aside className="k-sidebar">
-        <div className="k-sidebar-brand">
+  const renderNavBody = (pillId: string) => (
+    <>
+      <div className="k-sidebar-brand k-between">
+        <div>
           <div className="k-brand-title">{brandTitle}</div>
           <div className="k-brand-sub">{brandSubtitle}</div>
         </div>
-        <nav className="k-nav" aria-label={brandTitle}>
-          {navItems.map((item) => (
+        <button
+          type="button"
+          className="k-btn k-btn-sm k-mobile-close"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-label="Close navigation menu"
+        >
+          <X size={16} />
+        </button>
+      </div>
+      <nav className="k-nav" aria-label={brandTitle}>
+        {groupedNav.map((grp, gIdx) => (
+          <div key={grp.title ?? `g-${gIdx}`} className="k-nav-group">
+            {grp.title && <div className="k-nav-group-label">{grp.title}</div>}
+            {grp.items.map((item) => {
+              const isActive = activeSection === item.id;
+              return (
+                <motion.button
+                  key={item.id}
+                  type="button"
+                  className={`k-nav-item ${isActive ? 'active' : ''}`}
+                  onClick={() => handleSelect(item.id)}
+                  whileTap={{ scale: 0.98 }}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId={pillId}
+                      className="k-nav-active-pill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    />
+                  )}
+                  {item.icon}
+                  <span>{item.label}</span>
+                  {item.badge !== undefined && Number(item.badge) > 0 && (
+                    <span className="k-nav-badge">{item.badge}</span>
+                  )}
+                </motion.button>
+              );
+            })}
+          </div>
+        ))}
+      </nav>
+      {user && (
+        <div className="k-sidebar-user">
+          <div style={{ fontWeight: 600 }}>{user.fullName}</div>
+          <div className="k-muted" style={{ marginTop: 2 }}>{user.activeRole.replace(/_/g, ' ')}</div>
+          <div className="k-row" style={{ gap: 6, marginTop: 10 }}>
             <button
-              key={item.id}
               type="button"
-              className={`k-nav-item ${activeSection === item.id ? 'active' : ''}`}
-              onClick={() => onSelectSection(item.id)}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-              {item.badge !== undefined && Number(item.badge) > 0 && (
-                <span className="k-nav-badge">{item.badge}</span>
-              )}
-            </button>
-          ))}
-        </nav>
-        {user && (
-          <div className="k-sidebar-user">
-            <div style={{ fontWeight: 600 }}>{user.fullName}</div>
-            <div className="k-muted" style={{ marginTop: 2 }}>{user.activeRole.replace(/_/g, ' ')}</div>
-            <button
-              type="button"
-              onClick={() => setPwOpen(true)}
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setPwOpen(true);
+              }}
               className="k-btn k-btn-sm"
-              style={{ marginTop: 10, width: '100%' }}
+              style={{ flex: 1 }}
             >
-              <Lock size={14} /> Change Password
+              <Lock size={13} /> Password
             </button>
             <button
               type="button"
               onClick={() => void logout()}
               className="k-btn k-btn-sm"
-              style={{ marginTop: 6, width: '100%' }}
+              style={{ flex: 1 }}
             >
-              <LogOut size={14} /> Sign Out
+              <LogOut size={13} /> Sign Out
             </button>
           </div>
+        </div>
+      )}
+    </>
+  );
+
+  return (
+    <div className="k-shell">
+      <motion.div className="k-scroll-progress" style={{ scaleX: scrollScaleX }} aria-hidden="true" />
+
+      <aside className="k-sidebar k-desktop-sidebar">{renderNavBody('k-nav-active-pill')}</aside>
+
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <motion.div
+            className="k-drawer-backdrop"
+            onClick={() => setMobileMenuOpen(false)}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+          >
+            <motion.aside
+              className="k-sidebar k-mobile-drawer"
+              onClick={(e) => e.stopPropagation()}
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ type: 'spring', damping: 30, stiffness: 340 }}
+            >
+              {renderNavBody('k-nav-mobile-pill')}
+            </motion.aside>
+          </motion.div>
         )}
-      </aside>
+      </AnimatePresence>
 
       <div className="k-main">
         <header className="k-topbar">
           <div className="k-topbar-left">
+            <button
+              type="button"
+              className="k-btn k-btn-sm k-mobile-menu-btn"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation menu"
+            >
+              <Menu size={17} />
+              <span>{activeNav?.label ?? 'Menu'}</span>
+            </button>
             {showBranchSelector && branches.length > 0 && (
               <select
                 className="k-select"
@@ -156,12 +252,24 @@ export function AppShell({
             {wsConnected !== undefined && (
               <span className={`k-badge ${wsConnected && nodeMode !== 'OFFLINE_SIM' ? 'k-badge-success' : 'k-badge-warning'}`}>
                 {wsConnected && nodeMode !== 'OFFLINE_SIM' ? <Wifi size={13} /> : <WifiOff size={13} />}
-                {nodeMode === 'OFFLINE_SIM' ? 'Offline Mode' : wsConnected ? (nodeMode === 'EDGE' ? 'LAN Live' : 'Live Sync') : 'Polling / Reconnecting'}
+                {nodeMode === 'OFFLINE_SIM' ? 'Offline Mode' : wsConnected ? (nodeMode === 'EDGE' ? 'LAN Live' : 'Live Sync') : 'Polling'}
               </span>
             )}
           </div>
         </header>
-        <main className="k-content">{children}</main>
+
+        <AnimatePresence mode="wait">
+          <motion.main
+            key={activeSection}
+            className="k-content"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          >
+            {children}
+          </motion.main>
+        </AnimatePresence>
       </div>
 
       <Modal open={pwOpen} title="Change Account Password" onClose={() => setPwOpen(false)}>
@@ -209,4 +317,3 @@ export function AppShell({
     </div>
   );
 }
-

@@ -472,14 +472,23 @@ public class BillingPaymentService {
     }
 
     public List<Invoice> listInvoices(TenantPrincipal actor, String branchId) {
+        if (branchId == null || branchId.isBlank()) {
+            return invoiceRepo.findByTenantIdOrderByIssuedAtDesc(actor.tenantId());
+        }
         return invoiceRepo.findByTenantIdAndBranchIdOrderByIssuedAtDesc(actor.tenantId(), branchId);
     }
 
     public List<Payment> listPayments(TenantPrincipal actor, String branchId) {
+        if (branchId == null || branchId.isBlank()) {
+            return paymentRepo.findByTenantIdOrderByCapturedAtDesc(actor.tenantId());
+        }
         return paymentRepo.findByTenantIdAndBranchIdOrderByCapturedAtDesc(actor.tenantId(), branchId);
     }
 
     public List<RefundRecord> listRefunds(TenantPrincipal actor, String branchId) {
+        if (branchId == null || branchId.isBlank()) {
+            return refundRepo.findByTenantIdOrderByCreatedAtDesc(actor.tenantId());
+        }
         return refundRepo.findByTenantIdAndBranchIdOrderByCreatedAtDesc(actor.tenantId(), branchId);
     }
 

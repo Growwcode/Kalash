@@ -36,9 +36,13 @@ public class BillingPaymentController {
     }
 
     @GetMapping("/bills")
-    public ApiResponse<List<Invoice>> bills(@RequestParam(required = false) String branchId) {
+    public ApiResponse<List<Invoice>> bills(
+            @RequestParam(required = false) String branchId,
+            @RequestParam(required = false, defaultValue = "false") boolean allBranches) {
         TenantPrincipal actor = guard.requireAnyTenantPermission("billing.read", "billing.create");
-        String bId = guard.resolveBranchId(actor, branchId);
+        String bId = (allBranches && PermissionCatalog.HOTEL_ADMIN.equals(actor.role()) && (branchId == null || branchId.isBlank()))
+                ? null
+                : guard.resolveBranchId(actor, branchId);
         return ApiResponse.ok(billingService.listInvoices(actor, bId));
     }
 
@@ -64,9 +68,13 @@ public class BillingPaymentController {
     }
 
     @GetMapping("/payments")
-    public ApiResponse<List<Payment>> payments(@RequestParam(required = false) String branchId) {
+    public ApiResponse<List<Payment>> payments(
+            @RequestParam(required = false) String branchId,
+            @RequestParam(required = false, defaultValue = "false") boolean allBranches) {
         TenantPrincipal actor = guard.requireAnyTenantPermission("billing.read", "payments.collect");
-        String bId = guard.resolveBranchId(actor, branchId);
+        String bId = (allBranches && PermissionCatalog.HOTEL_ADMIN.equals(actor.role()) && (branchId == null || branchId.isBlank()))
+                ? null
+                : guard.resolveBranchId(actor, branchId);
         return ApiResponse.ok(billingService.listPayments(actor, bId));
     }
 
@@ -93,9 +101,13 @@ public class BillingPaymentController {
     }
 
     @GetMapping("/refunds")
-    public ApiResponse<List<RefundRecord>> refunds(@RequestParam(required = false) String branchId) {
+    public ApiResponse<List<RefundRecord>> refunds(
+            @RequestParam(required = false) String branchId,
+            @RequestParam(required = false, defaultValue = "false") boolean allBranches) {
         TenantPrincipal actor = guard.requireAnyTenantPermission("billing.read", "refunds.request", "refunds.approve");
-        String bId = guard.resolveBranchId(actor, branchId);
+        String bId = (allBranches && PermissionCatalog.HOTEL_ADMIN.equals(actor.role()) && (branchId == null || branchId.isBlank()))
+                ? null
+                : guard.resolveBranchId(actor, branchId);
         return ApiResponse.ok(billingService.listRefunds(actor, bId));
     }
 

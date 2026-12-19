@@ -165,6 +165,14 @@ export class KalasApiClient {
     return res.data;
   }
 
+  public async delete<T>(path: string, idempotencyKey?: string): Promise<T> {
+    const res = await this.request<T>(path, {
+      method: 'DELETE',
+      idempotencyKey,
+    });
+    return res.data;
+  }
+
   /** Multipart upload — do not set Content-Type so the browser adds the boundary. */
   public async uploadFormData<T>(path: string, formData: FormData): Promise<T> {
     const url = `${this.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;

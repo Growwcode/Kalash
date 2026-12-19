@@ -1,8 +1,23 @@
-import React, { useMemo, useState } from 'react';
-import { Armchair, ArrowLeft, ArrowRight, Layers, MapPin, Plus, QrCode, Users } from 'lucide-react';
-import { EmptyState, Modal, PageHeader, StatusBadge } from '../core/ui';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Armchair,
+  ArrowLeft,
+  ArrowRight,
+  CalendarClock,
+  Edit3,
+  Layers,
+  MapPin,
+  Plus,
+  Printer,
+  QrCode,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import QRCode from 'qrcode';
+import { ConfirmModal, EmptyState, Modal, PageHeader, StatusBadge } from '../core/ui';
 import type { KalasApiClient } from '../core/api';
-import type { DiningTableDto, FloorSectionDto } from '../core/contracts';
+import { FloorTables3DScene } from '../components/Live3DScenes';
+import type { DiningTableDto, FloorSectionDto, ReservationSummaryDto, WaiterCallDto } from '../core/contracts';
 
 function customerPortalBase(): string {
   const fromEnv = (import.meta.env.VITE_CUSTOMER_PORTAL_URL as string | undefined)?.trim();
@@ -11,6 +26,53 @@ function customerPortalBase(): string {
 
 function tableQrUrl(tableId: string): string {
   return `${customerPortalBase()}/home?table=${encodeURIComponent(tableId)}`;
+}
+
+function LocalQrImage({ value, size = 210, alt }: { value: string; size?: number; alt: string }) {
+  const [dataUrl, setDataUrl] = useState<string>('');
+
+  useEffect(() => {
+    let alive = true;
+    QRCode.toDataURL(value, { width: size, margin: 1 })
+      .then((url) => {
+        if (alive) setDataUrl(url);
+      })
+      .catch(() => {
+        if (alive) setDataUrl('');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [value, size]);
+
+  if (!dataUrl) {
+    return (
+      <div
+        style={{
+          width: size,
+          height: size,
+          borderRadius: 12,
+          border: '1px solid var(--border)',
+          display: 'grid',
+          placeItems: 'center',
+          fontSize: 12,
+          color: 'var(--text-muted)',
+        }}
+      >
+        Generating QR...
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={dataUrl}
+      alt={alt}
+      width={size}
+      height={size}
+      style={{ borderRadius: 12, border: '1px solid var(--border)', background: '#fff' }}
+    />
+  );
 }
 
 interface VisualTheme {
@@ -68,14 +130,7 @@ function getStatusVisualTheme(status: string): VisualTheme {
   };
 }
 
-function computeChairLayout(capacity: number): {
-  tableX: number;
-  tableY: number;
-  tableW: number;
-  tableH: number;
-  isRound: boolean;
-  chairs: Array<{ x: number; y: number; angle: number }>;
-} {
+function computeChairLayout(capacity: number) {
   const visualCount = Math.max(1, Math.min(capacity || 4, 12));
   const cx = 80;
   const cy = 62;
@@ -108,8 +163,7 @@ function computeChairLayout(capacity: number): {
     };
   }
 
-  // 5 to 12 chairs: left/right ends + balanced top & bottom rows
-  const endChairs = 2; // 1 left, 1 right
+  const endChairs = 2;
   const rem = visualCount - endChairs;
   const topCount = Math.ceil(rem / 2);
   const bottomCount = Math.floor(rem / 2);
@@ -157,82 +211,22 @@ function TableVisualGraphic({ table }: { table: DiningTableDto }) {
         margin: '10px 0',
       }}
     >
-      <svg
-        viewBox="0 0 160 124"
-        width="100%"
-        height="118"
-        aria-label={`Table ${table.tableNumber} with ${chairsCount} chairs`}
-      >
-        {/* Visual Chairs facing the table */}
+      <svg viewBox="0 0 160 124" width="100%" height="114" aria-label={`Table ${table.tableNumber} with ${chairsCount} chairs`}>
         {layout.chairs.map((c, idx) => (
           <g key={idx} transform={`translate(${c.x}, ${c.y}) rotate(${c.angle})`}>
-            {/* Backrest */}
-            <rect
-              x={-8}
-              y={-7}
-              width={16}
-              height={4}
-              rx={2}
-              fill={theme.chairStroke}
-            />
-            {/* Seat cushion */}
-            <rect
-              x={-7}
-              y={-2}
-              width={14}
-              height={9}
-              rx={3}
-              fill={theme.chairFill}
-              stroke={theme.chairStroke}
-              strokeWidth={1.3}
-            />
+            <rect x={-8} y={-7} width={16} height={4} rx={2} fill={theme.chairStroke} />
+            <rect x={-7} y={-2} width={14} height={9} rx={3} fill={theme.chairFill} stroke={theme.chairStroke} strokeWidth={1.3} />
           </g>
         ))}
-
-        {/* Tabletop */}
         {layout.isRound ? (
-          <circle
-            cx={80}
-            cy={62}
-            r={23}
-            fill={theme.tableFill}
-            stroke={theme.tableStroke}
-            strokeWidth={2}
-          />
+          <circle cx={80} cy={62} r={23} fill={theme.tableFill} stroke={theme.tableStroke} strokeWidth={2} />
         ) : (
-          <rect
-            x={layout.tableX}
-            y={layout.tableY}
-            width={layout.tableW}
-            height={layout.tableH}
-            rx={10}
-            fill={theme.tableFill}
-            stroke={theme.tableStroke}
-            strokeWidth={2}
-          />
+          <rect x={layout.tableX} y={layout.tableY} width={layout.tableW} height={layout.tableH} rx={10} fill={theme.tableFill} stroke={theme.tableStroke} strokeWidth={2} />
         )}
-
-        {/* Table identifier centered on tabletop */}
-        <text
-          x={80}
-          y={60}
-          textAnchor="middle"
-          dominantBaseline="central"
-          fontSize="13.5"
-          fontWeight="800"
-          fill={theme.labelColor}
-        >
+        <text x={80} y={60} textAnchor="middle" dominantBaseline="central" fontSize="13.5" fontWeight="800" fill={theme.labelColor}>
           {table.tableNumber.length > 8 ? `${table.tableNumber.slice(0, 7)}…` : table.tableNumber}
         </text>
-        <text
-          x={80}
-          y={75}
-          textAnchor="middle"
-          fontSize="9"
-          fontWeight="600"
-          fill={theme.labelColor}
-          opacity={0.85}
-        >
+        <text x={80} y={75} textAnchor="middle" fontSize="9" fontWeight="600" fill={theme.labelColor} opacity={0.85}>
           {chairsCount} {chairsCount === 1 ? 'chair' : 'chairs'}
         </text>
       </svg>
@@ -245,6 +239,7 @@ export function TablesFloorsPage({
   activeBranchId,
   sections,
   tables,
+  waiterCalls = [],
   onReload,
   pushToast,
 }: {
@@ -252,18 +247,44 @@ export function TablesFloorsPage({
   activeBranchId: string;
   sections: FloorSectionDto[];
   tables: DiningTableDto[];
+  waiterCalls?: WaiterCallDto[];
   onReload: () => Promise<void>;
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
-  // Start with null so ONLY Areas render initially; clicking an Area opens its visual tables view.
+  const [viewTab, setViewTab] = useState<'areas' | 'reservations'>('areas');
   const [selectedAreaId, setSelectedAreaId] = useState<string | null>(null);
-  const [addAreaOpen, setAddAreaOpen] = useState(false);
-  const [addTableOpen, setAddTableOpen] = useState(false);
-  const [newAreaName, setNewAreaName] = useState('');
-  const [newTable, setNewTable] = useState({ sectionId: '', tableNumber: '', capacity: 4 });
+  const [floor3dAreaId, setFloor3dAreaId] = useState<string | null>(null);
+  const [inspectedTable, setInspectedTable] = useState<DiningTableDto | null>(null);
+
+  const [areaModalOpen, setAreaModalOpen] = useState(false);
+  const [editingArea, setEditingArea] = useState<FloorSectionDto | null>(null);
+  const [areaName, setAreaName] = useState('');
   const [savingArea, setSavingArea] = useState(false);
+  const [deletingArea, setDeletingArea] = useState<FloorSectionDto | null>(null);
+  const [busyDeleteArea, setBusyDeleteArea] = useState(false);
+
+  const [tableModalOpen, setTableModalOpen] = useState(false);
+  const [editingTable, setEditingTable] = useState<DiningTableDto | null>(null);
+  const [tableForm, setTableForm] = useState({ sectionId: '', tableNumber: '', capacity: 4, status: 'AVAILABLE' });
   const [savingTable, setSavingTable] = useState(false);
+  const [deletingTable, setDeletingTable] = useState<DiningTableDto | null>(null);
+  const [busyDeleteTable, setBusyDeleteTable] = useState(false);
+
   const [qrTable, setQrTable] = useState<DiningTableDto | null>(null);
+  const [bulkQrOpen, setBulkQrOpen] = useState(false);
+
+  const [reserveModalOpen, setReserveModalOpen] = useState(false);
+  const [reserveForm, setReserveForm] = useState({
+    tableId: '',
+    customerName: '',
+    customerPhone: '',
+    guestCount: 2,
+    startDate: new Date().toISOString().slice(0, 10),
+    startTime: '19:30',
+    endTime: '21:00',
+  });
+  const [savingReserve, setSavingReserve] = useState(false);
+  const [busyResId, setBusyResId] = useState<string | null>(null);
 
   const areaStats = useMemo(() => {
     const map = new Map<string, { tables: DiningTableDto[]; chairs: number; available: number; busy: number }>();
@@ -281,125 +302,335 @@ export function TablesFloorsPage({
     return map;
   }, [sections, tables]);
 
-  const totalChairs = useMemo(
-    () => tables.reduce((sum, t) => sum + Math.max(0, t.capacity || 0), 0),
-    [tables]
-  );
+  const allReservations = useMemo(() => {
+    const list: Array<ReservationSummaryDto & { tableId: string; tableNumber: string; sectionName: string }> = [];
+    for (const t of tables) {
+      for (const r of t.upcomingReservations ?? []) {
+        list.push({ ...r, tableId: t.id, tableNumber: t.tableNumber, sectionName: t.sectionName });
+      }
+    }
+    return list.sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime());
+  }, [tables]);
 
+  const totalChairs = useMemo(() => tables.reduce((sum, t) => sum + Math.max(0, t.capacity || 0), 0), [tables]);
   const selectedSection = useMemo(
     () => (selectedAreaId ? sections.find((s) => s.id === selectedAreaId) ?? null : null),
     [sections, selectedAreaId]
   );
+  const selectedAreaTables = useMemo(
+    () => (selectedSection ? tables.filter((t) => t.sectionId === selectedSection.id) : []),
+    [tables, selectedSection]
+  );
 
-  const selectedAreaTables = useMemo(() => {
-    if (!selectedSection) return [];
-    return tables.filter((t) => t.sectionId === selectedSection.id);
-  }, [tables, selectedSection]);
-
-  const openAddAreaModal = () => {
-    setNewAreaName('');
-    setAddAreaOpen(true);
+  const openCreateArea = () => {
+    setEditingArea(null);
+    setAreaName('');
+    setAreaModalOpen(true);
   };
 
-  const openAddTableModal = (preferredSectionId?: string) => {
-    setNewTable({
+  const openEditArea = (sec: FloorSectionDto, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setEditingArea(sec);
+    setAreaName(sec.name);
+    setAreaModalOpen(true);
+  };
+
+  const openCreateTable = (preferredSectionId?: string) => {
+    setEditingTable(null);
+    setTableForm({
       sectionId: preferredSectionId ?? selectedSection?.id ?? sections[0]?.id ?? '',
       tableNumber: '',
       capacity: 4,
+      status: 'AVAILABLE',
     });
-    setAddTableOpen(true);
+    setTableModalOpen(true);
   };
 
-  const handleCreateArea = async (e: React.FormEvent) => {
+  const openEditTable = (t: DiningTableDto) => {
+    setEditingTable(t);
+    setTableForm({
+      sectionId: t.sectionId,
+      tableNumber: t.tableNumber,
+      capacity: t.capacity || 4,
+      status: t.status,
+    });
+    setTableModalOpen(true);
+  };
+
+  const handleSaveArea = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = newAreaName.trim();
-    if (!trimmed) {
-      pushToast('Please enter an area name', 'error');
-      return;
-    }
+    const trimmed = areaName.trim();
+    if (!trimmed) return;
     setSavingArea(true);
     try {
-      const created = await api.post<FloorSectionDto>(
-        `/api/v1/tables/sections?branchId=${activeBranchId}`,
-        { name: trimmed }
-      );
-      setNewAreaName('');
-      setAddAreaOpen(false);
-      pushToast(`Area "${created.name}" added`, 'success');
+      if (editingArea) {
+        await api.patch(`/api/v1/tables/sections/${editingArea.id}`, { name: trimmed });
+        pushToast(`Renamed area to "${trimmed}"`, 'success');
+      } else {
+        const created = await api.post<FloorSectionDto>(`/api/v1/tables/sections?branchId=${activeBranchId}`, { name: trimmed });
+        pushToast(`Area "${created.name}" added`, 'success');
+      }
+      setAreaModalOpen(false);
       await onReload();
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to add area', 'error');
+      pushToast(err instanceof Error ? err.message : 'Unable to save area', 'error');
     } finally {
       setSavingArea(false);
     }
   };
 
-  const handleCreateTable = async (e: React.FormEvent) => {
+  const handleDeleteArea = async () => {
+    if (!deletingArea) return;
+    setBusyDeleteArea(true);
+    try {
+      await api.delete(`/api/v1/tables/sections/${deletingArea.id}`);
+      pushToast(`Deleted area "${deletingArea.name}"`, 'success');
+      if (selectedAreaId === deletingArea.id) setSelectedAreaId(null);
+      setDeletingArea(null);
+      await onReload();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Unable to delete area', 'error');
+    } finally {
+      setBusyDeleteArea(false);
+    }
+  };
+
+  const handleSaveTable = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTable.sectionId) {
+    if (!tableForm.sectionId) {
       pushToast('Please select an area first', 'error');
       return;
     }
-    const trimmedNumber = newTable.tableNumber.trim();
-    if (!trimmedNumber) {
-      pushToast('Please enter a table number or name', 'error');
-      return;
-    }
-    const chairs = Number(newTable.capacity);
-    if (!Number.isFinite(chairs) || chairs < 1) {
-      pushToast('Number of chairs must be at least 1', 'error');
+    const trimmedNumber = tableForm.tableNumber.trim();
+    const chairs = Math.round(Number(tableForm.capacity));
+    if (!trimmedNumber || !Number.isFinite(chairs) || chairs < 1) {
+      pushToast('Enter a valid table name and at least 1 chair', 'error');
       return;
     }
     setSavingTable(true);
     try {
-      await api.post(`/api/v1/tables?branchId=${activeBranchId}`, {
-        sectionId: newTable.sectionId,
-        tableNumber: trimmedNumber,
-        capacity: Math.round(chairs),
-      });
-      setAddTableOpen(false);
-      // If admin was already inside an area view, switch to the area where the table was added so it appears immediately
-      if (selectedAreaId !== null) {
-        setSelectedAreaId(newTable.sectionId);
+      if (editingTable) {
+        await api.patch(`/api/v1/tables/${editingTable.id}`, {
+          sectionId: tableForm.sectionId,
+          tableNumber: trimmedNumber,
+          capacity: chairs,
+          status: tableForm.status,
+        });
+        pushToast(`Updated Table ${trimmedNumber}`, 'success');
+      } else {
+        await api.post(`/api/v1/tables?branchId=${activeBranchId}`, {
+          sectionId: tableForm.sectionId,
+          tableNumber: trimmedNumber,
+          capacity: chairs,
+        });
+        pushToast(`Table ${trimmedNumber} (${chairs} chairs) added`, 'success');
       }
-      const targetArea = sections.find((s) => s.id === newTable.sectionId)?.name;
-      pushToast(
-        `Table ${trimmedNumber} (${Math.round(chairs)} chairs) added${targetArea ? ` to ${targetArea}` : ''}`,
-        'success'
-      );
-      setNewTable({ sectionId: newTable.sectionId, tableNumber: '', capacity: 4 });
+      if (selectedAreaId !== null) setSelectedAreaId(tableForm.sectionId);
+      setTableModalOpen(false);
       await onReload();
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to add table', 'error');
+      pushToast(err instanceof Error ? err.message : 'Unable to save table', 'error');
     } finally {
       setSavingTable(false);
     }
   };
 
+  const handleDeleteTable = async () => {
+    if (!deletingTable) return;
+    setBusyDeleteTable(true);
+    try {
+      await api.delete(`/api/v1/tables/${deletingTable.id}`);
+      pushToast(`Deleted Table ${deletingTable.tableNumber}`, 'success');
+      setDeletingTable(null);
+      await onReload();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Unable to delete table', 'error');
+    } finally {
+      setBusyDeleteTable(false);
+    }
+  };
+
+  const handleCreateReservation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reserveForm.tableId) return;
+    setSavingReserve(true);
+    try {
+      await api.post(`/api/v1/tables/${reserveForm.tableId}/assign`, {
+        status: 'RESERVED',
+        guestCount: Number(reserveForm.guestCount) || 2,
+        reservationName: reserveForm.customerName.trim(),
+        reservationPhone: reserveForm.customerPhone.trim(),
+        reservationStartDate: reserveForm.startDate,
+        reservationEndDate: reserveForm.startDate,
+        reservationStartTime: reserveForm.startTime,
+        reservationEndTime: reserveForm.endTime,
+        reservationTime: `${reserveForm.startTime} - ${reserveForm.endTime}`,
+      });
+      pushToast('Table reservation booked', 'success');
+      setReserveModalOpen(false);
+      await onReload();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Unable to book reservation', 'error');
+    } finally {
+      setSavingReserve(false);
+    }
+  };
+
   return (
     <>
-      {selectedSection ? (
+      {viewTab === 'reservations' ? (
         <>
           <PageHeader
-            title={selectedSection.name}
-            subtitle={`${selectedAreaTables.length} ${selectedAreaTables.length === 1 ? 'Table' : 'Tables'} · ${selectedAreaTables.reduce((s, t) => s + Math.max(0, t.capacity || 0), 0)} Total Chairs · Synced live to Cashier POS`}
+            title="Table Reservations"
+            subtitle="Track upcoming guest bookings, seat guests on arrival, or cancel reservations."
             actions={
               <>
-                <button type="button" className="k-btn" onClick={() => setSelectedAreaId(null)}>
-                  <ArrowLeft size={15} /> Back to Areas
-                </button>
-                <button type="button" className="k-btn" onClick={openAddAreaModal}>
-                  <Layers size={15} /> + Add Area
-                </button>
+                <div className="k-tabs">
+                  <button type="button" className="k-tab" onClick={() => setViewTab('areas')}>
+                    Floor &amp; Areas
+                  </button>
+                  <button type="button" className="k-tab active" onClick={() => setViewTab('reservations')}>
+                    Reservations ({allReservations.length})
+                  </button>
+                </div>
                 <button
                   type="button"
                   className="k-btn k-btn-primary"
-                  onClick={() => openAddTableModal(selectedSection.id)}
+                  disabled={tables.length === 0}
+                  onClick={() => {
+                    setReserveForm((p) => ({ ...p, tableId: tables[0]?.id ?? '', customerName: '', customerPhone: '' }));
+                    setReserveModalOpen(true);
+                  }}
                 >
+                  <CalendarClock size={15} /> + Book Table
+                </button>
+              </>
+            }
+          />
+
+          {allReservations.length === 0 ? (
+            <EmptyState
+              title="No upcoming table reservations"
+              description="Guest QR bookings or staff reservations appear here automatically."
+              action={
+                tables.length > 0 && (
+                  <button
+                    type="button"
+                    className="k-btn k-btn-primary"
+                    onClick={() => {
+                      setReserveForm((p) => ({ ...p, tableId: tables[0]?.id ?? '' }));
+                      setReserveModalOpen(true);
+                    }}
+                  >
+                    <CalendarClock size={15} /> Book First Reservation
+                  </button>
+                )
+              }
+            />
+          ) : (
+            <div className="k-table-wrap">
+              <table className="k-table">
+                <thead>
+                  <tr>
+                    <th>Table</th>
+                    <th>Area</th>
+                    <th>Guest</th>
+                    <th>Party Size</th>
+                    <th>Slot</th>
+                    <th>Source</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {allReservations.map((r) => (
+                    <tr key={r.id}>
+                      <td><strong>Table {r.tableNumber}</strong></td>
+                      <td>{r.sectionName}</td>
+                      <td>
+                        <strong>{r.customerName}</strong>
+                        {r.customerPhone && <div className="k-muted">{r.customerPhone}</div>}
+                      </td>
+                      <td>{r.guestCount ?? '-'} guests</td>
+                      <td>{r.slotLabel}</td>
+                      <td><span className="k-badge k-badge-neutral">{r.source || 'STAFF'}</span></td>
+                      <td>
+                        <div className="k-row" style={{ gap: 6 }}>
+                          <button
+                            type="button"
+                            className="k-btn k-btn-sm k-btn-success"
+                            disabled={busyResId === r.id}
+                            onClick={async () => {
+                              setBusyResId(r.id);
+                              try {
+                                await api.post(`/api/v1/tables/reservations/${r.id}/seat`);
+                                pushToast(`Seated ${r.customerName} at Table ${r.tableNumber}`, 'success');
+                                await onReload();
+                              } catch (err) {
+                                pushToast(err instanceof Error ? err.message : 'Unable to seat guest', 'error');
+                              } finally {
+                                setBusyResId(null);
+                              }
+                            }}
+                          >
+                            Seat Now
+                          </button>
+                          <button
+                            type="button"
+                            className="k-btn k-btn-sm k-btn-danger"
+                            disabled={busyResId === r.id}
+                            onClick={async () => {
+                              setBusyResId(r.id);
+                              try {
+                                await api.post(`/api/v1/tables/reservations/${r.id}/cancel`);
+                                pushToast('Reservation cancelled', 'info');
+                                await onReload();
+                              } catch (err) {
+                                pushToast(err instanceof Error ? err.message : 'Unable to cancel reservation', 'error');
+                              } finally {
+                                setBusyResId(null);
+                              }
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      ) : selectedSection ? (
+        <>
+          <PageHeader
+            title={selectedSection.name}
+            subtitle={`${selectedAreaTables.length} Tables · ${selectedAreaTables.reduce((s, t) => s + Math.max(0, t.capacity || 0), 0)} Total Chairs`}
+            actions={
+              <>
+                <button type="button" className="k-btn" onClick={() => setSelectedAreaId(null)}>
+                  <ArrowLeft size={15} /> All Areas
+                </button>
+                {selectedAreaTables.length > 0 && (
+                  <button type="button" className="k-btn" onClick={() => setBulkQrOpen(true)}>
+                    <Printer size={15} /> Print All QRs
+                  </button>
+                )}
+                <button type="button" className="k-btn k-btn-primary" onClick={() => openCreateTable(selectedSection.id)}>
                   <Plus size={15} /> Add Table
                 </button>
               </>
             }
+          />
+
+          <FloorTables3DScene
+            sections={sections}
+            tables={tables}
+            selectedAreaId={selectedSection.id}
+            waiterCalls={waiterCalls}
+            onSelectArea={(id) => setSelectedAreaId(id)}
+            onSelectTable={(t) => setInspectedTable(t)}
           />
 
           <div className="k-card" style={{ marginBottom: 16, padding: '12px 16px' }}>
@@ -422,7 +653,7 @@ export function TablesFloorsPage({
                   Bill Requested ({selectedAreaTables.filter((t) => t.status === 'BILL_REQUESTED').length})
                 </span>
               </div>
-              <span className="k-muted">Visual layout with table &amp; chair count</span>
+              <span className="k-muted">Click Edit on any table to resize chairs or move area</span>
             </div>
           </div>
 
@@ -431,23 +662,13 @@ export function TablesFloorsPage({
               title={`No tables in ${selectedSection.name} yet`}
               description={`Add tables to ${selectedSection.name} and specify how many chairs each table has.`}
               action={
-                <button
-                  type="button"
-                  className="k-btn k-btn-primary"
-                  onClick={() => openAddTableModal(selectedSection.id)}
-                >
+                <button type="button" className="k-btn k-btn-primary" onClick={() => openCreateTable(selectedSection.id)}>
                   <Plus size={15} /> Add Table to {selectedSection.name}
                 </button>
               }
             />
           ) : (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(235px, 1fr))',
-                gap: 16,
-              }}
-            >
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(235px, 1fr))', gap: 16 }}>
               {selectedAreaTables.map((t) => (
                 <div key={t.id} className="k-card" style={{ padding: 15 }}>
                   <div className="k-between">
@@ -466,135 +687,86 @@ export function TablesFloorsPage({
                       {t.guestCount ? `${t.guestCount} Guests` : (t.assignedWaiterName ?? 'Unassigned')}
                     </span>
                   </div>
-                  {t.assignedWaiterName && t.guestCount ? (
-                    <div className="k-muted" style={{ marginTop: 6, fontSize: 12 }}>
-                      Waiter: {t.assignedWaiterName}
-                    </div>
-                  ) : null}
-                  {t.upcomingReservations && t.upcomingReservations.length > 0 ? (
+                  {t.upcomingReservations && t.upcomingReservations.length > 0 && (
                     <div style={{ marginTop: 6, fontSize: 11.5, color: '#5b21b6', background: '#f5f3ff', padding: '5px 8px', borderRadius: 6 }}>
                       {t.upcomingReservations.map((r) => (
                         <div key={r.id}>Reserved: {r.customerName} ({r.slotLabel})</div>
                       ))}
                     </div>
-                  ) : t.reservationName ? (
-                    <div className="k-muted" style={{ marginTop: 4, fontSize: 12 }}>
-                      Reserved: {t.reservationName} {t.reservationTime ? `(${t.reservationTime})` : ''}
-                    </div>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="k-btn k-btn-sm"
-                    style={{ marginTop: 10, width: '100%' }}
-                    onClick={() => setQrTable(t)}
-                  >
-                    <QrCode size={14} /> Table QR
-                  </button>
+                  )}
+                  <div className="k-row" style={{ marginTop: 10, gap: 6 }}>
+                    <button type="button" className="k-btn k-btn-sm" style={{ flex: 1 }} onClick={() => setQrTable(t)}>
+                      <QrCode size={13} /> QR
+                    </button>
+                    <button type="button" className="k-btn k-btn-sm" onClick={() => openEditTable(t)} aria-label={`Edit Table ${t.tableNumber}`}>
+                      <Edit3 size={13} />
+                    </button>
+                    <button type="button" className="k-btn k-btn-sm k-btn-danger" onClick={() => setDeletingTable(t)} aria-label={`Delete Table ${t.tableNumber}`}>
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
           )}
-
-          <Modal
-            open={Boolean(qrTable)}
-            title={qrTable ? `Table ${qrTable.tableNumber} QR` : 'Table QR'}
-            onClose={() => setQrTable(null)}
-          >
-            {qrTable && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', textAlign: 'center' }}>
-                <p className="k-muted" style={{ margin: 0, fontSize: 13.5 }}>
-                  Print this QR and place it on the table. When a guest scans it, Call Waiter sends
-                  {' '}<strong>Table {qrTable.tableNumber}</strong> to the waiter panel.
-                </p>
-                <img
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(tableQrUrl(qrTable.id))}`}
-                  alt={`QR for Table ${qrTable.tableNumber}`}
-                  width={220}
-                  height={220}
-                  style={{ borderRadius: 12, border: '1px solid var(--border)', background: '#fff' }}
-                />
-                <div className="k-mono" style={{ fontSize: 12, wordBreak: 'break-all', padding: 10, background: '#f3f4f6', borderRadius: 8, width: '100%' }}>
-                  {tableQrUrl(qrTable.id)}
-                </div>
-                <div className="k-row" style={{ gap: 8 }}>
-                  <button
-                    type="button"
-                    className="k-btn k-btn-primary"
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(tableQrUrl(qrTable.id));
-                        pushToast('QR link copied', 'success');
-                      } catch {
-                        pushToast('Unable to copy link', 'error');
-                      }
-                    }}
-                  >
-                    Copy link
-                  </button>
-                  <button
-                    type="button"
-                    className="k-btn"
-                    onClick={() => window.open(tableQrUrl(qrTable.id), '_blank', 'noopener,noreferrer')}
-                  >
-                    Open guest link
-                  </button>
-                </div>
-              </div>
-            )}
-          </Modal>
         </>
       ) : (
         <>
           <PageHeader
-            title="Dining Areas"
-            subtitle={`Select an area to open its visual tables & chairs layout. (${sections.length} Areas · ${tables.length} Tables · ${totalChairs} Chairs)`}
+            title="Dining Areas, Tables & Reservations"
+            subtitle={`Select an area to manage tables & printable QRs. (${sections.length} Areas · ${tables.length} Tables · ${totalChairs} Chairs)`}
             actions={
               <>
-                <button type="button" className="k-btn" onClick={openAddAreaModal}>
+                <div className="k-tabs">
+                  <button type="button" className="k-tab active" onClick={() => setViewTab('areas')}>
+                    Floor &amp; Areas
+                  </button>
+                  <button type="button" className="k-tab" onClick={() => setViewTab('reservations')}>
+                    Reservations ({allReservations.length})
+                  </button>
+                </div>
+                <button type="button" className="k-btn" onClick={openCreateArea}>
                   <Layers size={15} /> + Add Area
                 </button>
-                <button type="button" className="k-btn k-btn-primary" onClick={() => openAddTableModal()}>
+                <button type="button" className="k-btn k-btn-primary" onClick={() => openCreateTable()}>
                   <Plus size={15} /> Add Table
                 </button>
               </>
             }
           />
 
+          <FloorTables3DScene
+            sections={sections}
+            tables={tables}
+            selectedAreaId={floor3dAreaId ?? selectedAreaId}
+            waiterCalls={waiterCalls}
+            onSelectArea={(id) => {
+              setFloor3dAreaId(id);
+              if (id) setSelectedAreaId(id);
+            }}
+            onSelectTable={(t) => setInspectedTable(t)}
+          />
+
           {sections.length === 0 ? (
             <EmptyState
               title="No dining areas created yet"
-              description="Each hotel can use custom area names like First Floor, Second Room, AC Hall, or Garden. Create your first area to start adding tables."
+              description="Create areas like Main Hall, Garden, AC Room, or Rooftop before adding tables."
               action={
-                <button type="button" className="k-btn k-btn-primary" onClick={openAddAreaModal}>
+                <button type="button" className="k-btn k-btn-primary" onClick={openCreateArea}>
                   <Layers size={15} /> + Add First Area
                 </button>
               }
             />
           ) : (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
-                gap: 16,
-              }}
-            >
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(265px, 1fr))', gap: 16 }}>
               {sections.map((sec) => {
                 const stats = areaStats.get(sec.id) ?? { tables: [], chairs: 0, available: 0, busy: 0 };
                 return (
-                  <button
+                  <div
                     key={sec.id}
-                    type="button"
-                    className="k-card"
+                    className="k-card k-card-clickable"
                     onClick={() => setSelectedAreaId(sec.id)}
-                    style={{
-                      textAlign: 'left',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 12,
-                      padding: 20,
-                      transition: 'border-color 0.15s, box-shadow 0.15s',
-                    }}
+                    style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: 20 }}
                   >
                     <div className="k-between" style={{ width: '100%' }}>
                       <div className="k-row" style={{ gap: 8 }}>
@@ -615,23 +787,29 @@ export function TablesFloorsPage({
                         <div>
                           <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--text)' }}>{sec.name}</div>
                           <div className="k-muted" style={{ fontSize: 12 }}>
-                            {stats.tables.length} {stats.tables.length === 1 ? 'Table' : 'Tables'} · {stats.chairs}{' '}
-                            {stats.chairs === 1 ? 'Chair' : 'Chairs'}
+                            {stats.tables.length} {stats.tables.length === 1 ? 'Table' : 'Tables'} · {stats.chairs} Chairs
                           </div>
                         </div>
                       </div>
-                      <ArrowRight size={17} color="#9ca3af" />
+                      <div className="k-row" style={{ gap: 4 }}>
+                        <button type="button" className="k-btn k-btn-sm" onClick={(e) => openEditArea(sec, e)} aria-label={`Rename ${sec.name}`}>
+                          <Edit3 size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="k-btn k-btn-sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeletingArea(sec);
+                          }}
+                          aria-label={`Delete ${sec.name}`}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     </div>
 
-                    <div
-                      className="k-between"
-                      style={{
-                        width: '100%',
-                        paddingTop: 10,
-                        borderTop: '1px solid var(--border)',
-                        fontSize: 12.5,
-                      }}
-                    >
+                    <div className="k-between" style={{ width: '100%', paddingTop: 10, borderTop: '1px solid var(--border)', fontSize: 12.5 }}>
                       {stats.tables.length === 0 ? (
                         <span className="k-muted">No tables added yet</span>
                       ) : (
@@ -640,9 +818,11 @@ export function TablesFloorsPage({
                           {stats.busy > 0 && <span className="k-badge k-badge-warning">{stats.busy} Active</span>}
                         </div>
                       )}
-                      <span style={{ color: 'var(--primary)', fontWeight: 600 }}>Open Tables →</span>
+                      <span className="k-row" style={{ color: 'var(--primary)', fontWeight: 600, gap: 4 }}>
+                        Open <ArrowRight size={14} />
+                      </span>
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -650,50 +830,117 @@ export function TablesFloorsPage({
         </>
       )}
 
-      <Modal open={addAreaOpen} title="Add Dining Area" onClose={() => setAddAreaOpen(false)}>
-        <form onSubmit={handleCreateArea}>
+      {/* Single Table Offline QR Modal */}
+      <Modal open={Boolean(qrTable)} title={qrTable ? `Table ${qrTable.tableNumber} QR` : 'Table QR'} onClose={() => setQrTable(null)}>
+        {qrTable && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', textAlign: 'center' }}>
+            <p className="k-muted" style={{ margin: 0, fontSize: 13.5 }}>
+              Generated locally (works even offline). Guests scan to browse the menu or call a waiter to <strong>Table {qrTable.tableNumber}</strong>.
+            </p>
+            <LocalQrImage value={tableQrUrl(qrTable.id)} size={210} alt={`QR for Table ${qrTable.tableNumber}`} />
+            <div className="k-mono" style={{ fontSize: 12, wordBreak: 'break-all', padding: 10, background: '#f3f4f6', borderRadius: 8, width: '100%' }}>
+              {tableQrUrl(qrTable.id)}
+            </div>
+            <div className="k-row" style={{ gap: 8 }}>
+              <button
+                type="button"
+                className="k-btn k-btn-primary"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(tableQrUrl(qrTable.id));
+                    pushToast('QR link copied', 'success');
+                  } catch {
+                    pushToast('Unable to copy link', 'error');
+                  }
+                }}
+              >
+                Copy link
+              </button>
+              <button type="button" className="k-btn" onClick={() => window.open(tableQrUrl(qrTable.id), '_blank', 'noopener,noreferrer')}>
+                Open guest link
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Bulk Area QR Print Sheet Modal */}
+      <Modal
+        open={bulkQrOpen}
+        title={selectedSection ? `Print QRs — ${selectedSection.name}` : 'Print Area QRs'}
+        onClose={() => setBulkQrOpen(false)}
+        maxWidth={820}
+      >
+        <div className="k-between" style={{ marginBottom: 14 }}>
+          <span className="k-muted">Print-ready tabletop QR cards for all {selectedAreaTables.length} tables in {selectedSection?.name}.</span>
+          <button type="button" className="k-btn k-btn-primary" onClick={() => window.print()}>
+            <Printer size={14} /> Print Sheet
+          </button>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 14 }}>
+          {selectedAreaTables.map((t) => (
+            <div
+              key={t.id}
+              style={{
+                border: '1px solid var(--border)',
+                borderRadius: 12,
+                padding: 14,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 8,
+                background: '#fff',
+              }}
+            >
+              <div style={{ fontWeight: 800, fontSize: 16 }}>Table {t.tableNumber}</div>
+              <LocalQrImage value={tableQrUrl(t.id)} size={145} alt={`QR Table ${t.tableNumber}`} />
+              <div className="k-muted" style={{ fontSize: 11 }}>{selectedSection?.name} · Scan to Order</div>
+            </div>
+          ))}
+        </div>
+      </Modal>
+
+      {/* Area Create / Rename Modal */}
+      <Modal open={areaModalOpen} title={editingArea ? `Rename Area — ${editingArea.name}` : 'Add Dining Area'} onClose={() => setAreaModalOpen(false)}>
+        <form onSubmit={handleSaveArea}>
           <div className="k-field">
             <label className="k-label">Area Name</label>
             <input
               className="k-input"
               required
               autoFocus
-              placeholder="e.g. First Floor, Second Room, AC Hall, Garden"
-              value={newAreaName}
-              onChange={(e) => setNewAreaName(e.target.value)}
+              placeholder="e.g. First Floor, AC Hall, Garden"
+              value={areaName}
+              onChange={(e) => setAreaName(e.target.value)}
             />
-            <span className="k-muted">
-              Give any custom name matching this hotel branch (every hotel can have different area names).
-            </span>
           </div>
           <div className="k-row" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
-            <button type="button" className="k-btn" onClick={() => setAddAreaOpen(false)}>
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="k-btn k-btn-primary"
-              disabled={savingArea || !newAreaName.trim()}
-            >
-              {savingArea ? 'Creating...' : 'Create Area'}
+            <button type="button" className="k-btn" onClick={() => setAreaModalOpen(false)}>Cancel</button>
+            <button type="submit" className="k-btn k-btn-primary" disabled={savingArea || !areaName.trim()}>
+              {savingArea ? 'Saving...' : editingArea ? 'Save Area Name' : 'Create Area'}
             </button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={addTableOpen} title="Add Table to Area" onClose={() => setAddTableOpen(false)}>
+      {/* Table Create / Edit Modal */}
+      <Modal
+        open={tableModalOpen}
+        title={editingTable ? `Edit Table ${editingTable.tableNumber}` : 'Add Table to Area'}
+        onClose={() => setTableModalOpen(false)}
+      >
         {sections.length === 0 ? (
           <div>
             <div className="k-banner k-banner-warning">
-              <span>No dining areas created yet. Create an area first (for example First Floor or Second Room).</span>
+              <span>Create a dining area first (for example Main Hall or Garden).</span>
             </div>
             <div className="k-row" style={{ justifyContent: 'flex-end' }}>
               <button
                 type="button"
                 className="k-btn k-btn-primary"
                 onClick={() => {
-                  setAddTableOpen(false);
-                  openAddAreaModal();
+                  setTableModalOpen(false);
+                  openCreateArea();
                 }}
               >
                 + Add Area First
@@ -701,57 +948,177 @@ export function TablesFloorsPage({
             </div>
           </div>
         ) : (
-          <form onSubmit={handleCreateTable}>
+          <form onSubmit={handleSaveTable}>
             <div className="k-field">
-              <label className="k-label">1. Select Area</label>
-              <select
-                className="k-select"
-                required
-                value={newTable.sectionId}
-                onChange={(e) => setNewTable((p) => ({ ...p, sectionId: e.target.value }))}
-              >
+              <label className="k-label">Area</label>
+              <select className="k-select" required value={tableForm.sectionId} onChange={(e) => setTableForm((p) => ({ ...p, sectionId: e.target.value }))}>
                 {sections.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
+                  <option key={s.id} value={s.id}>{s.name}</option>
                 ))}
               </select>
             </div>
             <div className="k-grid k-grid-2">
               <div className="k-field">
-                <label className="k-label">2. Table Number / Name</label>
+                <label className="k-label">Table Number / Name</label>
                 <input
                   className="k-input"
                   required
                   placeholder="e.g. T1, 101, Cabin 2"
-                  value={newTable.tableNumber}
-                  onChange={(e) => setNewTable((p) => ({ ...p, tableNumber: e.target.value }))}
+                  value={tableForm.tableNumber}
+                  onChange={(e) => setTableForm((p) => ({ ...p, tableNumber: e.target.value }))}
                 />
               </div>
               <div className="k-field">
-                <label className="k-label">3. Number of Chairs</label>
+                <label className="k-label">Number of Chairs</label>
                 <input
                   className="k-input"
                   type="number"
                   min={1}
                   max={100}
                   required
-                  value={newTable.capacity}
-                  onChange={(e) => setNewTable((p) => ({ ...p, capacity: Number(e.target.value) }))}
+                  value={tableForm.capacity}
+                  onChange={(e) => setTableForm((p) => ({ ...p, capacity: Number(e.target.value) }))}
                 />
               </div>
             </div>
+            {editingTable && (
+              <div className="k-field">
+                <label className="k-label">Table Status</label>
+                <select className="k-select" value={tableForm.status} onChange={(e) => setTableForm((p) => ({ ...p, status: e.target.value }))}>
+                  <option value="AVAILABLE">AVAILABLE</option>
+                  <option value="CLEANING">CLEANING</option>
+                  <option value="OCCUPIED">OCCUPIED</option>
+                  <option value="RESERVED">RESERVED</option>
+                </select>
+              </div>
+            )}
             <div className="k-row" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
-              <button type="button" className="k-btn" onClick={() => setAddTableOpen(false)}>
-                Cancel
-              </button>
+              <button type="button" className="k-btn" onClick={() => setTableModalOpen(false)}>Cancel</button>
               <button type="submit" className="k-btn k-btn-primary" disabled={savingTable}>
-                {savingTable ? 'Adding...' : 'Add Table'}
+                {savingTable ? 'Saving...' : editingTable ? 'Save Table Changes' : 'Add Table'}
               </button>
             </div>
           </form>
         )}
       </Modal>
+
+      {/* Book Reservation Modal */}
+      <Modal open={reserveModalOpen} title="Book Table Reservation" onClose={() => setReserveModalOpen(false)}>
+        <form onSubmit={handleCreateReservation}>
+          <div className="k-field">
+            <label className="k-label">Select Table</label>
+            <select className="k-select" required value={reserveForm.tableId} onChange={(e) => setReserveForm({ ...reserveForm, tableId: e.target.value })}>
+              {tables.map((t) => (
+                <option key={t.id} value={t.id}>
+                  Table {t.tableNumber} ({t.sectionName} · {t.capacity} chairs)
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="k-grid k-grid-2">
+            <div className="k-field">
+              <label className="k-label">Guest Name</label>
+              <input className="k-input" required value={reserveForm.customerName} onChange={(e) => setReserveForm({ ...reserveForm, customerName: e.target.value })} />
+            </div>
+            <div className="k-field">
+              <label className="k-label">Phone</label>
+              <input className="k-input" placeholder="+91..." value={reserveForm.customerPhone} onChange={(e) => setReserveForm({ ...reserveForm, customerPhone: e.target.value })} />
+            </div>
+          </div>
+          <div className="k-grid k-grid-3">
+            <div className="k-field">
+              <label className="k-label">Date</label>
+              <input className="k-input" type="date" required value={reserveForm.startDate} onChange={(e) => setReserveForm({ ...reserveForm, startDate: e.target.value })} />
+            </div>
+            <div className="k-field">
+              <label className="k-label">From</label>
+              <input className="k-input" type="time" required value={reserveForm.startTime} onChange={(e) => setReserveForm({ ...reserveForm, startTime: e.target.value })} />
+            </div>
+            <div className="k-field">
+              <label className="k-label">To</label>
+              <input className="k-input" type="time" required value={reserveForm.endTime} onChange={(e) => setReserveForm({ ...reserveForm, endTime: e.target.value })} />
+            </div>
+          </div>
+          <div className="k-field">
+            <label className="k-label">Party Size</label>
+            <input className="k-input" type="number" min={1} max={40} value={reserveForm.guestCount} onChange={(e) => setReserveForm({ ...reserveForm, guestCount: Number(e.target.value) })} />
+          </div>
+          <div className="k-row" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="k-btn" onClick={() => setReserveModalOpen(false)}>Cancel</button>
+            <button type="submit" className="k-btn k-btn-primary" disabled={savingReserve}>
+              {savingReserve ? 'Booking...' : 'Confirm Reservation'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* 3D Table Inspector Modal */}
+      <Modal
+        open={Boolean(inspectedTable)}
+        title={inspectedTable ? `Table ${inspectedTable.tableNumber} (${inspectedTable.sectionName})` : ''}
+        onClose={() => setInspectedTable(null)}
+        maxWidth={440}
+      >
+        {inspectedTable && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="k-between">
+              <StatusBadge status={inspectedTable.status} />
+              <span className="k-badge k-badge-neutral">{inspectedTable.capacity} Chairs</span>
+            </div>
+            <div className="k-card" style={{ padding: 12, fontSize: 13 }}>
+              <div className="k-between"><span>Assigned Waiter</span><strong>{inspectedTable.assignedWaiterName || 'Unassigned'}</strong></div>
+              <div className="k-between" style={{ marginTop: 6 }}><span>Current Guests</span><strong>{inspectedTable.guestCount ?? 0}</strong></div>
+              <div className="k-between" style={{ marginTop: 6 }}><span>Reservations</span><strong>{inspectedTable.upcomingReservations?.length ?? 0}</strong></div>
+            </div>
+            <div className="k-row" style={{ gap: 8 }}>
+              <button
+                type="button"
+                className="k-btn"
+                style={{ flex: 1 }}
+                onClick={() => {
+                  const target = inspectedTable;
+                  setInspectedTable(null);
+                  setQrTable(target);
+                }}
+              >
+                <QrCode size={14} /> Show QR
+              </button>
+              <button
+                type="button"
+                className="k-btn k-btn-primary"
+                style={{ flex: 1 }}
+                onClick={() => {
+                  const target = inspectedTable;
+                  setInspectedTable(null);
+                  openEditTable(target);
+                }}
+              >
+                <Edit3 size={14} /> Edit Table
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <ConfirmModal
+        open={Boolean(deletingArea)}
+        title={`Delete Area "${deletingArea?.name ?? ''}"?`}
+        message="Only empty dining areas with zero tables can be deleted."
+        confirmLabel="Delete Area"
+        busy={busyDeleteArea}
+        onConfirm={handleDeleteArea}
+        onClose={() => setDeletingArea(null)}
+      />
+
+      <ConfirmModal
+        open={Boolean(deletingTable)}
+        title={`Delete Table ${deletingTable?.tableNumber ?? ''}?`}
+        message="This will remove the table and cancel any upcoming reservations on it."
+        confirmLabel="Delete Table"
+        busy={busyDeleteTable}
+        onConfirm={handleDeleteTable}
+        onClose={() => setDeletingTable(null)}
+      />
     </>
   );
 }

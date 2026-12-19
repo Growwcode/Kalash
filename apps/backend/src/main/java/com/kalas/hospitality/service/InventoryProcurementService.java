@@ -22,6 +22,8 @@ public class InventoryProcurementService {
     private final OrderRepository orderRepo;
     private final PaymentRepository paymentRepo;
     private final RefundRecordRepository refundRepo;
+    private final DiningTableRepository tableRepo;
+    private final BranchRepository branchRepo;
     private final HotelSettingsRepository hotelRepo;
     private final MenuItemRepository menuItemRepo;
     private final KitchenTicketRepository ticketRepo;
@@ -41,6 +43,7 @@ public class InventoryProcurementService {
             PaymentRepository paymentRepo,
             RefundRecordRepository refundRepo,
             DiningTableRepository tableRepo,
+            BranchRepository branchRepo,
             HotelSettingsRepository hotelRepo,
             MenuItemRepository menuItemRepo,
             KitchenTicketRepository ticketRepo,
@@ -58,6 +61,7 @@ public class InventoryProcurementService {
         this.paymentRepo = paymentRepo;
         this.refundRepo = refundRepo;
         this.tableRepo = tableRepo;
+        this.branchRepo = branchRepo;
         this.hotelRepo = hotelRepo;
         this.menuItemRepo = menuItemRepo;
         this.ticketRepo = ticketRepo;
@@ -65,8 +69,6 @@ public class InventoryProcurementService {
         this.auditService = auditService;
         this.outboxService = outboxService;
     }
-
-    private final DiningTableRepository tableRepo;
 
     public List<Ingredient> listIngredients(TenantPrincipal actor, String branchId) {
         if (branchId == null || branchId.isBlank()) {
@@ -106,7 +108,7 @@ public class InventoryProcurementService {
         return saved;
     }
 
-    public record IngredientPatchRequest(String name, String unit, Double reorderThreshold, Long unitCostMinor) {}
+    public record IngredientPatchRequest(String name, String unit, Double reorderThreshold, Long unitCostMinor, String batchCode, String expiryDate) {}
 
     public Ingredient updateIngredient(TenantPrincipal actor, String ingredientId, IngredientPatchRequest req) {
         Ingredient ing = ingredientRepo.findByIdAndTenantId(ingredientId, actor.tenantId())
@@ -126,12 +128,102 @@ public class InventoryProcurementService {
             if (req.unitCostMinor() < 0) throw ApiException.badRequest("INVALID_UNIT_COST", "Unit cost cannot be negative.");
             ing.setUnitCostMinor(req.unitCostMinor());
         }
+        if (req.batchCode() != null) {
+            ing.setBatchCode(req.batchCode().trim());
+        }
+        if (req.expiryDate() != null) {
+            ing.setExpiryDate(req.expiryDate().trim());
+        }
         ing.touch();
         Ingredient saved = ingredientRepo.save(ing);
         auditService.record(actor, actor.tenantId(), ing.getBranchId(), "INGREDIENT_UPDATED", "Ingredient", saved.getId(),
                 "Updated ingredient master details", null, saved.getName());
         outboxService.recordAndBroadcast(actor.tenantId(), ing.getBranchId(), "INGREDIENT", saved.getId(), 1, "InventoryUpdated", "orders", Map.of("id", saved.getId()));
         return saved;
+    }
+
+    public record StockTransferRequest(String sourceBranchId, String targetBranchId, String ingredientId, double quantity, String notes) {}
+
+    public Map<String, Object> transferStock(TenantPrincipal actor, StockTransferRequest req) {
+        if (req.sourceBranchId() == null || req.targetBranchId() == null || req.sourceBranchId().equals(req.targetBranchId())) {
+            throw ApiException.badRequest("INVALID_BRANCH_TRANSFER", "Source and destination branches must be distinct.");
+        }
+        if (req.quantity() <= 0) {
+            throw ApiException.badRequest("INVALID_QUANTITY", "Transfer quantity must be greater than zero.");
+        }
+        Branch sourceBranch = branchRepo.findByIdAndTenantId(req.sourceBranchId(), actor.tenantId())
+                .orElseThrow(() -> ApiException.notFound("SOURCE_BRANCH_NOT_FOUND", "Source branch not found."));
+        Branch targetBranch = branchRepo.findByIdAndTenantId(req.targetBranchId(), actor.tenantId())
+                .orElseThrow(() -> ApiException.notFound("TARGET_BRANCH_NOT_FOUND", "Target branch not found."));
+        Ingredient sourceIng = ingredientRepo.findByIdAndTenantId(req.ingredientId(), actor.tenantId())
+                .orElseThrow(() -> ApiException.notFound("INGREDIENT_NOT_FOUND", "Source ingredient not found."));
+        if (!sourceBranch.getId().equals(sourceIng.getBranchId())) {
+            throw ApiException.forbidden("BRANCH_MISMATCH", "Ingredient does not belong to source branch.");
+        }
+        if (sourceIng.getCurrentQuantity() < req.quantity()) {
+            throw ApiException.badRequest("INSUFFICIENT_STOCK", "Insufficient stock in " + sourceBranch.getName() + " for transfer.");
+        }
+
+        sourceIng.setCurrentQuantity(sourceIng.getCurrentQuantity() - req.quantity());
+        sourceIng.touch();
+        sourceIng = ingredientRepo.save(sourceIng);
+
+        final Ingredient srcRef = sourceIng;
+        Ingredient targetIng = ingredientRepo.findByTenantIdAndBranchIdOrderByNameAsc(actor.tenantId(), targetBranch.getId())
+                .stream()
+                .filter(i -> i.getName().equalsIgnoreCase(srcRef.getName()))
+                .findFirst()
+                .orElseGet(() -> {
+                    Ingredient created = new Ingredient();
+                    created.setTenantId(actor.tenantId());
+                    created.setBranchId(targetBranch.getId());
+                    created.setName(srcRef.getName());
+                    created.setUnit(srcRef.getUnit());
+                    created.setCurrentQuantity(0.0);
+                    created.setReorderThreshold(srcRef.getReorderThreshold());
+                    created.setUnitCostMinor(srcRef.getUnitCostMinor());
+                    created.setCurrency(srcRef.getCurrency());
+                    created.setBatchCode(srcRef.getBatchCode());
+                    created.setExpiryDate(srcRef.getExpiryDate());
+                    return created;
+                });
+        targetIng.setCurrentQuantity(targetIng.getCurrentQuantity() + req.quantity());
+        targetIng.touch();
+        targetIng = ingredientRepo.save(targetIng);
+
+        String note = (req.notes() != null && !req.notes().isBlank()) ? req.notes().trim() : "Inter-branch stock transfer";
+        StockMovement outMv = new StockMovement();
+        outMv.setTenantId(actor.tenantId());
+        outMv.setBranchId(sourceBranch.getId());
+        outMv.setIngredientId(sourceIng.getId());
+        outMv.setIngredientName(sourceIng.getName());
+        outMv.setMovementType("TRANSFER");
+        outMv.setDeltaQuantity(-req.quantity());
+        outMv.setUnit(sourceIng.getUnit());
+        outMv.setReferenceId(targetBranch.getCode());
+        outMv.setReason("To " + targetBranch.getName() + ": " + note);
+        outMv.setRecordedBy(actor.email());
+        movementRepo.save(outMv);
+
+        StockMovement inMv = new StockMovement();
+        inMv.setTenantId(actor.tenantId());
+        inMv.setBranchId(targetBranch.getId());
+        inMv.setIngredientId(targetIng.getId());
+        inMv.setIngredientName(targetIng.getName());
+        inMv.setMovementType("TRANSFER");
+        inMv.setDeltaQuantity(req.quantity());
+        inMv.setUnit(targetIng.getUnit());
+        inMv.setReferenceId(sourceBranch.getCode());
+        inMv.setReason("From " + sourceBranch.getName() + ": " + note);
+        inMv.setRecordedBy(actor.email());
+        movementRepo.save(inMv);
+
+        auditService.record(actor, actor.tenantId(), sourceBranch.getId(), "STOCK_TRANSFERRED", "Ingredient", sourceIng.getId(),
+                sourceIng.getName() + " " + req.quantity() + " " + sourceIng.getUnit() + " -> " + targetBranch.getCode(), null, targetBranch.getName());
+        outboxService.recordAndBroadcast(actor.tenantId(), sourceBranch.getId(), "INGREDIENT", sourceIng.getId(), 1, "InventoryUpdated", "orders", Map.of("id", sourceIng.getId()));
+        outboxService.recordAndBroadcast(actor.tenantId(), targetBranch.getId(), "INGREDIENT", targetIng.getId(), 1, "InventoryUpdated", "orders", Map.of("id", targetIng.getId()));
+
+        return Map.of("source", sourceIng, "target", targetIng, "transferredQuantity", req.quantity());
     }
 
     public record StockAdjustRequest(String ingredientId, String movementType, double deltaQuantity, String reason) {}
@@ -237,6 +329,26 @@ public class InventoryProcurementService {
         return supplierRepo.save(req);
     }
 
+    public Supplier updateSupplier(TenantPrincipal actor, String supplierId, Supplier req) {
+        Supplier existing = supplierRepo.findByIdAndTenantId(supplierId, actor.tenantId())
+                .orElseThrow(() -> ApiException.notFound("SUPPLIER_NOT_FOUND", "Supplier not found."));
+        if (req.getName() != null) {
+            if (req.getName().isBlank()) {
+                throw ApiException.badRequest("SUPPLIER_NAME_REQUIRED", "Supplier name cannot be blank.");
+            }
+            existing.setName(req.getName().trim());
+        }
+        if (req.getContactName() != null) existing.setContactName(req.getContactName().trim());
+        if (req.getPhone() != null) existing.setPhone(req.getPhone().trim());
+        if (req.getEmail() != null) existing.setEmail(req.getEmail().trim());
+        if (req.getCategories() != null) existing.setCategories(req.getCategories());
+        existing.touch();
+        Supplier saved = supplierRepo.save(existing);
+        auditService.record(actor, actor.tenantId(), null, "SUPPLIER_UPDATED", "Supplier", supplierId,
+                "Updated supplier profile", null, saved.getName());
+        return saved;
+    }
+
     public List<PurchaseOrder> listPurchaseOrders(TenantPrincipal actor, String branchId) {
         if (branchId == null || branchId.isBlank()) {
             return poRepo.findByTenantIdOrderByCreatedAtDesc(actor.tenantId());
@@ -273,6 +385,21 @@ public class InventoryProcurementService {
         po.setApprovedBy(actor.email());
         po.touch();
         return poRepo.save(po);
+    }
+
+    public PurchaseOrder cancelPurchaseOrder(TenantPrincipal actor, String poId) {
+        PurchaseOrder po = poRepo.findByIdAndTenantId(poId, actor.tenantId())
+                .orElseThrow(() -> ApiException.notFound("PO_NOT_FOUND", "Purchase order not found."));
+        if ("RECEIVED".equals(po.getStatus())) {
+            throw ApiException.conflict("PO_ALREADY_RECEIVED", "Cannot cancel a purchase order after goods have been received.");
+        }
+        String prev = po.getStatus();
+        po.setStatus("CANCELLED");
+        po.touch();
+        PurchaseOrder saved = poRepo.save(po);
+        auditService.record(actor, actor.tenantId(), saved.getBranchId(), "PO_CANCELLED", "PurchaseOrder", poId,
+                saved.getPoNumber(), prev, "CANCELLED");
+        return saved;
     }
 
     public PurchaseOrder receiveGoods(TenantPrincipal actor, String poId) {
@@ -359,6 +486,9 @@ public class InventoryProcurementService {
     }
 
     public List<ApprovalRequest> listApprovals(TenantPrincipal actor, String branchId) {
+        if (branchId == null || branchId.isBlank()) {
+            return approvalRepo.findByTenantIdOrderByCreatedAtDesc(actor.tenantId());
+        }
         return approvalRepo.findByTenantIdAndBranchIdOrderByCreatedAtDesc(actor.tenantId(), branchId);
     }
 

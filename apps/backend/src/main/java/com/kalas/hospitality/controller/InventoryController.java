@@ -60,6 +60,12 @@ public class InventoryController {
         return ApiResponse.ok(inventoryService.adjustStock(actor, bId, req));
     }
 
+    @PostMapping("/inventory/transfers")
+    public ApiResponse<Map<String, Object>> transferStock(@RequestBody InventoryProcurementService.StockTransferRequest req) {
+        TenantPrincipal actor = guard.requireTenantPermission("inventory.manage");
+        return ApiResponse.ok(inventoryService.transferStock(actor, req));
+    }
+
     @GetMapping("/inventory/movements")
     public ApiResponse<List<StockMovement>> movements(
             @RequestParam(required = false) String branchId,
@@ -99,6 +105,12 @@ public class InventoryController {
         return ApiResponse.ok(inventoryService.createSupplier(actor, supplier));
     }
 
+    @PatchMapping("/suppliers/{supplierId}")
+    public ApiResponse<Supplier> updateSupplier(@PathVariable String supplierId, @RequestBody Supplier supplier) {
+        TenantPrincipal actor = guard.requireTenantPermission("inventory.manage");
+        return ApiResponse.ok(inventoryService.updateSupplier(actor, supplierId, supplier));
+    }
+
     @GetMapping("/purchases")
     public ApiResponse<List<PurchaseOrder>> purchaseOrders(
             @RequestParam(required = false) String branchId,
@@ -125,6 +137,12 @@ public class InventoryController {
     public ApiResponse<PurchaseOrder> receivePo(@PathVariable String poId) {
         TenantPrincipal actor = guard.requireAnyTenantPermission("inventory.manage");
         return ApiResponse.ok(inventoryService.receiveGoods(actor, poId));
+    }
+
+    @PostMapping("/purchases/{poId}/cancel")
+    public ApiResponse<PurchaseOrder> cancelPo(@PathVariable String poId) {
+        TenantPrincipal actor = guard.requireTenantPermission("purchases.approve");
+        return ApiResponse.ok(inventoryService.cancelPurchaseOrder(actor, poId));
     }
 
     @GetMapping("/expenses")

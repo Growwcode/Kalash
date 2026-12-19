@@ -198,6 +198,9 @@ public class MenuTableService {
     }
 
     public List<FloorSection> listSections(String tenantId, String branchId) {
+        if (branchId == null || branchId.isBlank()) {
+            return sectionRepo.findByTenantId(tenantId);
+        }
         return sectionRepo.findByTenantIdAndBranchId(tenantId, branchId);
     }
 
@@ -220,7 +223,63 @@ public class MenuTableService {
         return saved;
     }
 
+    public FloorSection updateSection(TenantPrincipal actor, String sectionId, String name) {
+        FloorSection sec = sectionRepo.findByIdAndTenantId(sectionId, actor.tenantId())
+                .orElseThrow(() -> ApiException.notFound("AREA_NOT_FOUND", "Dining area not found."));
+        if (name == null || name.isBlank()) {
+            throw ApiException.badRequest("AREA_NAME_REQUIRED", "Area name is required.");
+        }
+        String trimmed = name.trim();
+        boolean duplicate = sectionRepo.findByTenantIdAndBranchId(actor.tenantId(), sec.getBranchId()).stream()
+                .anyMatch(s -> !s.getId().equals(sectionId) && s.getName() != null && s.getName().trim().equalsIgnoreCase(trimmed));
+        if (duplicate) {
+            throw ApiException.badRequest("AREA_ALREADY_EXISTS", "An area named '" + trimmed + "' already exists in this branch.");
+        }
+        String oldName = sec.getName();
+        sec.setName(trimmed);
+        sec.touch();
+        FloorSection saved = sectionRepo.save(sec);
+        for (DiningTable t : tableRepo.findByTenantIdAndBranchIdOrderByTableNumberAsc(actor.tenantId(), sec.getBranchId())) {
+            if (sectionId.equals(t.getSectionId())) {
+                t.setSectionName(trimmed);
+                t.touch();
+                tableRepo.save(t);
+            }
+        }
+        auditService.record(actor, actor.tenantId(), sec.getBranchId(), "AREA_UPDATED", "FloorSection", sectionId,
+                "Renamed dining area", oldName, trimmed);
+        broadcastTenantUpdate(actor.tenantId(), sec.getBranchId(), "FLOOR_SECTION", sectionId, "TableUpdated");
+        return saved;
+    }
+
+    public Map<String, Object> deleteSection(TenantPrincipal actor, String sectionId) {
+        FloorSection sec = sectionRepo.findByIdAndTenantId(sectionId, actor.tenantId())
+                .orElseThrow(() -> ApiException.notFound("AREA_NOT_FOUND", "Dining area not found."));
+        boolean hasTables = tableRepo.findByTenantIdAndBranchIdOrderByTableNumberAsc(actor.tenantId(), sec.getBranchId()).stream()
+                .anyMatch(t -> sectionId.equals(t.getSectionId()));
+        if (hasTables) {
+            throw ApiException.conflict("AREA_NOT_EMPTY", "Move or delete all tables in '" + sec.getName() + "' before deleting this area.");
+        }
+        sectionRepo.delete(sec);
+        auditService.record(actor, actor.tenantId(), sec.getBranchId(), "AREA_DELETED", "FloorSection", sectionId,
+                "Deleted dining area", sec.getName(), null);
+        broadcastTenantUpdate(actor.tenantId(), sec.getBranchId(), "FLOOR_SECTION", sectionId, "TableUpdated");
+        return Map.of("deleted", true, "id", sectionId);
+    }
+
     public List<DiningTable> listTables(String tenantId, String branchId) {
+        if (branchId == null || branchId.isBlank()) {
+            List<DiningTable> all = tableRepo.findByTenantIdOrderByTableNumberAsc(tenantId);
+            Map<String, List<DiningTable>> byBranch = new LinkedHashMap<>();
+            for (DiningTable t : all) {
+                byBranch.computeIfAbsent(t.getBranchId(), k -> new ArrayList<>()).add(t);
+            }
+            List<DiningTable> hydrated = new ArrayList<>(all.size());
+            for (Map.Entry<String, List<DiningTable>> entry : byBranch.entrySet()) {
+                hydrated.addAll(tableSeatService.hydrateTablesWithReservations(tenantId, entry.getKey(), entry.getValue(), null));
+            }
+            return hydrated;
+        }
         List<DiningTable> tables = tableRepo.findByTenantIdAndBranchIdOrderByTableNumberAsc(tenantId, branchId);
         return tableSeatService.hydrateTablesWithReservations(tenantId, branchId, tables, null);
     }
@@ -256,6 +315,73 @@ public class MenuTableService {
         DiningTable saved = tableRepo.save(req);
         broadcastTenantUpdate(actor.tenantId(), branchId, "TABLE", saved.getId(), "TableUpdated");
         return saved;
+    }
+
+    public DiningTable updateTable(
+            TenantPrincipal actor,
+            String tableId,
+            String tableNumber,
+            Integer capacity,
+            String sectionId,
+            String status) {
+        DiningTable table = tableRepo.findByIdAndTenantId(tableId, actor.tenantId())
+                .orElseThrow(() -> ApiException.notFound("TABLE_NOT_FOUND", "Table not found."));
+        String targetSectionId = (sectionId != null && !sectionId.isBlank()) ? sectionId : table.getSectionId();
+        FloorSection sec = sectionRepo.findByIdAndTenantId(targetSectionId, actor.tenantId())
+                .orElseThrow(() -> ApiException.badRequest("AREA_NOT_FOUND", "Selected area does not exist."));
+        if (!Objects.equals(sec.getBranchId(), table.getBranchId())) {
+            throw ApiException.badRequest("AREA_BRANCH_MISMATCH", "Selected area belongs to a different branch.");
+        }
+        String nextNumber = (tableNumber != null && !tableNumber.isBlank()) ? tableNumber.trim() : table.getTableNumber();
+        boolean dup = tableRepo.findByTenantIdAndBranchIdOrderByTableNumberAsc(actor.tenantId(), table.getBranchId()).stream()
+                .anyMatch(t -> !t.getId().equals(tableId)
+                        && Objects.equals(t.getSectionId(), sec.getId())
+                        && t.getTableNumber() != null
+                        && t.getTableNumber().trim().equalsIgnoreCase(nextNumber));
+        if (dup) {
+            throw ApiException.badRequest("TABLE_ALREADY_EXISTS", "Table '" + nextNumber + "' already exists in " + sec.getName() + ".");
+        }
+        if (capacity != null) {
+            if (capacity < 1) {
+                throw ApiException.badRequest("INVALID_CAPACITY", "Number of chairs must be at least 1.");
+            }
+            table.setCapacity(capacity);
+        }
+        if (status != null && !status.isBlank()) {
+            if (table.getActiveOrderId() != null && !table.getActiveOrderId().isBlank() && "AVAILABLE".equals(status)) {
+                throw ApiException.conflict("TABLE_HAS_ACTIVE_ORDER", "Close or settle the active order before marking this table available.");
+            }
+            table.setStatus(status);
+            if ("AVAILABLE".equals(status)) {
+                table.setOccupiedSince(null);
+                table.setGuestCount(null);
+            }
+        }
+        table.setTableNumber(nextNumber);
+        table.setSectionId(sec.getId());
+        table.setSectionName(sec.getName());
+        table.touch();
+        DiningTable saved = tableRepo.save(table);
+        auditService.record(actor, actor.tenantId(), table.getBranchId(), "TABLE_UPDATED", "DiningTable", tableId,
+                "Updated table details", null, saved.getTableNumber() + " (" + saved.getCapacity() + " chairs)");
+        broadcastTenantUpdate(actor.tenantId(), table.getBranchId(), "TABLE", tableId, "TableUpdated");
+        return saved;
+    }
+
+    public Map<String, Object> deleteTable(TenantPrincipal actor, String tableId) {
+        DiningTable table = tableRepo.findByIdAndTenantId(tableId, actor.tenantId())
+                .orElseThrow(() -> ApiException.notFound("TABLE_NOT_FOUND", "Table not found."));
+        if ((table.getActiveOrderId() != null && !table.getActiveOrderId().isBlank())
+                || "OCCUPIED".equals(table.getStatus())
+                || "BILL_REQUESTED".equals(table.getStatus())) {
+            throw ApiException.conflict("TABLE_IN_USE", "Cannot delete a table with guests or an active order.");
+        }
+        tableSeatService.cancelAllConfirmedReservationsForTable(actor.tenantId(), table);
+        tableRepo.delete(table);
+        auditService.record(actor, actor.tenantId(), table.getBranchId(), "TABLE_DELETED", "DiningTable", tableId,
+                "Deleted table", table.getTableNumber(), null);
+        broadcastTenantUpdate(actor.tenantId(), table.getBranchId(), "TABLE", tableId, "TableUpdated");
+        return Map.of("deleted", true, "id", tableId);
     }
 
     public DiningTable assignTable(

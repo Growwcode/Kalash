@@ -1,15 +1,26 @@
 import { useMemo, useState } from 'react';
-import { BookOpen, Download, Edit3, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, BookOpen, Download, Edit3, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { EmptyState, Modal, PageHeader, StatCard, StatusBadge } from '../core/ui';
+import { InventoryWarehouse3DScene } from '../components/Enterprise3DScenes';
 import type { KalasApiClient } from '../core/api';
 import { formatMoneyMinor } from '../core/permissions';
-import type { IngredientDto, MenuItemDto, RecipeDto, StockMovementDto } from '../core/contracts';
+import type { BranchDto, IngredientDto, MenuItemDto, RecipeDto, StockMovementDto } from '../core/contracts';
+
+function expiryStatus(expiryDate?: string): { label: string; color: string } | null {
+  if (!expiryDate) return null;
+  const days = Math.ceil((new Date(`${expiryDate}T23:59:59`).getTime() - Date.now()) / (24 * 60 * 60 * 1000));
+  if (Number.isNaN(days)) return null;
+  if (days < 0) return { label: `Expired (${expiryDate})`, color: '#d92b2b' };
+  if (days <= 7) return { label: `Exp in ${days}d (${expiryDate})`, color: '#d97706' };
+  return { label: expiryDate, color: 'var(--text-muted)' };
+}
 
 type InventoryTab = 'stock' | 'recipes' | 'movements';
 
 export function InventoryPage({
   api,
   activeBranchId,
+  branches = [],
   ingredients,
   movements,
   recipes,
@@ -19,6 +30,7 @@ export function InventoryPage({
 }: {
   api: KalasApiClient;
   activeBranchId: string;
+  branches?: BranchDto[];
   ingredients: IngredientDto[];
   movements: StockMovementDto[];
   recipes: RecipeDto[];
@@ -38,12 +50,30 @@ export function InventoryPage({
     currentQuantity: '10',
     reorderThreshold: '3',
     unitCostRupees: '150',
+    batchCode: '',
+    expiryDate: '',
   });
   const [savingAdd, setSavingAdd] = useState(false);
 
   const [editTarget, setEditTarget] = useState<IngredientDto | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', unit: 'kg', reorderThreshold: '3', unitCostRupees: '150' });
+  const [editForm, setEditForm] = useState({
+    name: '',
+    unit: 'kg',
+    reorderThreshold: '3',
+    unitCostRupees: '150',
+    batchCode: '',
+    expiryDate: '',
+  });
   const [savingEdit, setSavingEdit] = useState(false);
+
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
+  const [transferForm, setTransferForm] = useState({
+    ingredientId: '',
+    targetBranchId: '',
+    quantity: '2',
+    notes: '',
+  });
+  const [transferring, setTransferring] = useState(false);
 
   const [adjustTarget, setAdjustTarget] = useState<IngredientDto | null>(null);
   const [adjustForm, setAdjustForm] = useState({
@@ -116,10 +146,12 @@ export function InventoryPage({
         currentQuantity: Math.max(0, Number(newIngredient.currentQuantity) || 0),
         reorderThreshold: Math.max(0, Number(newIngredient.reorderThreshold) || 0),
         unitCostMinor: Math.max(0, Math.round((Number(newIngredient.unitCostRupees) || 0) * 100)),
+        batchCode: newIngredient.batchCode.trim() || null,
+        expiryDate: newIngredient.expiryDate || null,
       });
       pushToast(`Added ingredient "${newIngredient.name.trim()}"`, 'success');
       setAddModalOpen(false);
-      setNewIngredient({ name: '', unit: 'kg', currentQuantity: '10', reorderThreshold: '3', unitCostRupees: '150' });
+      setNewIngredient({ name: '', unit: 'kg', currentQuantity: '10', reorderThreshold: '3', unitCostRupees: '150', batchCode: '', expiryDate: '' });
       await onReload();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Unable to add ingredient', 'error');
@@ -135,6 +167,8 @@ export function InventoryPage({
       unit: ing.unit,
       reorderThreshold: String(ing.reorderThreshold),
       unitCostRupees: ((ing.unitCostMinor || 0) / 100).toFixed(2),
+      batchCode: ing.batchCode || '',
+      expiryDate: ing.expiryDate || '',
     });
   };
 
@@ -148,6 +182,8 @@ export function InventoryPage({
         unit: editForm.unit.trim() || 'kg',
         reorderThreshold: Math.max(0, Number(editForm.reorderThreshold) || 0),
         unitCostMinor: Math.max(0, Math.round((Number(editForm.unitCostRupees) || 0) * 100)),
+        batchCode: editForm.batchCode.trim(),
+        expiryDate: editForm.expiryDate || '',
       });
       pushToast(`Updated "${editForm.name.trim()}"`, 'success');
       setEditTarget(null);
@@ -156,6 +192,48 @@ export function InventoryPage({
       pushToast(err instanceof Error ? err.message : 'Unable to update ingredient', 'error');
     } finally {
       setSavingEdit(false);
+    }
+  };
+
+  const otherBranches = useMemo(
+    () => branches.filter((b) => b.id !== activeBranchId),
+    [branches, activeBranchId]
+  );
+
+  const openTransferModal = () => {
+    const firstIng = ingredients.find((i) => i.branchId === activeBranchId) ?? ingredients[0];
+    setTransferForm({
+      ingredientId: firstIng?.id ?? '',
+      targetBranchId: otherBranches[0]?.id ?? '',
+      quantity: '1',
+      notes: '',
+    });
+    setTransferModalOpen(true);
+  };
+
+  const handleTransferStock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ing = ingredients.find((i) => i.id === transferForm.ingredientId);
+    if (!ing || !transferForm.targetBranchId) {
+      pushToast('Select ingredient and destination branch', 'error');
+      return;
+    }
+    setTransferring(true);
+    try {
+      await api.post('/api/v1/inventory/transfers', {
+        sourceBranchId: ing.branchId || activeBranchId,
+        targetBranchId: transferForm.targetBranchId,
+        ingredientId: ing.id,
+        quantity: Number(transferForm.quantity) || 0,
+        notes: transferForm.notes.trim(),
+      });
+      pushToast(`Transferred ${transferForm.quantity} ${ing.unit} of ${ing.name}`, 'success');
+      setTransferModalOpen(false);
+      await onReload();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Unable to transfer stock', 'error');
+    } finally {
+      setTransferring(false);
     }
   };
 
@@ -288,6 +366,11 @@ export function InventoryPage({
             <button type="button" className="k-btn" onClick={exportCsv}>
               <Download size={15} /> Export CSV
             </button>
+            {otherBranches.length > 0 && (
+              <button type="button" className="k-btn" onClick={openTransferModal} disabled={ingredients.length === 0}>
+                <ArrowRightLeft size={15} /> Transfer Stock
+              </button>
+            )}
             <button type="button" className="k-btn" onClick={() => openRecipeModal()}>
               <BookOpen size={15} /> + Link Recipe
             </button>
@@ -319,6 +402,14 @@ export function InventoryPage({
           tone="success"
         />
       </div>
+
+      <InventoryWarehouse3DScene
+        ingredients={ingredients}
+        recipes={recipes}
+        movements={movements}
+        onAdjustIngredient={openAdjustModal}
+        onSelectRecipe={(r) => openRecipeModal(r)}
+      />
 
       <div className="k-card">
         <div className="k-between" style={{ marginBottom: 14, paddingBottom: 12, borderBottom: '1px solid var(--border)' }}>
@@ -411,9 +502,19 @@ export function InventoryPage({
                   <tbody>
                     {filteredIngredients.map((ing) => {
                       const valMinor = Math.round(Math.max(0, ing.currentQuantity) * Math.max(0, ing.unitCostMinor));
+                      const exp = expiryStatus(ing.expiryDate);
                       return (
                         <tr key={ing.id}>
-                          <td><strong>{ing.name}</strong></td>
+                          <td>
+                            <strong>{ing.name}</strong>
+                            {(ing.batchCode || exp) && (
+                              <div className="k-muted" style={{ fontSize: 11, color: exp?.color }}>
+                                {ing.batchCode ? `Batch ${ing.batchCode}` : ''}
+                                {ing.batchCode && exp ? ' · ' : ''}
+                                {exp ? `Exp: ${exp.label}` : ''}
+                              </div>
+                            )}
+                          </td>
                           <td>{ing.currentQuantity.toFixed(2)} {ing.unit}</td>
                           <td className="k-muted">{ing.reorderThreshold} {ing.unit}</td>
                           <td>{formatMoneyMinor(ing.unitCostMinor, ing.currency)} / {ing.unit}</td>
@@ -639,6 +740,26 @@ export function InventoryPage({
               />
             </div>
           </div>
+          <div className="k-grid k-grid-2">
+            <div className="k-field">
+              <label className="k-label">Batch Code (optional)</label>
+              <input
+                className="k-input"
+                placeholder="e.g. B-DEC-04"
+                value={newIngredient.batchCode}
+                onChange={(e) => setNewIngredient({ ...newIngredient, batchCode: e.target.value })}
+              />
+            </div>
+            <div className="k-field">
+              <label className="k-label">Expiry Date (optional)</label>
+              <input
+                className="k-input"
+                type="date"
+                value={newIngredient.expiryDate}
+                onChange={(e) => setNewIngredient({ ...newIngredient, expiryDate: e.target.value })}
+              />
+            </div>
+          </div>
           <div className="k-row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
             <button type="button" className="k-btn" onClick={() => setAddModalOpen(false)}>Cancel</button>
             <button type="submit" className="k-btn k-btn-primary" disabled={savingAdd}>
@@ -698,6 +819,25 @@ export function InventoryPage({
                 required
                 value={editForm.unitCostRupees}
                 onChange={(e) => setEditForm({ ...editForm, unitCostRupees: e.target.value })}
+              />
+            </div>
+          </div>
+          <div className="k-grid k-grid-2">
+            <div className="k-field">
+              <label className="k-label">Batch Code (optional)</label>
+              <input
+                className="k-input"
+                value={editForm.batchCode}
+                onChange={(e) => setEditForm({ ...editForm, batchCode: e.target.value })}
+              />
+            </div>
+            <div className="k-field">
+              <label className="k-label">Expiry Date (optional)</label>
+              <input
+                className="k-input"
+                type="date"
+                value={editForm.expiryDate}
+                onChange={(e) => setEditForm({ ...editForm, expiryDate: e.target.value })}
               />
             </div>
           </div>
@@ -896,6 +1036,80 @@ export function InventoryPage({
             <button type="button" className="k-btn" onClick={() => setRecipeModalOpen(false)}>Cancel</button>
             <button type="submit" className="k-btn k-btn-primary" disabled={savingRecipe || ingredients.length === 0}>
               {savingRecipe ? 'Saving...' : 'Save Recipe'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={transferModalOpen}
+        title="Inter-Branch Stock Transfer"
+        onClose={() => setTransferModalOpen(false)}
+      >
+        <form onSubmit={handleTransferStock}>
+          <div className="k-help">
+            Deduct raw stock from the source branch and automatically credit the matching ingredient ledger at the receiving outlet.
+          </div>
+          <div className="k-field">
+            <label className="k-label">Ingredient to Transfer</label>
+            <select
+              className="k-select"
+              required
+              value={transferForm.ingredientId}
+              onChange={(e) => setTransferForm({ ...transferForm, ingredientId: e.target.value })}
+            >
+              {ingredients.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.name} ({i.currentQuantity.toFixed(1)} {i.unit} available)
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="k-grid k-grid-2">
+            <div className="k-field">
+              <label className="k-label">Destination Branch</label>
+              <select
+                className="k-select"
+                required
+                value={transferForm.targetBranchId}
+                onChange={(e) => setTransferForm({ ...transferForm, targetBranchId: e.target.value })}
+              >
+                {branches
+                  .filter((b) => {
+                    const sel = ingredients.find((i) => i.id === transferForm.ingredientId);
+                    return b.id !== (sel?.branchId || activeBranchId);
+                  })
+                  .map((b) => (
+                    <option key={b.id} value={b.id}>{b.name} ({b.code})</option>
+                  ))}
+              </select>
+            </div>
+            <div className="k-field">
+              <label className="k-label">Transfer Quantity</label>
+              <input
+                className="k-input"
+                type="number"
+                min="0.01"
+                step="0.01"
+                required
+                value={transferForm.quantity}
+                onChange={(e) => setTransferForm({ ...transferForm, quantity: e.target.value })}
+              />
+            </div>
+          </div>
+          <div className="k-field">
+            <label className="k-label">Transfer Note (optional)</label>
+            <input
+              className="k-input"
+              placeholder="e.g. Evening rush prep stock move"
+              value={transferForm.notes}
+              onChange={(e) => setTransferForm({ ...transferForm, notes: e.target.value })}
+            />
+          </div>
+          <div className="k-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+            <button type="button" className="k-btn" onClick={() => setTransferModalOpen(false)}>Cancel</button>
+            <button type="submit" className="k-btn k-btn-primary" disabled={transferring}>
+              {transferring ? 'Transferring...' : 'Confirm Transfer'}
             </button>
           </div>
         </form>

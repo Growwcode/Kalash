@@ -37,9 +37,13 @@ public class ManagerController {
     }
 
     @GetMapping("/approvals")
-    public ApiResponse<List<ApprovalRequest>> approvals(@RequestParam(required = false) String branchId) {
+    public ApiResponse<List<ApprovalRequest>> approvals(
+            @RequestParam(required = false) String branchId,
+            @RequestParam(required = false, defaultValue = "false") boolean allBranches) {
         TenantPrincipal actor = guard.requireTenantPermission("branch.dashboard.read");
-        String bId = guard.resolveBranchId(actor, branchId);
+        String bId = (allBranches && com.kalas.hospitality.security.PermissionCatalog.HOTEL_ADMIN.equals(actor.role()) && (branchId == null || branchId.isBlank()))
+                ? null
+                : guard.resolveBranchId(actor, branchId);
         return ApiResponse.ok(managerService.listBranchApprovals(actor, bId));
     }
 
@@ -58,9 +62,13 @@ public class ManagerController {
     }
 
     @GetMapping("/feedback")
-    public ApiResponse<List<FeedbackRecord>> branchFeedback(@RequestParam(required = false) String branchId) {
+    public ApiResponse<List<FeedbackRecord>> branchFeedback(
+            @RequestParam(required = false) String branchId,
+            @RequestParam(required = false, defaultValue = "false") boolean allBranches) {
         TenantPrincipal actor = guard.requireTenantPermission("branch.dashboard.read");
-        String bId = guard.resolveBranchId(actor, branchId);
+        String bId = (allBranches && com.kalas.hospitality.security.PermissionCatalog.HOTEL_ADMIN.equals(actor.role()) && (branchId == null || branchId.isBlank()))
+                ? null
+                : guard.resolveBranchId(actor, branchId);
         return ApiResponse.ok(managerService.listBranchIssues(actor, bId));
     }
 

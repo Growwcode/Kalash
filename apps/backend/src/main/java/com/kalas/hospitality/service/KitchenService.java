@@ -36,7 +36,9 @@ public class KitchenService {
     }
 
     public List<KitchenTicket> listTickets(TenantPrincipal actor, String branchId, String station) {
-        List<KitchenTicket> all = ticketRepo.findByTenantIdAndBranchIdOrderByCreatedAtAsc(actor.tenantId(), branchId);
+        List<KitchenTicket> all = (branchId == null || branchId.isBlank())
+                ? ticketRepo.findByTenantIdOrderByCreatedAtAsc(actor.tenantId())
+                : ticketRepo.findByTenantIdAndBranchIdOrderByCreatedAtAsc(actor.tenantId(), branchId);
         if (station == null || station.isBlank() || "ALL".equalsIgnoreCase(station)) {
             return all;
         }

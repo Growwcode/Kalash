@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 
 public interface FloorSectionRepository extends MongoRepository<FloorSection, String> {
+    List<FloorSection> findByTenantId(String tenantId);
     List<FloorSection> findByTenantIdAndBranchId(String tenantId, String branchId);
     Optional<FloorSection> findByIdAndTenantId(String id, String tenantId);
 }

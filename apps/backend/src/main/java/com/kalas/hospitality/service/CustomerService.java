@@ -7,6 +7,8 @@ import com.kalas.hospitality.security.TenantPrincipal;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.*;
 
 @Service
@@ -19,6 +21,7 @@ public class CustomerService {
     private final CustomerProfileRepository customerRepo;
     private final FeedbackRecordRepository feedbackRepo;
     private final DiningTableRepository tableRepo;
+    private final PromoCouponRepository promoCouponRepo;
     private final OrderPricingEngine pricingEngine;
     private final OutboxService outboxService;
     private final TableSeatService tableSeatService;
@@ -32,6 +35,7 @@ public class CustomerService {
             CustomerProfileRepository customerRepo,
             FeedbackRecordRepository feedbackRepo,
             DiningTableRepository tableRepo,
+            PromoCouponRepository promoCouponRepo,
             OrderPricingEngine pricingEngine,
             OutboxService outboxService,
             TableSeatService tableSeatService) {
@@ -43,6 +47,7 @@ public class CustomerService {
         this.customerRepo = customerRepo;
         this.feedbackRepo = feedbackRepo;
         this.tableRepo = tableRepo;
+        this.promoCouponRepo = promoCouponRepo;
         this.pricingEngine = pricingEngine;
         this.outboxService = outboxService;
         this.tableSeatService = tableSeatService;
@@ -229,6 +234,14 @@ public class CustomerService {
         order.setSourceDeviceId("customer-web");
         order = orderRepo.save(order);
 
+        if (req.couponCode() != null && !req.couponCode().isBlank()) {
+            promoCouponRepo.findByTenantIdAndCodeIgnoreCase(req.tenantId(), req.couponCode().trim()).ifPresent(c -> {
+                c.setUsageCount(c.getUsageCount() + 1);
+                c.touch();
+                promoCouponRepo.save(c);
+            });
+        }
+
         if (table != null) {
             tableSeatService.syncTableOccupancy(req.tenantId(), table, false);
         }
@@ -301,6 +314,9 @@ public class CustomerService {
     }
 
     public List<FeedbackRecord> listFeedbackForBranch(String tenantId, String branchId) {
+        if (branchId == null || branchId.isBlank()) {
+            return feedbackRepo.findByTenantIdOrderByCreatedAtDesc(tenantId);
+        }
         return feedbackRepo.findByTenantIdAndBranchIdOrderByCreatedAtDesc(tenantId, branchId);
     }
 
@@ -329,7 +345,7 @@ public class CustomerService {
         }
 
         Order.OrderTotals rawTotals = pricingEngine.calculateTotals(snaps, branch, orderType, 0, 0L);
-        long couponDiscount = pricingEngine.calculateCouponDiscount(rawTotals.getSubtotalMinor(), req.couponCode());
+        long couponDiscount = resolveCouponDiscount(req.tenantId(), rawTotals.getSubtotalMinor(), req.couponCode());
 
         long loyaltyDiscount = 0L;
         if (req.redeemPoints() != null && req.redeemPoints() > 0) {
@@ -344,5 +360,20 @@ public class CustomerService {
         }
 
         return pricingEngine.calculateTotals(snaps, branch, orderType, 0, couponDiscount + loyaltyDiscount);
+    }
+
+    private long resolveCouponDiscount(String tenantId, long subtotalMinor, String couponCode) {
+        if (couponCode == null || couponCode.isBlank()) {
+            return 0L;
+        }
+        String normalized = couponCode.trim().toUpperCase();
+        Optional<PromoCoupon> found = promoCouponRepo.findByTenantIdAndCodeIgnoreCase(tenantId, normalized);
+        if (found.isPresent()) {
+            return found.get().evaluateDiscount(subtotalMinor, LocalDate.now(), LocalTime.now());
+        }
+        if (promoCouponRepo.findByTenantIdOrderByCreatedAtDesc(tenantId).isEmpty()) {
+            return pricingEngine.calculateCouponDiscount(subtotalMinor, normalized);
+        }
+        throw ApiException.badRequest("INVALID_COUPON", "Coupon code is invalid or expired.");
     }
 }

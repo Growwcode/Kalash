@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Check, PackageCheck, Plus, Trash2, Truck } from 'lucide-react';
-import { EmptyState, Modal, PageHeader, StatCard, StatusBadge } from '../core/ui';
+import { Check, Edit3, PackageCheck, Plus, Search, Trash2, Truck, X } from 'lucide-react';
+import { ConfirmModal, EmptyState, Modal, PageHeader, StatCard, StatusBadge } from '../core/ui';
+import { SupplyChainDock3DScene } from '../components/Enterprise3DScenes';
 import type { KalasApiClient } from '../core/api';
 import { formatMoneyMinor } from '../core/permissions';
 import type { IngredientDto, PurchaseOrderDto, SupplierDto } from '../core/contracts';
@@ -22,10 +23,14 @@ export function SuppliersPage({
   onReload: () => Promise<void>;
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'REQUESTED' | 'APPROVED' | 'RECEIVED'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'REQUESTED' | 'APPROVED' | 'RECEIVED' | 'CANCELLED'>('ALL');
+  const [search, setSearch] = useState('');
   const [supplierModalOpen, setSupplierModalOpen] = useState(false);
+  const [editingSupplier, setEditingSupplier] = useState<SupplierDto | null>(null);
   const [poModalOpen, setPoModalOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [cancelTargetPo, setCancelTargetPo] = useState<PurchaseOrderDto | null>(null);
+  const [cancellingPo, setCancellingPo] = useState(false);
 
   const [supForm, setSupForm] = useState({ name: '', contactName: '', phone: '', email: '', categoriesText: 'Dairy, Produce' });
   const [savingSupplier, setSavingSupplier] = useState(false);
@@ -43,10 +48,52 @@ export function SuppliersPage({
     [pos]
   );
 
+  const q = search.trim().toLowerCase();
+
   const filteredPos = useMemo(
-    () => (statusFilter === 'ALL' ? pos : pos.filter((p) => p.status === statusFilter)),
-    [pos, statusFilter]
+    () =>
+      pos.filter((p) => {
+        if (statusFilter !== 'ALL' && p.status !== statusFilter) return false;
+        if (!q) return true;
+        return (
+          p.poNumber.toLowerCase().includes(q) ||
+          (p.supplierName ?? '').toLowerCase().includes(q) ||
+          p.items.some((i) => i.ingredientName.toLowerCase().includes(q))
+        );
+      }),
+    [pos, statusFilter, q]
   );
+
+  const filteredSuppliers = useMemo(
+    () =>
+      suppliers.filter((s) => {
+        if (!q) return true;
+        return (
+          s.name.toLowerCase().includes(q) ||
+          (s.contactName ?? '').toLowerCase().includes(q) ||
+          (s.categories ?? []).some((c) => c.toLowerCase().includes(q))
+        );
+      }),
+    [suppliers, q]
+  );
+
+  const openNewSupplierModal = () => {
+    setEditingSupplier(null);
+    setSupForm({ name: '', contactName: '', phone: '', email: '', categoriesText: 'Dairy, Produce' });
+    setSupplierModalOpen(true);
+  };
+
+  const openEditSupplierModal = (s: SupplierDto) => {
+    setEditingSupplier(s);
+    setSupForm({
+      name: s.name,
+      contactName: s.contactName || '',
+      phone: s.phone || '',
+      email: s.email || '',
+      categoriesText: (s.categories ?? []).join(', '),
+    });
+    setSupplierModalOpen(true);
+  };
 
   const openNewPoModal = () => {
     const firstIng = ingredients[0];
@@ -59,23 +106,28 @@ export function SuppliersPage({
     setPoModalOpen(true);
   };
 
-  const handleAddSupplier = async (e: React.FormEvent) => {
+  const handleSaveSupplier = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingSupplier(true);
+    const payload = {
+      name: supForm.name.trim(),
+      contactName: supForm.contactName.trim(),
+      phone: supForm.phone.trim(),
+      email: supForm.email.trim(),
+      categories: supForm.categoriesText.split(',').map((s) => s.trim()).filter(Boolean),
+    };
     try {
-      await api.post('/api/v1/suppliers', {
-        name: supForm.name.trim(),
-        contactName: supForm.contactName.trim(),
-        phone: supForm.phone.trim(),
-        email: supForm.email.trim(),
-        categories: supForm.categoriesText.split(',').map((s) => s.trim()).filter(Boolean),
-      });
-      pushToast(`Supplier "${supForm.name.trim()}" added`, 'success');
+      if (editingSupplier) {
+        await api.patch(`/api/v1/suppliers/${editingSupplier.id}`, payload);
+        pushToast(`Updated supplier "${payload.name}"`, 'success');
+      } else {
+        await api.post('/api/v1/suppliers', payload);
+        pushToast(`Supplier "${payload.name}" added`, 'success');
+      }
       setSupplierModalOpen(false);
-      setSupForm({ name: '', contactName: '', phone: '', email: '', categoriesText: 'Dairy, Produce' });
       await onReload();
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to add supplier', 'error');
+      pushToast(err instanceof Error ? err.message : 'Unable to save supplier', 'error');
     } finally {
       setSavingSupplier(false);
     }
@@ -119,6 +171,47 @@ export function SuppliersPage({
     }
   };
 
+  const handleCancelPo = async () => {
+    if (!cancelTargetPo) return;
+    setCancellingPo(true);
+    try {
+      await api.post(`/api/v1/purchases/${cancelTargetPo.id}/cancel`);
+      pushToast(`Cancelled ${cancelTargetPo.poNumber}`, 'info');
+      setCancelTargetPo(null);
+      await onReload();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Unable to cancel PO', 'error');
+    } finally {
+      setCancellingPo(false);
+    }
+  };
+
+  const handleApprovePo = async (po: PurchaseOrderDto) => {
+    setBusyId(po.id);
+    try {
+      await api.post(`/api/v1/purchases/${po.id}/approve`);
+      pushToast(`Approved ${po.poNumber}`, 'success');
+      await onReload();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Unable to approve PO', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleReceivePo = async (po: PurchaseOrderDto) => {
+    setBusyId(po.id);
+    try {
+      await api.post(`/api/v1/purchases/${po.id}/receive`);
+      pushToast(`Goods received for ${po.poNumber} (Stock & Expenses updated)`, 'success');
+      await onReload();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Unable to receive PO', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const estimatedPoMinor = poForm.items.reduce(
     (sum, it) => sum + Math.round((Number(it.quantity) || 0) * Math.max(0, (Number(it.unitCostRupees) || 0) * 100)),
     0
@@ -128,10 +221,10 @@ export function SuppliersPage({
     <>
       <PageHeader
         title="Suppliers & Purchase Orders"
-        subtitle="Create purchase orders, approve manager stock requests, and receive goods straight into inventory and accounting."
+        subtitle="Create purchase orders, approve manager stock requests, and receive deliveries directly into stock and accounting."
         actions={
           <>
-            <button type="button" className="k-btn" onClick={() => setSupplierModalOpen(true)}>
+            <button type="button" className="k-btn" onClick={openNewSupplierModal}>
               <Truck size={15} /> + Add Supplier
             </button>
             <button type="button" className="k-btn k-btn-primary" onClick={openNewPoModal}>
@@ -142,10 +235,31 @@ export function SuppliersPage({
       />
 
       <div className="k-grid k-grid-4" style={{ marginBottom: 16 }}>
-        <StatCard label="Pending Approval" value={requestedCount} tone={requestedCount > 0 ? 'warning' : 'neutral'} hint="Manager PO requests" />
-        <StatCard label="Awaiting Delivery" value={approvedCount} tone="info" hint="Approved POs to receive" />
-        <StatCard label="Received PO Spend" value={formatMoneyMinor(receivedSpendMinor)} tone="success" hint="Synced to Inventory & Expenses" />
+        <StatCard label="Pending Approval" value={requestedCount} tone={requestedCount > 0 ? 'warning' : 'neutral'} hint="Manager PO requests" onClick={() => setStatusFilter('REQUESTED')} />
+        <StatCard label="Awaiting Delivery" value={approvedCount} tone="info" hint="Approved POs to receive" onClick={() => setStatusFilter('APPROVED')} />
+        <StatCard label="Received PO Spend" value={formatMoneyMinor(receivedSpendMinor)} tone="success" hint="Synced to Inventory & Expenses" onClick={() => setStatusFilter('RECEIVED')} />
         <StatCard label="Suppliers" value={suppliers.length} hint="Approved vendor directory" />
+      </div>
+
+      <SupplyChainDock3DScene
+        pos={pos}
+        suppliers={suppliers}
+        busyId={busyId}
+        onApprovePo={(po) => void handleApprovePo(po)}
+        onReceivePo={(po) => void handleReceivePo(po)}
+      />
+
+      <div className="k-card" style={{ marginBottom: 14 }}>
+        <div style={{ position: 'relative', maxWidth: 340 }}>
+          <Search size={14} style={{ position: 'absolute', left: 10, top: 11, color: '#6b7280' }} />
+          <input
+            className="k-input"
+            style={{ paddingLeft: 32 }}
+            placeholder="Search PO #, supplier, or ingredient..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
       </div>
 
       <div className="k-grid k-grid-2">
@@ -153,7 +267,7 @@ export function SuppliersPage({
           <div className="k-between" style={{ marginBottom: 12 }}>
             <h3 className="k-card-title" style={{ margin: 0 }}>Purchase Orders ({filteredPos.length})</h3>
             <div className="k-row" style={{ gap: 6 }}>
-              {(['ALL', 'REQUESTED', 'APPROVED', 'RECEIVED'] as const).map((st) => (
+              {(['ALL', 'REQUESTED', 'APPROVED', 'RECEIVED', 'CANCELLED'] as const).map((st) => (
                 <button
                   key={st}
                   type="button"
@@ -171,17 +285,7 @@ export function SuppliersPage({
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {filteredPos.map((po) => (
-                <div
-                  key={po.id}
-                  style={{
-                    padding: 12,
-                    border: '1px solid var(--border)',
-                    borderRadius: 8,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 8,
-                  }}
-                >
+                <div key={po.id} style={{ padding: 12, border: '1px solid var(--border)', borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div className="k-between">
                     <div>
                       <strong className="k-mono">{po.poNumber}</strong> · {po.supplierName}
@@ -207,18 +311,7 @@ export function SuppliersPage({
                         type="button"
                         className="k-btn k-btn-sm k-btn-primary"
                         disabled={busyId === po.id}
-                        onClick={async () => {
-                          setBusyId(po.id);
-                          try {
-                            await api.post(`/api/v1/purchases/${po.id}/approve`);
-                            pushToast(`Approved ${po.poNumber}`, 'success');
-                            await onReload();
-                          } catch (err) {
-                            pushToast(err instanceof Error ? err.message : 'Unable to approve PO', 'error');
-                          } finally {
-                            setBusyId(null);
-                          }
-                        }}
+                        onClick={() => void handleApprovePo(po)}
                       >
                         <Check size={14} /> Approve PO
                       </button>
@@ -228,20 +321,14 @@ export function SuppliersPage({
                         type="button"
                         className="k-btn k-btn-sm k-btn-success"
                         disabled={busyId === po.id}
-                        onClick={async () => {
-                          setBusyId(po.id);
-                          try {
-                            await api.post(`/api/v1/purchases/${po.id}/receive`);
-                            pushToast(`Goods received for ${po.poNumber} (Stock & Expenses updated)`, 'success');
-                            await onReload();
-                          } catch (err) {
-                            pushToast(err instanceof Error ? err.message : 'Unable to receive PO', 'error');
-                          } finally {
-                            setBusyId(null);
-                          }
-                        }}
+                        onClick={() => void handleReceivePo(po)}
                       >
                         <PackageCheck size={14} /> Receive Goods
+                      </button>
+                    )}
+                    {(po.status === 'REQUESTED' || po.status === 'APPROVED') && (
+                      <button type="button" className="k-btn k-btn-sm k-btn-danger" onClick={() => setCancelTargetPo(po)}>
+                        <X size={13} /> Cancel
                       </button>
                     )}
                   </div>
@@ -252,26 +339,29 @@ export function SuppliersPage({
         </div>
 
         <div className="k-card">
-          <h3 className="k-card-title">Approved Suppliers ({suppliers.length})</h3>
-          {suppliers.length === 0 ? (
+          <h3 className="k-card-title">Approved Suppliers ({filteredSuppliers.length})</h3>
+          {filteredSuppliers.length === 0 ? (
             <EmptyState
-              title="No suppliers added"
+              title="No suppliers matching filter"
               description="Add vendors to raise purchase orders and track ingredient costs."
               action={
-                <button type="button" className="k-btn k-btn-primary" onClick={() => setSupplierModalOpen(true)}>
+                <button type="button" className="k-btn k-btn-primary" onClick={openNewSupplierModal}>
                   + Add Supplier
                 </button>
               }
             />
           ) : (
-            suppliers.map((s) => (
+            filteredSuppliers.map((s) => (
               <div key={s.id} style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
                 <div className="k-between">
                   <strong>{s.name}</strong>
-                  <div className="k-row" style={{ gap: 4 }}>
+                  <div className="k-row" style={{ gap: 6 }}>
                     {(s.categories ?? []).map((c) => (
                       <span key={c} className="k-badge k-badge-neutral">{c}</span>
                     ))}
+                    <button type="button" className="k-btn k-btn-sm" onClick={() => openEditSupplierModal(s)}>
+                      <Edit3 size={12} /> Edit
+                    </button>
                   </div>
                 </div>
                 <div className="k-muted" style={{ marginTop: 4 }}>
@@ -283,9 +373,13 @@ export function SuppliersPage({
         </div>
       </div>
 
-      {/* Add Supplier Modal */}
-      <Modal open={supplierModalOpen} title="Add Approved Supplier" onClose={() => setSupplierModalOpen(false)}>
-        <form onSubmit={handleAddSupplier}>
+      {/* Add / Edit Supplier Modal */}
+      <Modal
+        open={supplierModalOpen}
+        title={editingSupplier ? `Edit Supplier — ${editingSupplier.name}` : 'Add Approved Supplier'}
+        onClose={() => setSupplierModalOpen(false)}
+      >
+        <form onSubmit={handleSaveSupplier}>
           <div className="k-field">
             <label className="k-label">Supplier / Company Name</label>
             <input
@@ -300,44 +394,27 @@ export function SuppliersPage({
           <div className="k-grid k-grid-2">
             <div className="k-field">
               <label className="k-label">Contact Person</label>
-              <input
-                className="k-input"
-                value={supForm.contactName}
-                onChange={(e) => setSupForm({ ...supForm, contactName: e.target.value })}
-              />
+              <input className="k-input" value={supForm.contactName} onChange={(e) => setSupForm({ ...supForm, contactName: e.target.value })} />
             </div>
             <div className="k-field">
               <label className="k-label">Phone</label>
-              <input
-                className="k-input"
-                value={supForm.phone}
-                onChange={(e) => setSupForm({ ...supForm, phone: e.target.value })}
-              />
+              <input className="k-input" value={supForm.phone} onChange={(e) => setSupForm({ ...supForm, phone: e.target.value })} />
             </div>
           </div>
           <div className="k-grid k-grid-2">
             <div className="k-field">
               <label className="k-label">Email</label>
-              <input
-                className="k-input"
-                type="email"
-                value={supForm.email}
-                onChange={(e) => setSupForm({ ...supForm, email: e.target.value })}
-              />
+              <input className="k-input" type="email" value={supForm.email} onChange={(e) => setSupForm({ ...supForm, email: e.target.value })} />
             </div>
             <div className="k-field">
               <label className="k-label">Supply Categories (comma separated)</label>
-              <input
-                className="k-input"
-                value={supForm.categoriesText}
-                onChange={(e) => setSupForm({ ...supForm, categoriesText: e.target.value })}
-              />
+              <input className="k-input" value={supForm.categoriesText} onChange={(e) => setSupForm({ ...supForm, categoriesText: e.target.value })} />
             </div>
           </div>
           <div className="k-row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
             <button type="button" className="k-btn" onClick={() => setSupplierModalOpen(false)}>Cancel</button>
             <button type="submit" className="k-btn k-btn-primary" disabled={savingSupplier}>
-              {savingSupplier ? 'Saving...' : 'Save Supplier'}
+              {savingSupplier ? 'Saving...' : editingSupplier ? 'Save Supplier Changes' : 'Save Supplier'}
             </button>
           </div>
         </form>
@@ -353,12 +430,7 @@ export function SuppliersPage({
           <form onSubmit={handleCreatePo}>
             <div className="k-field">
               <label className="k-label">Supplier</label>
-              <select
-                className="k-select"
-                required
-                value={poForm.supplierId}
-                onChange={(e) => setPoForm({ ...poForm, supplierId: e.target.value })}
-              >
+              <select className="k-select" required value={poForm.supplierId} onChange={(e) => setPoForm({ ...poForm, supplierId: e.target.value })}>
                 {suppliers.map((s) => (
                   <option key={s.id} value={s.id}>{s.name}</option>
                 ))}
@@ -458,6 +530,16 @@ export function SuppliersPage({
           </form>
         )}
       </Modal>
+
+      <ConfirmModal
+        open={Boolean(cancelTargetPo)}
+        title={`Cancel Purchase Order ${cancelTargetPo?.poNumber ?? ''}?`}
+        message={`This will cancel ${cancelTargetPo?.poNumber ?? ''} with ${cancelTargetPo?.supplierName ?? 'supplier'}.`}
+        confirmLabel="Cancel PO"
+        busy={cancellingPo}
+        onConfirm={handleCancelPo}
+        onClose={() => setCancelTargetPo(null)}
+      />
     </>
   );
 }

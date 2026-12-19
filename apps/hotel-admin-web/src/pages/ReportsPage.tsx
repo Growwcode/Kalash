@@ -4,7 +4,9 @@ import { EmptyState, PageHeader, StatCard, StatusBadge } from '../core/ui';
 import { formatMoneyMinor } from '../core/permissions';
 import type {
   CashShiftDto,
+  DayCloseRecordDto,
   ExpenseDto,
+  Gstr1SummaryDto,
   IngredientDto,
   InvoiceDto,
   OrderDto,
@@ -12,7 +14,7 @@ import type {
   StockMovementDto,
 } from '../core/contracts';
 
-type ReportTab = 'sales' | 'items' | 'payments' | 'expenses' | 'inventory';
+type ReportTab = 'sales' | 'gst' | 'items' | 'payments' | 'expenses' | 'inventory';
 type DatePreset = 'TODAY' | '7D' | '30D' | 'ALL' | 'CUSTOM';
 
 export function ReportsPage({
@@ -24,6 +26,8 @@ export function ReportsPage({
   ingredients,
   movements,
   cashShifts,
+  gstr1 = null,
+  dayCloses = [],
 }: {
   activeBranchId: string;
   orders: OrderDto[];
@@ -33,6 +37,8 @@ export function ReportsPage({
   ingredients: IngredientDto[];
   movements: StockMovementDto[];
   cashShifts: CashShiftDto[];
+  gstr1?: Gstr1SummaryDto | null;
+  dayCloses?: DayCloseRecordDto[];
 }) {
   const [tab, setTab] = useState<ReportTab>('sales');
   const [preset, setPreset] = useState<DatePreset>('30D');
@@ -160,6 +166,23 @@ export function ReportsPage({
         ].join(',')
       );
       triggerDownload(`kalas-sales-gst-${activeBranchId}.csv`, headers.concat(rows));
+    } else if (tab === 'gst') {
+      const headers = ['GSTIN,LegalName,RatePercent,OrderCount,TaxableINR,CGST_INR,SGST_INR,TotalGST_INR,GrossInclusiveINR'];
+      const slabs = gstr1?.slabs ?? [];
+      const rows = slabs.map((s) =>
+        [
+          gstr1?.gstin || '',
+          `"${(gstr1?.legalName || '').replace(/"/g, '""')}"`,
+          s.ratePercent.toFixed(2),
+          s.orderCount,
+          (s.taxableMinor / 100).toFixed(2),
+          (s.cgstMinor / 100).toFixed(2),
+          (s.sgstMinor / 100).toFixed(2),
+          (s.totalTaxMinor / 100).toFixed(2),
+          (s.grossInclusiveMinor / 100).toFixed(2),
+        ].join(',')
+      );
+      triggerDownload(`kalas-gstr1-${activeBranchId}.csv`, headers.concat(rows));
     } else if (tab === 'items') {
       const headers = ['ItemName,QuantitySold,RevenueINR'];
       const rows = itemSales.map((it) =>
@@ -280,6 +303,9 @@ export function ReportsPage({
         <div className="k-row" style={{ gap: 6, marginBottom: 16, paddingBottom: 12, borderBottom: '1px solid var(--border)' }}>
           <button type="button" className={`k-btn k-btn-sm ${tab === 'sales' ? 'k-btn-primary' : ''}`} onClick={() => setTab('sales')}>
             Sales &amp; GST Tax
+          </button>
+          <button type="button" className={`k-btn k-btn-sm ${tab === 'gst' ? 'k-btn-primary' : ''}`} onClick={() => setTab('gst')}>
+            GSTR-1 &amp; Day Closes ({gstr1?.slabs.length ?? 0})
           </button>
           <button type="button" className={`k-btn k-btn-sm ${tab === 'items' ? 'k-btn-primary' : ''}`} onClick={() => setTab('items')}>
             Item-wise Sales ({itemSales.length})
@@ -427,6 +453,72 @@ export function ReportsPage({
               </table>
             </div>
           )
+        )}
+
+        {tab === 'gst' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div className="k-between">
+              <div>
+                <h3 className="k-card-title" style={{ margin: 0 }}>GSTR-1 Slab Summary ({gstr1?.legalName || 'Hotel Business'})</h3>
+                <div className="k-muted">GSTIN: <span className="k-mono">{gstr1?.gstin || 'Not Set in Settings'}</span> · {gstr1?.orderCount ?? 0} tax-eligible orders</div>
+              </div>
+              <span className="k-badge k-badge-info">Total GST: {formatMoneyMinor(gstr1?.totalTaxMinor ?? 0, gstr1?.currency)}</span>
+            </div>
+
+            {!gstr1 || gstr1.slabs.length === 0 ? (
+              <EmptyState title="No GST slab transactions yet" description="Orders billed under configured GST rates appear grouped by 5%/12%/18% slabs here." />
+            ) : (
+              <div className="k-table-wrap">
+                <table className="k-table">
+                  <thead>
+                    <tr><th>Tax Slab</th><th>Orders</th><th>Taxable Value</th><th>CGST</th><th>SGST</th><th>Total GST</th><th>Invoice Gross</th></tr>
+                  </thead>
+                  <tbody>
+                    {gstr1.slabs.map((s) => (
+                      <tr key={s.rateBps}>
+                        <td><strong>{s.ratePercent.toFixed(2)}% GST</strong></td>
+                        <td>{s.orderCount}</td>
+                        <td>{formatMoneyMinor(s.taxableMinor, gstr1.currency)}</td>
+                        <td>{formatMoneyMinor(s.cgstMinor, gstr1.currency)}</td>
+                        <td>{formatMoneyMinor(s.sgstMinor, gstr1.currency)}</td>
+                        <td><strong>{formatMoneyMinor(s.totalTaxMinor, gstr1.currency)}</strong></td>
+                        <td><strong>{formatMoneyMinor(s.grossInclusiveMinor, gstr1.currency)}</strong></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div>
+              <h3 className="k-card-title">Archived Daily Day Closes (Z-Reports) ({dayCloses.length})</h3>
+              {dayCloses.length === 0 ? (
+                <div className="k-muted">No day closes archived yet. Lock a day end from Accounting → Daily Z-Report.</div>
+              ) : (
+                <div className="k-table-wrap">
+                  <table className="k-table">
+                    <thead>
+                      <tr><th>Business Date</th><th>Net Sales</th><th>Cash</th><th>UPI</th><th>Card</th><th>GST</th><th>Expenses</th><th>Closed By</th></tr>
+                    </thead>
+                    <tbody>
+                      {dayCloses.map((dc) => (
+                        <tr key={dc.id}>
+                          <td className="k-mono"><strong>{dc.businessDate}</strong></td>
+                          <td>{formatMoneyMinor(dc.netSalesMinor)}</td>
+                          <td>{formatMoneyMinor(dc.cashCollectedMinor)}</td>
+                          <td>{formatMoneyMinor(dc.upiCollectedMinor)}</td>
+                          <td>{formatMoneyMinor(dc.cardCollectedMinor)}</td>
+                          <td>{formatMoneyMinor(dc.taxMinor)}</td>
+                          <td>{formatMoneyMinor(dc.expensesMinor)}</td>
+                          <td className="k-muted">{dc.closedByEmail}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
         )}
 
         {tab === 'inventory' && (

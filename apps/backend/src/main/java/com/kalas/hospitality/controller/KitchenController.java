@@ -24,9 +24,12 @@ public class KitchenController {
     @GetMapping("/tickets")
     public ApiResponse<List<KitchenTicket>> tickets(
             @RequestParam(required = false) String branchId,
+            @RequestParam(required = false, defaultValue = "false") boolean allBranches,
             @RequestParam(required = false) String station) {
         TenantPrincipal actor = guard.requireAnyTenantPermission("kitchen.tickets.read_station", "kitchen.read", "orders.read_kitchen_status");
-        String bId = guard.resolveBranchId(actor, branchId);
+        String bId = (allBranches && com.kalas.hospitality.security.PermissionCatalog.HOTEL_ADMIN.equals(actor.role()) && (branchId == null || branchId.isBlank()))
+                ? null
+                : guard.resolveBranchId(actor, branchId);
         return ApiResponse.ok(kitchenService.listTickets(actor, bId, station));
     }
 

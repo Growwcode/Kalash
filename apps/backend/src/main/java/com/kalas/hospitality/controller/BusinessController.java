@@ -82,14 +82,14 @@ public class BusinessController {
         return ApiResponse.ok(businessService.inviteStaff(actor, req));
     }
 
-    public record UpdateStaffBody(String status, Boolean onDuty, Integer maxDiscountPercent, String role, List<String> branchIds) {}
+    public record UpdateStaffBody(String status, Boolean onDuty, Integer maxDiscountPercent, Long maxRefundMinor, String role, List<String> branchIds) {}
     public record ResetStaffPasswordBody(String newPassword) {}
     public record DutyBody(boolean onDuty) {}
 
     @PatchMapping("/staff/{membershipId}")
     public ApiResponse<Map<String, Object>> updateStaff(@PathVariable String membershipId, @RequestBody UpdateStaffBody body) {
         TenantPrincipal actor = guard.requireTenantPermission("staff.manage");
-        businessService.updateStaffMembership(actor, membershipId, body.status(), body.onDuty(), body.maxDiscountPercent(), body.role(), body.branchIds());
+        businessService.updateStaffMembership(actor, membershipId, body.status(), body.onDuty(), body.maxDiscountPercent(), body.maxRefundMinor(), body.role(), body.branchIds());
         return ApiResponse.ok(Map.of("updated", true));
     }
 
@@ -148,9 +148,13 @@ public class BusinessController {
     }
 
     @GetMapping("/tables/sections")
-    public ApiResponse<List<FloorSection>> sections(@RequestParam(required = false) String branchId) {
+    public ApiResponse<List<FloorSection>> sections(
+            @RequestParam(required = false) String branchId,
+            @RequestParam(required = false, defaultValue = "false") boolean allBranches) {
         TenantPrincipal actor = guard.requireAnyTenantPermission("tables.read_assigned", "tables.manage", "tables.assign");
-        String bId = guard.resolveBranchId(actor, branchId);
+        String bId = (allBranches && com.kalas.hospitality.security.PermissionCatalog.HOTEL_ADMIN.equals(actor.role()) && (branchId == null || branchId.isBlank()))
+                ? null
+                : guard.resolveBranchId(actor, branchId);
         return ApiResponse.ok(menuTableService.listSections(actor.tenantId(), bId));
     }
 
@@ -161,10 +165,28 @@ public class BusinessController {
         return ApiResponse.ok(menuTableService.createSection(actor, bId, sec));
     }
 
+    public record UpdateSectionBody(String name) {}
+
+    @PatchMapping("/tables/sections/{sectionId}")
+    public ApiResponse<FloorSection> updateSection(@PathVariable String sectionId, @RequestBody UpdateSectionBody body) {
+        TenantPrincipal actor = guard.requireTenantPermission("tables.manage");
+        return ApiResponse.ok(menuTableService.updateSection(actor, sectionId, body != null ? body.name() : null));
+    }
+
+    @DeleteMapping("/tables/sections/{sectionId}")
+    public ApiResponse<Map<String, Object>> deleteSection(@PathVariable String sectionId) {
+        TenantPrincipal actor = guard.requireTenantPermission("tables.manage");
+        return ApiResponse.ok(menuTableService.deleteSection(actor, sectionId));
+    }
+
     @GetMapping("/tables")
-    public ApiResponse<List<DiningTable>> tables(@RequestParam(required = false) String branchId) {
+    public ApiResponse<List<DiningTable>> tables(
+            @RequestParam(required = false) String branchId,
+            @RequestParam(required = false, defaultValue = "false") boolean allBranches) {
         TenantPrincipal actor = guard.requireAnyTenantPermission("tables.read_assigned", "tables.manage", "tables.assign");
-        String bId = guard.resolveBranchId(actor, branchId);
+        String bId = (allBranches && com.kalas.hospitality.security.PermissionCatalog.HOTEL_ADMIN.equals(actor.role()) && (branchId == null || branchId.isBlank()))
+                ? null
+                : guard.resolveBranchId(actor, branchId);
         return ApiResponse.ok(menuTableService.listTables(actor.tenantId(), bId));
     }
 
@@ -173,6 +195,27 @@ public class BusinessController {
         TenantPrincipal actor = guard.requireTenantPermission("tables.manage");
         String bId = guard.resolveBranchId(actor, branchId);
         return ApiResponse.ok(menuTableService.createTable(actor, bId, table));
+    }
+
+    public record UpdateTableBody(String tableNumber, Integer capacity, String sectionId, String status) {}
+
+    @PatchMapping("/tables/{tableId}")
+    public ApiResponse<DiningTable> updateTable(@PathVariable String tableId, @RequestBody UpdateTableBody body) {
+        TenantPrincipal actor = guard.requireTenantPermission("tables.manage");
+        return ApiResponse.ok(menuTableService.updateTable(
+                actor,
+                tableId,
+                body != null ? body.tableNumber() : null,
+                body != null ? body.capacity() : null,
+                body != null ? body.sectionId() : null,
+                body != null ? body.status() : null
+        ));
+    }
+
+    @DeleteMapping("/tables/{tableId}")
+    public ApiResponse<Map<String, Object>> deleteTable(@PathVariable String tableId) {
+        TenantPrincipal actor = guard.requireTenantPermission("tables.manage");
+        return ApiResponse.ok(menuTableService.deleteTable(actor, tableId));
     }
 
     public record AssignTableBody(
@@ -232,5 +275,103 @@ public class BusinessController {
         TenantPrincipal actor = guard.requireTenantPermission("orders.read_branch");
         String resolved = branchId != null && !branchId.isBlank() ? guard.resolveBranchId(actor, branchId) : null;
         return ApiResponse.ok(businessService.listAuditLogs(actor.tenantId(), resolved));
+    }
+
+    @GetMapping("/business/coupons")
+    public ApiResponse<List<PromoCoupon>> listCoupons() {
+        TenantPrincipal actor = guard.requireAnyTenantPermission("crm.manage", "orders.read_branch");
+        return ApiResponse.ok(businessService.listCoupons(actor.tenantId()));
+    }
+
+    @PostMapping("/business/coupons")
+    public ApiResponse<PromoCoupon> createCoupon(@RequestBody PromoCoupon body) {
+        TenantPrincipal actor = guard.requireTenantPermission("crm.manage");
+        return ApiResponse.ok(businessService.saveCoupon(actor, null, body));
+    }
+
+    @PatchMapping("/business/coupons/{couponId}")
+    public ApiResponse<PromoCoupon> updateCoupon(@PathVariable String couponId, @RequestBody PromoCoupon body) {
+        TenantPrincipal actor = guard.requireTenantPermission("crm.manage");
+        return ApiResponse.ok(businessService.saveCoupon(actor, couponId, body));
+    }
+
+    @DeleteMapping("/business/coupons/{couponId}")
+    public ApiResponse<Map<String, Object>> deleteCoupon(@PathVariable String couponId) {
+        TenantPrincipal actor = guard.requireTenantPermission("crm.manage");
+        return ApiResponse.ok(businessService.deleteCoupon(actor, couponId));
+    }
+
+    @GetMapping("/business/campaigns")
+    public ApiResponse<List<CampaignRecord>> listCampaigns() {
+        TenantPrincipal actor = guard.requireTenantPermission("crm.manage");
+        return ApiResponse.ok(businessService.listCampaigns(actor.tenantId()));
+    }
+
+    @PostMapping("/business/campaigns")
+    public ApiResponse<CampaignRecord> launchCampaign(@RequestBody CampaignRecord body) {
+        TenantPrincipal actor = guard.requireTenantPermission("crm.manage");
+        return ApiResponse.ok(businessService.launchCampaign(actor, body));
+    }
+
+    @GetMapping("/staff/shifts")
+    public ApiResponse<List<StaffShiftLog>> listStaffShifts(@RequestParam(required = false) String branchId) {
+        TenantPrincipal actor = guard.requireAnyTenantPermission("shifts.manage", "staff.manage", "staff.read_branch");
+        String resolved = branchId != null && !branchId.isBlank() ? guard.resolveBranchId(actor, branchId) : null;
+        return ApiResponse.ok(businessService.listStaffShifts(actor.tenantId(), resolved));
+    }
+
+    public record StaffClockBody(String action, String branchId, String shiftLabel, String scheduledStart, String scheduledEnd, String notes) {}
+
+    @PostMapping("/staff/{membershipId}/clock")
+    public ApiResponse<StaffShiftLog> clockStaffShift(@PathVariable String membershipId, @RequestBody StaffClockBody body) {
+        TenantPrincipal actor = guard.requireAnyTenantPermission("shifts.manage", "staff.manage");
+        return ApiResponse.ok(businessService.clockStaffShift(
+                actor,
+                membershipId,
+                body != null ? body.action() : "CLOCK_IN",
+                body != null ? body.branchId() : null,
+                body != null ? body.shiftLabel() : null,
+                body != null ? body.scheduledStart() : null,
+                body != null ? body.scheduledEnd() : null,
+                body != null ? body.notes() : null
+        ));
+    }
+
+    @GetMapping("/reports/z-report")
+    public ApiResponse<Map<String, Object>> zReport(
+            @RequestParam(required = false) String branchId,
+            @RequestParam(required = false) String date) {
+        TenantPrincipal actor = guard.requireAnyTenantPermission("reports.read", "finance.read");
+        String resolved = branchId != null && !branchId.isBlank() ? guard.resolveBranchId(actor, branchId) : null;
+        return ApiResponse.ok(businessService.buildZReport(actor.tenantId(), resolved, date));
+    }
+
+    @GetMapping("/reports/day-closes")
+    public ApiResponse<List<DayCloseRecord>> listDayCloses(@RequestParam(required = false) String branchId) {
+        TenantPrincipal actor = guard.requireAnyTenantPermission("reports.read", "finance.read");
+        String resolved = branchId != null && !branchId.isBlank() ? guard.resolveBranchId(actor, branchId) : null;
+        return ApiResponse.ok(businessService.listDayCloses(actor.tenantId(), resolved));
+    }
+
+    public record DayCloseBody(String date, String notes) {}
+
+    @PostMapping("/reports/z-report/close")
+    public ApiResponse<DayCloseRecord> closeDayZReport(
+            @RequestParam(required = false) String branchId,
+            @RequestBody(required = false) DayCloseBody body) {
+        TenantPrincipal actor = guard.requireAnyTenantPermission("reports.read", "finance.read");
+        String resolved = branchId != null && !branchId.isBlank() ? guard.resolveBranchId(actor, branchId) : null;
+        return ApiResponse.ok(businessService.closeDayZReport(
+                actor, resolved, body != null ? body.date() : null, body != null ? body.notes() : null));
+    }
+
+    @GetMapping("/reports/gstr1")
+    public ApiResponse<Map<String, Object>> gstr1(
+            @RequestParam(required = false) String branchId,
+            @RequestParam(required = false) String fromDate,
+            @RequestParam(required = false) String toDate) {
+        TenantPrincipal actor = guard.requireAnyTenantPermission("reports.read", "finance.read");
+        String resolved = branchId != null && !branchId.isBlank() ? guard.resolveBranchId(actor, branchId) : null;
+        return ApiResponse.ok(businessService.buildGstr1Summary(actor.tenantId(), resolved, fromDate, toDate));
     }
 }

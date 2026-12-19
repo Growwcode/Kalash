@@ -149,9 +149,13 @@ public class OrderController {
     }
 
     @GetMapping("/orders")
-    public ApiResponse<List<Order>> allOrders(@RequestParam(required = false) String branchId) {
+    public ApiResponse<List<Order>> allOrders(
+            @RequestParam(required = false) String branchId,
+            @RequestParam(required = false, defaultValue = "false") boolean allBranches) {
         TenantPrincipal actor = guard.requireTenantPermission("orders.read_branch");
-        String bId = guard.resolveBranchId(actor, branchId);
+        String bId = (allBranches && com.kalas.hospitality.security.PermissionCatalog.HOTEL_ADMIN.equals(actor.role()) && (branchId == null || branchId.isBlank()))
+                ? null
+                : guard.resolveBranchId(actor, branchId);
         return ApiResponse.ok(orderService.listOrders(actor, bId, false, null));
     }
 

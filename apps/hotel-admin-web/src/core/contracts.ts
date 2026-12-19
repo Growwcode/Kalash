@@ -215,6 +215,23 @@ export interface AuditLogDto {
   createdAt: string;
 }
 
+export interface PrinterRouteConfigDto {
+  stationCode: string;
+  printerName: string;
+  printerIp: string;
+  paperWidth: '80mm' | '58mm' | string;
+  autoPrint: boolean;
+  enabled: boolean;
+}
+
+export interface AggregatorConfigDto {
+  swiggyEnabled: boolean;
+  zomatoEnabled: boolean;
+  ondcEnabled: boolean;
+  aggregatorMarkupPercent: number;
+  autoAcceptOrders: boolean;
+}
+
 export interface HotelSettingsDto {
   id: string;
   tenantId: string;
@@ -230,6 +247,8 @@ export interface HotelSettingsDto {
   invoicePrefix: string;
   maxManagerDiscountPercent: number;
   maxManagerRefundMinor: number;
+  printerRoutes?: PrinterRouteConfigDto[];
+  aggregators?: AggregatorConfigDto;
 }
 
 export interface BranchDto {
@@ -583,6 +602,8 @@ export interface IngredientDto {
   unitCostMinor: number;
   currency: string;
   lowStock: boolean;
+  batchCode?: string;
+  expiryDate?: string;
 }
 
 export interface SupplierDto {
@@ -734,5 +755,165 @@ export interface OfflineQueuedCommand<TPayload = unknown> {
   attempts: number;
   status: 'QUEUED' | 'SYNCING' | 'FAILED';
   lastError?: string;
+}
+
+export interface KitchenStationDto {
+  id: string;
+  tenantId: string;
+  branchId: string;
+  code: string;
+  name: string;
+  targetPrepMinutes: number;
+  active: boolean;
+}
+
+export interface SyncEventDto {
+  id: string;
+  eventId: string;
+  commandId?: string;
+  branchId?: string;
+  deviceId?: string;
+  aggregateType: string;
+  aggregateId: string;
+  aggregateVersion: number;
+  eventType: string;
+  acceptedAtEdge?: string;
+  ingestedAtCloud: string;
+}
+
+export interface WaiterCallDto {
+  id: string;
+  tenantId: string;
+  branchId: string;
+  tableId: string;
+  tableNumber: string;
+  note?: string;
+  status: 'OPEN' | 'ACKNOWLEDGED';
+  createdAt: string;
+  acknowledgedBy?: string;
+  acknowledgedAt?: string;
+}
+
+export interface PromoCouponDto {
+  id: string;
+  tenantId: string;
+  code: string;
+  title: string;
+  description: string;
+  discountType: 'PERCENT' | 'FLAT';
+  percentOff: number;
+  flatOffMinor: number;
+  minOrderMinor: number;
+  maxDiscountMinor: number;
+  validFrom?: string;
+  validUntil?: string;
+  happyHourOnly: boolean;
+  happyHourStart?: string;
+  happyHourEnd?: string;
+  active: boolean;
+  usageCount: number;
+}
+
+export interface CampaignRecordDto {
+  id: string;
+  tenantId: string;
+  title: string;
+  channel: 'WHATSAPP' | 'SMS' | 'EMAIL' | string;
+  targetTier: string;
+  couponCode?: string;
+  message: string;
+  recipientCount: number;
+  sentByEmail: string;
+  sentAt: string;
+}
+
+export interface StaffShiftLogDto {
+  id: string;
+  tenantId: string;
+  branchId?: string;
+  membershipId: string;
+  staffName: string;
+  staffRole: string;
+  shiftLabel: string;
+  scheduledStart: string;
+  scheduledEnd: string;
+  clockInAt: string;
+  clockOutAt?: string | null;
+  durationMinutes: number;
+  status: 'CLOCKED_IN' | 'CLOCKED_OUT';
+  notes?: string;
+}
+
+export interface DayCloseRecordDto {
+  id: string;
+  tenantId: string;
+  branchId?: string | null;
+  businessDate: string;
+  grossSalesMinor: number;
+  discountsMinor: number;
+  netSalesMinor: number;
+  taxMinor: number;
+  serviceChargeMinor: number;
+  cashCollectedMinor: number;
+  upiCollectedMinor: number;
+  cardCollectedMinor: number;
+  otherCollectedMinor: number;
+  totalCollectedMinor: number;
+  refundsMinor: number;
+  expensesMinor: number;
+  varianceMinor: number;
+  ordersCount: number;
+  cancelledCount: number;
+  invoicesCount: number;
+  closedByEmail: string;
+  closedAt: string;
+  notes?: string;
+}
+
+export interface ZReportDto {
+  businessDate: string;
+  branchId?: string | null;
+  grossSalesMinor: number;
+  discountsMinor: number;
+  netSalesMinor: number;
+  taxMinor: number;
+  cgstMinor: number;
+  sgstMinor: number;
+  serviceChargeMinor: number;
+  cashCollectedMinor: number;
+  upiCollectedMinor: number;
+  cardCollectedMinor: number;
+  otherCollectedMinor: number;
+  totalCollectedMinor: number;
+  refundsMinor: number;
+  expensesMinor: number;
+  varianceMinor: number;
+  ordersCount: number;
+  cancelledCount: number;
+  invoicesCount: number;
+  currency: string;
+}
+
+export interface Gstr1SlabDto {
+  rateBps: number;
+  ratePercent: number;
+  orderCount: number;
+  taxableMinor: number;
+  cgstMinor: number;
+  sgstMinor: number;
+  totalTaxMinor: number;
+  grossInclusiveMinor: number;
+}
+
+export interface Gstr1SummaryDto {
+  gstin: string;
+  legalName: string;
+  orderCount: number;
+  totalTaxableMinor: number;
+  totalCgstMinor: number;
+  totalSgstMinor: number;
+  totalTaxMinor: number;
+  slabs: Gstr1SlabDto[];
+  currency: string;
 }
 
