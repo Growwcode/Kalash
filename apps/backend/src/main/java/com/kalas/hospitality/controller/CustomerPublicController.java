@@ -1,6 +1,7 @@
 package com.kalas.hospitality.controller;
 
 import com.kalas.hospitality.common.ApiResponse;
+import com.kalas.hospitality.config.CustomerPanelProperties;
 import com.kalas.hospitality.domain.CustomerProfile;
 import com.kalas.hospitality.domain.DiningTable;
 import com.kalas.hospitality.domain.FeedbackRecord;
@@ -11,6 +12,7 @@ import com.kalas.hospitality.security.TenantPrincipal;
 import com.kalas.hospitality.service.CustomerService;
 import com.kalas.hospitality.service.IdempotencyService;
 import com.kalas.hospitality.service.WaiterCallService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
@@ -25,16 +27,36 @@ public class CustomerPublicController {
     private final WaiterCallService waiterCallService;
     private final IdempotencyService idempotencyService;
     private final TenantAccessGuard guard;
+    private final CustomerPanelProperties customerPanelProperties;
+    private final String backendEnv;
 
     public CustomerPublicController(
             CustomerService customerService,
             WaiterCallService waiterCallService,
             IdempotencyService idempotencyService,
-            TenantAccessGuard guard) {
+            TenantAccessGuard guard,
+            CustomerPanelProperties customerPanelProperties,
+            @Value("${app.env:development}") String backendEnv) {
         this.customerService = customerService;
         this.waiterCallService = waiterCallService;
         this.idempotencyService = idempotencyService;
         this.guard = guard;
+        this.customerPanelProperties = customerPanelProperties;
+        this.backendEnv = backendEnv;
+    }
+
+    @GetMapping("/public/panel-config/customer")
+    public ApiResponse<Map<String, Object>> customerPanelConfig() {
+        return ApiResponse.ok(Map.of(
+                "panelId", customerPanelProperties.getPanelId(),
+                "panelName", customerPanelProperties.getPanelName(),
+                "wsUrl", customerPanelProperties.getWsUrl() != null ? customerPanelProperties.getWsUrl() : "",
+                "allowedRoles", customerPanelProperties.getAllowedRolesList(),
+                "tokenStorage", customerPanelProperties.getTokenStorage(),
+                "idleTimeoutMinutes", customerPanelProperties.getIdleTimeoutMinutes(),
+                "panelSalt", customerPanelProperties.getPanelSalt(),
+                "enableDemoLogin", customerPanelProperties.isDemoLoginEnabled(backendEnv)
+        ));
     }
 
     @GetMapping("/public/restaurants")

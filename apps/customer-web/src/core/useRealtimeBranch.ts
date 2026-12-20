@@ -12,12 +12,13 @@ export interface RealtimeMessage {
 
 export function useRealtimeBranch(options: {
   baseUrl?: string;
+  wsUrl?: string;
   accessToken: string | null;
   branchId: string | null;
   topics: ('orders' | 'kitchen')[];
   onEvent: (msg: RealtimeMessage) => void;
 }) {
-  const { baseUrl, accessToken, branchId, topics, onEvent } = options;
+  const { baseUrl, wsUrl: configuredWsUrl, accessToken, branchId, topics, onEvent } = options;
   const [connected, setConnected] = useState(false);
   const onEventRef = useRef(onEvent);
   onEventRef.current = onEvent;
@@ -28,7 +29,7 @@ export function useRealtimeBranch(options: {
       return;
     }
 
-    const envWs = (import.meta.env.VITE_WS_URL as string | undefined)?.trim();
+    const envWs = configuredWsUrl?.trim();
     let wsUrl: string;
     if (envWs) {
       wsUrl = envWs;

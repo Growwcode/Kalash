@@ -13,13 +13,15 @@ export function LoginView({
   panelTitle,
   panelDescription,
   demoAccounts = [],
+  enableDemoLogin,
 }: {
   panelTitle: string;
   panelDescription: string;
   demoAccounts?: DemoAccountPreset[];
+  enableDemoLogin?: boolean;
 }) {
-  const { login } = useAuth();
-  const showDemos = (import.meta.env.VITE_ENABLE_DEMO_LOGIN as string | undefined) !== 'false';
+  const { login, enableDemoLogin: contextDemoLogin } = useAuth();
+  const showDemos = enableDemoLogin ?? contextDemoLogin;
   const visibleDemos = showDemos ? demoAccounts : [];
 
   const [email, setEmail] = useState(visibleDemos[0]?.email ?? '');

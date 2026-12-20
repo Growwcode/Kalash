@@ -15,6 +15,8 @@ interface AuthContextValue {
   nodeMode: NodeTargetMode;
   setNodeMode: (mode: NodeTargetMode) => void;
   accessToken: string | null;
+  wsUrl: string;
+  enableDemoLogin: boolean;
   login: (email: string, password: string, preferredRole?: string) => Promise<UserProfileDto>;
   registerCustomer: (input: {
     fullName: string;
@@ -36,9 +38,11 @@ export interface AuthProviderProps {
   defaultNodeMode?: NodeTargetMode;
   cloudUrl?: string;
   edgeUrl?: string;
+  wsUrl?: string;
   tokenStorageKind?: TokenStorageKind;
   idleTimeoutMinutes?: number;
   panelSalt?: string;
+  enableDemoLogin?: boolean;
   children: React.ReactNode;
 }
 
@@ -48,9 +52,11 @@ export function AuthProvider({
   defaultNodeMode = 'CLOUD',
   cloudUrl = '',
   edgeUrl = 'http://localhost:8081',
+  wsUrl = '',
   tokenStorageKind = 'sessionStorage',
   idleTimeoutMinutes = 30,
   panelSalt = appId,
+  enableDemoLogin = true,
   children,
 }: AuthProviderProps) {
   const storagePrefix = `kalas:${appId}:${panelSalt.slice(0, 8)}`;
@@ -219,6 +225,8 @@ export function AuthProvider({
         nodeMode,
         setNodeMode,
         accessToken,
+        wsUrl,
+        enableDemoLogin,
         login,
         registerCustomer,
         logout,
