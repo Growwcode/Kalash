@@ -141,6 +141,7 @@ button, input, select, textarea { font-family: inherit; }
 .k-banner-warning { background: var(--warning-soft); color: #92400e; border: 1px solid #fcd34d; }
 .k-banner-danger { background: var(--danger-soft); color: #991b1b; border: 1px solid #fca5a5; }
 .k-banner-info { background: var(--info-soft); color: #1e40af; border: 1px solid #93c5fd; }
+.k-banner-success { background: var(--success-soft); color: #065f46; border: 1px solid #6ee7b7; }
 
 .k-modal-backdrop {
   position: fixed; inset: 0; background: rgba(15, 23, 42, 0.52); display: flex;

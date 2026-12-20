@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Clock, Download, Plus, Search, Shield } from 'lucide-react';
+import { BriefcaseBusiness, Calculator, Clock, Copy, Download, Eye, EyeOff, Flame, Plus, RefreshCw, Search, Shield, UtensilsCrossed } from 'lucide-react';
 import { ConfirmModal, EmptyState, Modal, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
 import { StaffDutyFloor3DScene } from '../components/Enterprise3DScenes';
 import type { KalasApiClient } from '../../../core/api';
@@ -7,12 +7,28 @@ import { formatMoneyMinor } from '../../../core/permissions';
 import type { BranchDto, HotelSettingsDto, StaffMemberDto, StaffShiftLogDto } from '../../../core/contracts';
 
 const ROLE_OPTIONS = [
-  { value: 'CASHIER', label: 'Cashier (POS Billing)' },
-  { value: 'HOTEL_MANAGER', label: 'Branch Manager' },
-  { value: 'WAITER', label: 'Waiter (Table Service)' },
-  { value: 'KITCHEN_STAFF', label: 'Kitchen Staff (KDS)' },
-  { value: 'HOTEL_ADMIN', label: 'Hotel Admin (Co-Owner)' },
+  { value: 'CASHIER', label: 'Cashier (POS Billing)', panelPath: '/cashier', defaultDisc: 10, defaultRefund: 0 },
+  { value: 'HOTEL_MANAGER', label: 'Branch Manager', panelPath: '/manager', defaultDisc: 20, defaultRefund: 500 },
+  { value: 'WAITER', label: 'Waiter (Table Service)', panelPath: 'Waiter App', defaultDisc: 0, defaultRefund: 0 },
+  { value: 'KITCHEN_STAFF', label: 'Kitchen Panel (KDS)', panelPath: '/kitchen', defaultDisc: 0, defaultRefund: 0 },
+  { value: 'HOTEL_ADMIN', label: 'Hotel Admin (Co-Owner)', panelPath: '/hotel-admin', defaultDisc: 100, defaultRefund: 10000 },
 ];
+
+const PANEL_ACCESS_CARDS = [
+  { role: 'HOTEL_MANAGER', title: 'Managers', subtitle: 'Multiple branch managers', path: '/manager', btnLabel: 'Add Manager', icon: BriefcaseBusiness, tone: 'info' as const },
+  { role: 'CASHIER', title: 'Cashiers (POS)', subtitle: 'Multiple billing counters', path: '/cashier', btnLabel: 'Add Cashier', icon: Calculator, tone: 'warning' as const },
+  { role: 'WAITER', title: 'Waiters', subtitle: 'Multiple waiter devices', path: 'Waiter App', btnLabel: 'Add Waiter', icon: UtensilsCrossed, tone: 'success' as const },
+  { role: 'KITCHEN_STAFF', title: 'Kitchen Panels', subtitle: 'Multiple KDS screens', path: '/kitchen', btnLabel: 'Add Kitchen', icon: Flame, tone: 'danger' as const },
+];
+
+function generateStaffPassword(length = 10): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789@#';
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return out;
+}
 
 export function StaffManagementPage({
   api,
@@ -41,6 +57,15 @@ export function StaffManagementPage({
 
   const [staffModal, setStaffModal] = useState(false);
   const [savingNew, setSavingNew] = useState(false);
+  const [showNewPass, setShowNewPass] = useState(false);
+  const [createdLogin, setCreatedLogin] = useState<{
+    fullName: string;
+    roleLabel: string;
+    panelPath: string;
+    email: string;
+    password: string;
+    branchNames: string;
+  } | null>(null);
   const [newStaff, setNewStaff] = useState<{
     fullName: string;
     email: string;
@@ -93,6 +118,32 @@ export function StaffManagementPage({
   const activeCount = useMemo(() => staff.filter((s) => s.status === 'ACTIVE').length, [staff]);
   const onDutyCount = useMemo(() => staff.filter((s) => s.onDuty && s.status === 'ACTIVE').length, [staff]);
 
+  const activeCountByRole = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const s of staff) {
+      if (s.status === 'ACTIVE') {
+        map.set(s.role, (map.get(s.role) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [staff]);
+
+  const openCreateModalForRole = (role: string) => {
+    const meta = ROLE_OPTIONS.find((r) => r.value === role) ?? ROLE_OPTIONS[0];
+    setShowNewPass(false);
+    setNewStaff({
+      fullName: '',
+      email: '',
+      phone: '',
+      role: meta.value,
+      password: '',
+      branchIds: activeBranchId ? [activeBranchId] : (branches[0] ? [branches[0].id] : []),
+      maxDiscountPercent: meta.defaultDisc,
+      maxRefundRupees: meta.defaultRefund,
+    });
+    setStaffModal(true);
+  };
+
   const openEditStaff = (s: StaffMemberDto) => {
     setEditingStaff(s);
     setEditStaffForm({
@@ -106,27 +157,43 @@ export function StaffManagementPage({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    const rawPassword = newStaff.password.trim();
+    if (rawPassword.length < 6) {
+      pushToast('Password is required and must be at least 6 characters', 'error');
+      return;
+    }
+    const targetBranches = newStaff.branchIds.length > 0
+      ? newStaff.branchIds
+      : (activeBranchId ? [activeBranchId] : []);
+    if (targetBranches.length === 0) {
+      pushToast('Please select at least one branch for this login', 'error');
+      return;
+    }
     setSavingNew(true);
     try {
-      const targetBranches = newStaff.branchIds.length > 0
-        ? newStaff.branchIds
-        : (activeBranchId ? [activeBranchId] : []);
       await api.post('/api/v1/staff/invitations', {
         fullName: newStaff.fullName.trim(),
-        email: newStaff.email.trim(),
+        email: newStaff.email.trim().toLowerCase(),
         phone: newStaff.phone.trim(),
         role: newStaff.role,
-        password: newStaff.password,
+        password: rawPassword,
         branchIds: targetBranches,
         maxDiscountPercent: Math.max(0, Number(newStaff.maxDiscountPercent) || 0),
         maxRefundMinor: Math.max(0, Math.round((Number(newStaff.maxRefundRupees) || 0) * 100)),
       });
-      pushToast(
-        newStaff.password.trim()
-          ? `${newStaff.role.replace(/_/g, ' ')} added with your custom password`
-          : `${newStaff.role.replace(/_/g, ' ')} added (default password: Password123!)`,
-        'success'
-      );
+      const roleMeta = ROLE_OPTIONS.find((r) => r.value === newStaff.role);
+      const branchNames = targetBranches
+        .map((bid) => branches.find((b) => b.id === bid)?.name ?? bid)
+        .join(', ');
+      setCreatedLogin({
+        fullName: newStaff.fullName.trim(),
+        roleLabel: roleMeta?.label ?? newStaff.role.replace(/_/g, ' '),
+        panelPath: roleMeta?.panelPath ?? '/',
+        email: newStaff.email.trim().toLowerCase(),
+        password: rawPassword,
+        branchNames,
+      });
+      pushToast(`${roleMeta?.label ?? newStaff.role.replace(/_/g, ' ')} login created`, 'success');
       setStaffModal(false);
       await onReload();
     } catch (err) {
@@ -230,30 +297,47 @@ export function StaffManagementPage({
   return (
     <>
       <PageHeader
-        title="Staff, Roles & Shift Duty"
-        subtitle="Create staff logins, assign branches, set discount/refund limits in ₹/%, and control shift duty."
+        title="Staff, Panel Logins & Shift Duty"
+        subtitle="Create multiple Manager, Cashier, Waiter & Kitchen Panel logins. No panel can be accessed unless you create an active account here."
         actions={
           <button
             type="button"
             className="k-btn k-btn-primary"
-            onClick={() => {
-              setNewStaff({
-                fullName: '',
-                email: '',
-                phone: '',
-                role: 'CASHIER',
-                password: '',
-                branchIds: activeBranchId ? [activeBranchId] : [],
-                maxDiscountPercent: 10,
-                maxRefundRupees: 0,
-              });
-              setStaffModal(true);
-            }}
+            onClick={() => openCreateModalForRole('CASHIER')}
           >
-            <Plus size={15} /> Invite Employee
+            <Plus size={15} /> Create Panel / Staff Login
           </button>
         }
       />
+
+      <div className="k-grid k-grid-4" style={{ marginBottom: 14 }}>
+        {PANEL_ACCESS_CARDS.map((card) => {
+          const Icon = card.icon;
+          const count = activeCountByRole.get(card.role) ?? 0;
+          return (
+            <div key={card.role} className="k-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="k-between" style={{ gap: 8 }}>
+                <div className="k-row" style={{ gap: 8 }}>
+                  <Icon size={17} />
+                  <strong style={{ fontSize: 14 }}>{card.title}</strong>
+                </div>
+                <span className="k-badge k-badge-info">{count} active</span>
+              </div>
+              <div className="k-muted" style={{ fontSize: 12 }}>
+                {card.subtitle} · <span className="k-mono">{card.path}</span>
+              </div>
+              <button
+                type="button"
+                className="k-btn k-btn-sm k-btn-primary"
+                style={{ width: '100%' }}
+                onClick={() => openCreateModalForRole(card.role)}
+              >
+                <Plus size={13} /> {card.btnLabel}
+              </button>
+            </div>
+          );
+        })}
+      </div>
 
       <div className="k-grid k-grid-3" style={{ marginBottom: 16 }}>
         <StatCard label="Total Team Members" value={staff.length} hint="Across selected scope" />
@@ -456,32 +540,77 @@ export function StaffManagementPage({
         </div>
       )}
 
-      <Modal open={staffModal} title="Add Hotel Employee Account" onClose={() => setStaffModal(false)}>
+      <Modal open={staffModal} title={`Create ${ROLE_OPTIONS.find((r) => r.value === newStaff.role)?.label ?? 'Panel'} Login`} onClose={() => setStaffModal(false)}>
         <form onSubmit={handleCreate}>
+          <div className="k-banner k-banner-info" style={{ marginBottom: 12, fontSize: 12.5 }}>
+            You can create multiple accounts for each panel (e.g. Cashier 1, Cashier 2, Tandoor Kitchen, Main Kitchen). Without an account created here, login is blocked.
+          </div>
           <div className="k-grid k-grid-2">
             <div className="k-field">
-              <label className="k-label">Full Name</label>
-              <input className="k-input" required value={newStaff.fullName} onChange={(e) => setNewStaff({ ...newStaff, fullName: e.target.value })} />
+              <label className="k-label">Name / Panel Label *</label>
+              <input className="k-input" required placeholder="e.g. Cashier Counter 1 / Main Kitchen" value={newStaff.fullName} onChange={(e) => setNewStaff({ ...newStaff, fullName: e.target.value })} />
             </div>
             <div className="k-field">
-              <label className="k-label">Phone</label>
+              <label className="k-label">Phone (optional)</label>
               <input className="k-input" placeholder="+91..." value={newStaff.phone} onChange={(e) => setNewStaff({ ...newStaff, phone: e.target.value })} />
             </div>
           </div>
           <div className="k-grid k-grid-2">
             <div className="k-field">
-              <label className="k-label">Login Email</label>
-              <input className="k-input" type="email" required value={newStaff.email} onChange={(e) => setNewStaff({ ...newStaff, email: e.target.value })} />
+              <label className="k-label">Login Email *</label>
+              <input className="k-input" type="email" required placeholder="cashier1@yourhotel.com" value={newStaff.email} onChange={(e) => setNewStaff({ ...newStaff, email: e.target.value })} />
             </div>
             <div className="k-field">
-              <label className="k-label">Password (min 6 chars)</label>
-              <input className="k-input" type="password" minLength={6} placeholder="Blank = Password123!" value={newStaff.password} onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })} />
+              <label className="k-label">Password (min 6 chars) *</label>
+              <div className="k-row" style={{ gap: 6 }}>
+                <input
+                  className="k-input"
+                  type={showNewPass ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  placeholder="Set strong password"
+                  value={newStaff.password}
+                  onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })}
+                />
+                <button
+                  type="button"
+                  className="k-btn k-btn-sm"
+                  title={showNewPass ? 'Hide password' : 'Show password'}
+                  onClick={() => setShowNewPass((v) => !v)}
+                >
+                  {showNewPass ? <EyeOff size={14} /> : <Eye size={14} />}
+                </button>
+                <button
+                  type="button"
+                  className="k-btn k-btn-sm"
+                  title="Generate random password"
+                  onClick={() => {
+                    setNewStaff({ ...newStaff, password: generateStaffPassword() });
+                    setShowNewPass(true);
+                  }}
+                >
+                  <RefreshCw size={13} />
+                </button>
+              </div>
             </div>
           </div>
           <div className="k-grid k-grid-3">
             <div className="k-field">
-              <label className="k-label">Role</label>
-              <select className="k-select" value={newStaff.role} onChange={(e) => setNewStaff({ ...newStaff, role: e.target.value })}>
+              <label className="k-label">Panel / Role *</label>
+              <select
+                className="k-select"
+                value={newStaff.role}
+                onChange={(e) => {
+                  const nextRole = e.target.value;
+                  const meta = ROLE_OPTIONS.find((r) => r.value === nextRole);
+                  setNewStaff({
+                    ...newStaff,
+                    role: nextRole,
+                    maxDiscountPercent: meta?.defaultDisc ?? newStaff.maxDiscountPercent,
+                    maxRefundRupees: meta?.defaultRefund ?? newStaff.maxRefundRupees,
+                  });
+                }}
+              >
                 {ROLE_OPTIONS.filter((r) => r.value !== 'HOTEL_ADMIN').map((r) => (
                   <option key={r.value} value={r.value}>{r.label}</option>
                 ))}
@@ -497,8 +626,8 @@ export function StaffManagementPage({
             </div>
           </div>
           <div className="k-field">
-            <label className="k-label">Allowed Branches ({settings?.businessName ?? 'this hotel'})</label>
-            <div className="k-row" style={{ gap: 12 }}>
+            <label className="k-label">Allowed Branches ({settings?.businessName ?? 'this hotel'}) *</label>
+            <div className="k-row" style={{ gap: 12, flexWrap: 'wrap' }}>
               {branches.map((b) => {
                 const checked = newStaff.branchIds.includes(b.id);
                 return (
@@ -522,7 +651,7 @@ export function StaffManagementPage({
           <div className="k-row" style={{ justifyContent: 'flex-end' }}>
             <button type="button" className="k-btn" onClick={() => setStaffModal(false)}>Cancel</button>
             <button type="submit" className="k-btn k-btn-primary" disabled={savingNew}>
-              {savingNew ? 'Creating...' : 'Create Employee Account'}
+              {savingNew ? 'Creating...' : 'Create Login Account'}
             </button>
           </div>
         </form>
@@ -647,6 +776,37 @@ export function StaffManagementPage({
         onConfirm={confirmDeactivateOrReactivate}
         onClose={() => setConfirmToggleTarget(null)}
       />
+
+      <Modal open={Boolean(createdLogin)} title="Login Credentials Created" onClose={() => setCreatedLogin(null)}>
+        {createdLogin && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="k-banner k-banner-success">
+              Share these credentials with your staff member or configure them on the counter / kitchen screen.
+            </div>
+            <div className="k-card" style={{ background: 'var(--surface-muted)', padding: 14, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
+              <div><strong>Name / Label:</strong> {createdLogin.fullName}</div>
+              <div><strong>Panel / Role:</strong> {createdLogin.roleLabel}</div>
+              <div><strong>Login Path:</strong> <span className="k-mono">{createdLogin.panelPath}</span></div>
+              <div><strong>Branches:</strong> {createdLogin.branchNames}</div>
+              <div><strong>Email:</strong> <span className="k-mono">{createdLogin.email}</span></div>
+              <div><strong>Password:</strong> <span className="k-mono">{createdLogin.password}</span></div>
+            </div>
+            <div className="k-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                type="button"
+                className="k-btn"
+                onClick={() => {
+                  const text = `Panel: ${createdLogin.roleLabel} (${createdLogin.panelPath})\nLabel: ${createdLogin.fullName}\nBranches: ${createdLogin.branchNames}\nEmail: ${createdLogin.email}\nPassword: ${createdLogin.password}`;
+                  void navigator.clipboard.writeText(text).then(() => pushToast('Credentials copied', 'success'));
+                }}
+              >
+                <Copy size={14} /> Copy Credentials
+              </button>
+              <button type="button" className="k-btn k-btn-primary" onClick={() => setCreatedLogin(null)}>Done</button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </>
   );
 }

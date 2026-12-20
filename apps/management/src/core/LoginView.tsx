@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BriefcaseBusiness, Building2, Calculator, Check, Flame, ShieldCheck } from 'lucide-react';
+import { BriefcaseBusiness, Building2, Calculator, Flame, ShieldCheck } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from './AuthContext';
 import {
@@ -13,10 +13,10 @@ import {
 export interface DemoAccountPreset extends PanelDemoAccount {}
 
 const PANEL_ICONS: Record<ManagementPanelId, React.ReactNode> = {
-  'hotel-admin': <Building2 size={18} />,
-  manager: <BriefcaseBusiness size={18} />,
-  cashier: <Calculator size={18} />,
-  kitchen: <Flame size={18} />,
+  'hotel-admin': <Building2 size={14} />,
+  manager: <BriefcaseBusiness size={14} />,
+  cashier: <Calculator size={14} />,
+  kitchen: <Flame size={14} />,
 };
 
 export function LoginView({
@@ -120,7 +120,7 @@ export function LoginView({
       />
 
       <motion.div
-        className={`k-login-card${hasPanelSelector ? ' k-login-card-wide' : ''}`}
+        className="k-login-card"
         initial={{ opacity: 0, y: 20, scale: 0.96 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ type: 'spring', damping: 26, stiffness: 300 }}
@@ -141,9 +141,9 @@ export function LoginView({
         </div>
 
         {hasPanelSelector && (
-          <div className="k-panel-picker" role="radiogroup" aria-label="Select panel to sign in">
-            <div className="k-label" style={{ marginBottom: 8 }}>Which panel are you logging into?</div>
-            <div className="k-panel-picker-grid">
+          <div className="k-field" style={{ marginBottom: 14 }}>
+            <div className="k-label" style={{ marginBottom: 6 }}>Panel</div>
+            <div className="k-panel-segmented" role="radiogroup" aria-label="Select panel to sign in">
               {(panels ?? MANAGEMENT_PANELS).map((panel) => {
                 const isSelected = panel.id === selectedPanelId;
                 return (
@@ -152,19 +152,21 @@ export function LoginView({
                     type="button"
                     role="radio"
                     aria-checked={isSelected}
-                    className={`k-panel-option${isSelected ? ' selected' : ''}`}
+                    title={panel.label}
+                    className={`k-panel-seg-btn${isSelected ? ' selected' : ''}`}
                     onClick={() => onSelectPanel?.(panel.id)}
                   >
-                    <div className="k-panel-option-top">
-                      <span className="k-panel-option-icon">{PANEL_ICONS[panel.id]}</span>
-                      {isSelected && (
-                        <span className="k-panel-option-check" aria-hidden="true">
-                          <Check size={12} />
-                        </span>
-                      )}
-                    </div>
-                    <div className="k-panel-option-label">{panel.label}</div>
-                    <div className="k-panel-option-path">{panel.routePrefix}</div>
+                    {isSelected && (
+                      <motion.span
+                        layoutId="k-login-panel-pill"
+                        className="k-panel-seg-pill"
+                        transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                      />
+                    )}
+                    <span className="k-panel-seg-content">
+                      {PANEL_ICONS[panel.id]}
+                      <span>{panel.shortLabel}</span>
+                    </span>
                   </button>
                 );
               })}

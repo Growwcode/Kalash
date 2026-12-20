@@ -156,21 +156,40 @@ public class PlatformService {
             String initialBranchAddress) {}
 
     public Map<String, Object> createTenant(TenantPrincipal actor, CreateTenantRequest req) {
+        if (req.name() == null || req.name().isBlank()) {
+            throw ApiException.badRequest("NAME_REQUIRED", "Business name is required.");
+        }
+        if (req.slug() == null || req.slug().isBlank()) {
+            throw ApiException.badRequest("SLUG_REQUIRED", "Business slug is required.");
+        }
+        if (req.ownerName() == null || req.ownerName().isBlank()) {
+            throw ApiException.badRequest("OWNER_NAME_REQUIRED", "Owner name is required.");
+        }
+        if (req.ownerEmail() == null || req.ownerEmail().isBlank()) {
+            throw ApiException.badRequest("OWNER_EMAIL_REQUIRED", "Owner email is required.");
+        }
+        if (req.ownerPassword() == null || req.ownerPassword().trim().length() < 6) {
+            throw ApiException.badRequest("WEAK_PASSWORD", "Owner password is required and must be at least 6 characters.");
+        }
         String slug = req.slug().trim().toLowerCase().replaceAll("[^a-z0-9-]+", "-");
         if (tenantRepo.findBySlug(slug).isPresent()) {
             throw ApiException.conflict("TENANT_SLUG_EXISTS", "Tenant slug already exists.");
+        }
+        String ownerEmail = req.ownerEmail().trim().toLowerCase();
+        if (userRepo.findByEmailNormalized(ownerEmail).isPresent()) {
+            throw ApiException.conflict("EMAIL_IN_USE", "Owner email is already registered to another account.");
         }
         SubscriptionPlan plan = planRepo.findById(req.planId())
                 .orElseThrow(() -> ApiException.badRequest("PLAN_NOT_FOUND", "Invalid subscription plan."));
 
         Tenant tenant = new Tenant();
-        tenant.setName(req.name());
+        tenant.setName(req.name().trim());
         tenant.setSlug(slug);
         tenant.setCategory(req.category() != null ? req.category() : "RESTAURANT");
         tenant.setRegion(req.region() != null ? req.region() : "IN-SOUTH");
         tenant.setStatus(plan.getTrialDays() > 0 ? "TRIAL" : "ACTIVE");
-        tenant.setOwnerEmail(req.ownerEmail().trim().toLowerCase());
-        tenant.setOwnerName(req.ownerName());
+        tenant.setOwnerEmail(ownerEmail);
+        tenant.setOwnerName(req.ownerName().trim());
         tenant.setPlanId(plan.getId());
         tenant.setBranchCount(1);
         tenant.setDeviceCount(0);
@@ -178,32 +197,26 @@ public class PlatformService {
 
         HotelSettings settings = new HotelSettings();
         settings.setTenantId(tenant.getId());
-        settings.setBusinessName(req.name());
-        settings.setLegalName(req.name() + " Pvt Ltd");
-        settings.setReceiptHeader(req.name());
+        settings.setBusinessName(req.name().trim());
+        settings.setLegalName(req.name().trim() + " Pvt Ltd");
+        settings.setReceiptHeader(req.name().trim());
         settings.setReceiptFooter("Thank you for dining with us!");
         hotelRepo.save(settings);
 
         Branch branch = new Branch();
         branch.setTenantId(tenant.getId());
         branch.setCode(slug.substring(0, Math.min(4, slug.length())).toUpperCase() + "-01");
-        branch.setName(req.initialBranchName() != null && !req.initialBranchName().isBlank() ? req.initialBranchName() : req.name() + " Main");
-        branch.setAddress(req.initialBranchAddress() != null ? req.initialBranchAddress() : "Main Street");
+        branch.setName(req.initialBranchName() != null && !req.initialBranchName().isBlank() ? req.initialBranchName().trim() : req.name().trim() + " Main");
+        branch.setAddress(req.initialBranchAddress() != null && !req.initialBranchAddress().isBlank() ? req.initialBranchAddress().trim() : "Main Street");
         branch.setPhone("+91-90000-00000");
         branch = branchRepo.save(branch);
 
-        String ownerEmail = req.ownerEmail().trim().toLowerCase();
-        UserAccount owner = userRepo.findByEmailNormalized(ownerEmail).orElse(null);
-        if (owner == null) {
-            owner = new UserAccount();
-            owner.setEmailNormalized(ownerEmail);
-            owner.setFullName(req.ownerName());
-            owner.setPasswordHash(passwordEncoder.encode(
-                    req.ownerPassword() != null && !req.ownerPassword().isBlank() ? req.ownerPassword() : "Password123!"
-            ));
-            owner.setPlatformUser(false);
-            owner = userRepo.save(owner);
-        }
+        UserAccount owner = new UserAccount();
+        owner.setEmailNormalized(ownerEmail);
+        owner.setFullName(req.ownerName().trim());
+        owner.setPasswordHash(passwordEncoder.encode(req.ownerPassword().trim()));
+        owner.setPlatformUser(false);
+        owner = userRepo.save(owner);
 
         Membership membership = new Membership();
         membership.setUserId(owner.getId());

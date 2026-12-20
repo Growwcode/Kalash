@@ -278,45 +278,66 @@ public class BusinessService {
             long maxRefundMinor) {}
 
     public Map<String, Object> inviteStaff(TenantPrincipal actor, InviteStaffRequest req) {
+        if (req.fullName() == null || req.fullName().isBlank()) {
+            throw ApiException.badRequest("NAME_REQUIRED", "Full name is required.");
+        }
+        if (req.email() == null || req.email().isBlank()) {
+            throw ApiException.badRequest("EMAIL_REQUIRED", "Login email is required.");
+        }
         String email = req.email().trim().toLowerCase();
-        String rawPassword = (req.password() != null && !req.password().isBlank())
-                ? req.password().trim()
-                : "Password123!";
-        if (rawPassword.length() < 6) {
-            throw ApiException.badRequest("WEAK_PASSWORD", "Password must be at least 6 characters.");
+        String role = req.role() != null ? req.role().trim().toUpperCase() : "";
+        List<String> allowedRoles = List.of(
+                PermissionCatalog.HOTEL_ADMIN,
+                PermissionCatalog.HOTEL_MANAGER,
+                PermissionCatalog.CASHIER,
+                PermissionCatalog.WAITER,
+                PermissionCatalog.KITCHEN_STAFF
+        );
+        if (!allowedRoles.contains(role)) {
+            throw ApiException.badRequest("INVALID_ROLE", "Unsupported staff role: " + req.role());
         }
-        UserAccount user = userRepo.findByEmailNormalized(email).orElse(null);
-        if (user == null) {
-            user = new UserAccount();
-            user.setEmailNormalized(email);
-            user.setFullName(req.fullName());
-            user.setPhone(req.phone());
-            user.setPasswordHash(passwordEncoder.encode(rawPassword));
-            user = userRepo.save(user);
+        if (req.password() == null || req.password().trim().length() < 6) {
+            throw ApiException.badRequest("WEAK_PASSWORD", "Password is required and must be at least 6 characters.");
         }
-        if (membershipRepo.findByUserIdAndTenantId(user.getId(), actor.tenantId()).isPresent()) {
-            throw ApiException.conflict("STAFF_EXISTS", "User already has membership in this tenant.");
-        }
+        String rawPassword = req.password().trim();
+
         List<String> requestedBranches = req.branchIds() != null ? req.branchIds() : List.of();
+        if (requestedBranches.isEmpty()) {
+            throw ApiException.badRequest("BRANCH_REQUIRED", "Assign at least one branch for this account.");
+        }
         for (String bid : requestedBranches) {
             branchRepo.findByIdAndTenantId(bid, actor.tenantId())
                     .orElseThrow(() -> ApiException.forbidden("BRANCH_MISMATCH", "Branch does not belong to this hotel."));
         }
+
+        UserAccount existingUser = userRepo.findByEmailNormalized(email).orElse(null);
+        if (existingUser != null) {
+            if (membershipRepo.findByUserIdAndTenantId(existingUser.getId(), actor.tenantId()).isPresent()) {
+                throw ApiException.conflict("STAFF_EXISTS", "A login with this email already exists in this hotel.");
+            }
+            throw ApiException.conflict("EMAIL_IN_USE", "This email is already registered to another account. Use a unique email for this login.");
+        }
+
+        UserAccount user = new UserAccount();
+        user.setEmailNormalized(email);
+        user.setFullName(req.fullName().trim());
+        user.setPhone(req.phone() != null ? req.phone().trim() : null);
+        user.setPasswordHash(passwordEncoder.encode(rawPassword));
+        user = userRepo.save(user);
+
         Membership m = new Membership();
         m.setUserId(user.getId());
         m.setTenantId(actor.tenantId());
         m.setBranchIds(requestedBranches);
-        if (!requestedBranches.isEmpty()) {
-            m.setDefaultBranchId(requestedBranches.getFirst());
-        }
-        m.setRole(req.role());
-        m.setPermissions(PermissionCatalog.defaultPermissionsForRole(req.role()));
-        m.setMaxDiscountPercent(req.maxDiscountPercent());
-        m.setMaxRefundMinor(req.maxRefundMinor());
+        m.setDefaultBranchId(requestedBranches.getFirst());
+        m.setRole(role);
+        m.setPermissions(PermissionCatalog.defaultPermissionsForRole(role));
+        m.setMaxDiscountPercent(Math.max(0, req.maxDiscountPercent()));
+        m.setMaxRefundMinor(Math.max(0, req.maxRefundMinor()));
         m = membershipRepo.save(m);
 
         auditService.record(actor, actor.tenantId(), m.getDefaultBranchId(), "STAFF_INVITED", "Membership", m.getId(),
-                "Role " + req.role(), null, email);
+                "Role " + role, null, email);
         return Map.of("id", m.getId(), "userId", user.getId(), "email", email, "fullName", user.getFullName(), "role", m.getRole(), "status", m.getStatus(), "branchIds", m.getBranchIds());
     }
 

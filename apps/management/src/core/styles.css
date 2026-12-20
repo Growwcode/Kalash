@@ -154,6 +154,7 @@ button, input, select, textarea { font-family: inherit; }
 .k-banner-warning { background: var(--warning-soft); color: #92400e; border: 1px solid #fcd34d; }
 .k-banner-danger { background: var(--danger-soft); color: #991b1b; border: 1px solid #fca5a5; }
 .k-banner-info { background: var(--info-soft); color: #1e40af; border: 1px solid #93c5fd; }
+.k-banner-success { background: var(--success-soft); color: #065f46; border: 1px solid #6ee7b7; }
 
 .k-modal-backdrop {
   position: fixed; inset: 0; background: rgba(15, 23, 42, 0.52); display: flex;
@@ -1699,83 +1700,55 @@ button, input, select, textarea { font-family: inherit; }
   .k3d-zone-block, .k3d-canister-card, .k3d-staff-token, .k3d-branch-tower { transition: none !important; }
 }
 
-/* Unified Management Login Panel Picker & Panel Switcher */
-.k-login-card-wide {
-  max-width: 520px;
-}
-
-.k-panel-picker {
-  margin-bottom: 16px;
-}
-
-.k-panel-picker-grid {
+/* Unified Management Login Panel Segmented Selector & Panel Switcher */
+.k-panel-segmented {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.k-panel-option {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
-  padding: 10px 11px;
+  padding: 4px;
   border-radius: 10px;
-  border: 1.5px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  cursor: pointer;
-  text-align: left;
-  transition: border-color 0.16s ease, background 0.16s ease, transform 0.12s ease, box-shadow 0.16s ease;
-}
-
-.k-panel-option:hover {
-  border-color: var(--primary);
   background: var(--surface-muted);
+  border: 1px solid var(--border);
 }
 
-.k-panel-option.selected {
-  border-color: var(--primary);
-  background: var(--primary-soft);
-  box-shadow: 0 0 0 3px rgba(217, 43, 43, 0.12);
-}
-
-.k-panel-option-top {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.k-panel-option-icon {
+.k-panel-seg-btn {
+  position: relative;
+  border: none;
+  background: transparent;
   color: var(--text-muted);
-  display: inline-flex;
+  border-radius: 7px;
+  padding: 7px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.16s ease;
+  white-space: nowrap;
 }
 
-.k-panel-option.selected .k-panel-option-icon {
+.k-panel-seg-btn:hover {
+  color: var(--text);
+}
+
+.k-panel-seg-btn.selected {
   color: var(--primary);
 }
 
-.k-panel-option-check {
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--primary);
-  color: #fff;
-  display: grid;
-  place-items: center;
+.k-panel-seg-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), 0 0 0 1px rgba(217, 43, 43, 0.18);
+  z-index: 0;
 }
 
-.k-panel-option-label {
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1.2;
-}
-
-.k-panel-option-path {
-  font-size: 11px;
-  color: var(--text-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+.k-panel-seg-content {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
 }
 
 .k-panel-switcher {
@@ -1792,8 +1765,8 @@ button, input, select, textarea { font-family: inherit; }
   font-weight: 600;
 }
 
-@media (max-width: 520px) {
-  .k-panel-picker-grid {
-    grid-template-columns: 1fr;
+@media (max-width: 440px) {
+  .k-panel-segmented {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
