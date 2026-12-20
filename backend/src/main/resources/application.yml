@@ -9,7 +9,7 @@ spring:
   application:
     name: kalas-backend
   config:
-    import: optional:file:.env[.properties],optional:file:apps/backend/.env[.properties]
+    import: optional:file:.env[.properties],optional:file:backend/.env[.properties]
   data:
     mongodb:
       uri: ${MONGODB_URI}

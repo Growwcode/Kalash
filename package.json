@@ -5,8 +5,8 @@
   "description": "Multi-tenant hospitality web platform (1 unified Spring Boot backend + 4 React web apps including unified Management portal for Hotel Admin, Manager, Cashier POS & Kitchen Display)",
   "packageManager": "pnpm@10.33.0",
   "scripts": {
-    "dev:backend": ".\\mvnw.cmd -f apps\\backend\\pom.xml spring-boot:run",
-    "test:backend": ".\\mvnw.cmd -f apps\\backend\\pom.xml test",
+    "dev:backend": ".\\mvnw.cmd -f backend\\pom.xml spring-boot:run",
+    "test:backend": ".\\mvnw.cmd -f backend\\pom.xml test",
     "dev:super-admin": "pnpm --filter @kalas/super-admin-web dev",
     "dev:management": "pnpm --filter @kalas/management dev",
     "dev:hotel-admin": "pnpm --filter @kalas/management dev",
@@ -15,9 +15,9 @@
     "dev:waiter": "pnpm --filter @kalas/waiter-web dev",
     "dev:kitchen": "pnpm --filter @kalas/management dev",
     "dev:customer": "pnpm --filter @kalas/customer-web dev",
-    "dev:all-web": "pnpm --parallel --filter \"./apps/*-web\" --filter \"./apps/management\" dev",
-    "build:web": "pnpm --filter \"./apps/*-web\" --filter \"./apps/management\" build",
-    "typecheck": "pnpm --filter \"./apps/*-web\" --filter \"./apps/management\" typecheck"
+    "dev:all-web": "pnpm --parallel --filter \"./*-web\" --filter \"./management\" dev",
+    "build:web": "pnpm --filter \"./*-web\" --filter \"./management\" build",
+    "typecheck": "pnpm --filter \"./*-web\" --filter \"./management\" typecheck"
   },
   "devDependencies": {
     "typescript": "^5.7.3"

@@ -1,5 +1,5 @@
 packages:
-  - "apps/super-admin-web"
-  - "apps/management"
-  - "apps/waiter-web"
-  - "apps/customer-web"
+  - "super-admin-web"
+  - "management"
+  - "waiter-web"
+  - "customer-web"

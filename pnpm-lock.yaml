@@ -12,7 +12,7 @@ importers:
         specifier: ^5.7.3
         version: 5.9.3
 
-  apps/customer-web:
+  customer-web:
     dependencies:
       lucide-react:
         specifier: ^0.475.0
@@ -40,7 +40,7 @@ importers:
         specifier: ^6.1.0
         version: 6.4.6(@types/node@26.6.12)
 
-  apps/management:
+  management:
     dependencies:
       '@types/qrcode':
         specifier: ^1.5.6
@@ -77,7 +77,7 @@ importers:
         specifier: ^6.1.0
         version: 6.4.6(@types/node@26.6.12)
 
-  apps/super-admin-web:
+  super-admin-web:
     dependencies:
       lucide-react:
         specifier: ^0.475.0
@@ -105,7 +105,7 @@ importers:
         specifier: ^6.1.0
         version: 6.4.6(@types/node@26.6.12)
 
-  apps/waiter-web:
+  waiter-web:
     dependencies:
       lucide-react:
         specifier: ^0.475.0
