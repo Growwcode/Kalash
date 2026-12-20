@@ -150,9 +150,6 @@ export default function App() {
       <LoginView
         panelTitle="Kalas Waiter Service"
         panelDescription="Table Management, Mobile Ordering & Kitchen Tracking"
-        demoAccounts={[
-          { label: 'Waiter (Arjun Verma)', email: 'waiter@saffron.io', password: 'Password123!' },
-        ]}
       />
     );
   }

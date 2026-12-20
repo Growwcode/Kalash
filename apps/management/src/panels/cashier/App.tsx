@@ -637,9 +637,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       <LoginView
         panelTitle="Kalas POS Terminal"
         panelDescription="PetPooja-Style Fast Billing, Table Management & Payments"
-        demoAccounts={[
-          { label: 'Indiranagar Cashier', email: 'cashier@saffron.io', password: 'Password123!' },
-        ]}
       />
     );
   }

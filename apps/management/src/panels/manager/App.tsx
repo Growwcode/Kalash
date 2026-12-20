@@ -176,9 +176,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       <LoginView
         panelTitle="Kalas Hotel Manager"
         panelDescription="Day-to-Day Branch Operations (/manager)"
-        demoAccounts={[
-          { label: 'Indiranagar Branch Manager', email: 'manager@saffron.io', password: 'Password123!' },
-        ]}
       />
     );
   }

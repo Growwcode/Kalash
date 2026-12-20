@@ -2,30 +2,16 @@ import React, { useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { useAuth } from './AuthContext';
 
-export interface DemoAccountPreset {
-  label: string;
-  email: string;
-  password: string;
-  roleHint?: string;
-}
-
 export function LoginView({
   panelTitle,
   panelDescription,
-  demoAccounts = [],
-  enableDemoLogin,
 }: {
   panelTitle: string;
   panelDescription: string;
-  demoAccounts?: DemoAccountPreset[];
-  enableDemoLogin?: boolean;
 }) {
-  const { login, enableDemoLogin: contextDemoLogin } = useAuth();
-  const showDemos = enableDemoLogin ?? contextDemoLogin;
-  const visibleDemos = showDemos ? demoAccounts : [];
-
-  const [email, setEmail] = useState(visibleDemos[0]?.email ?? '');
-  const [password, setPassword] = useState(visibleDemos[0]?.password ?? '');
+  const { login } = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -35,20 +21,6 @@ export function LoginView({
     setError(null);
     try {
       await login(email.trim(), password);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to sign in');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const quickLogin = async (preset: DemoAccountPreset) => {
-    setEmail(preset.email);
-    setPassword(preset.password);
-    setSubmitting(true);
-    setError(null);
-    try {
-      await login(preset.email, preset.password, preset.roleHint);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in');
     } finally {
@@ -77,13 +49,14 @@ export function LoginView({
 
         <form onSubmit={handleSubmit}>
           <div className="k-field">
-            <label className="k-label" htmlFor="login-email">Work Email</label>
+            <label className="k-label" htmlFor="login-email">Email</label>
             <input
               id="login-email"
               className="k-input"
               type="email"
               required
               autoComplete="email"
+              placeholder="Enter your email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
@@ -96,6 +69,7 @@ export function LoginView({
               type="password"
               required
               autoComplete="current-password"
+              placeholder="Enter your password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
@@ -104,27 +78,6 @@ export function LoginView({
             {submitting ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
-
-        {visibleDemos.length > 0 && (
-          <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-            <div className="k-muted" style={{ marginBottom: 8 }}>Development Quick Sign-In</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {visibleDemos.map((acc) => (
-                <button
-                  key={acc.email}
-                  type="button"
-                  className="k-btn"
-                  style={{ justifyContent: 'space-between', width: '100%' }}
-                  disabled={submitting}
-                  onClick={() => void quickLogin(acc)}
-                >
-                  <span>{acc.label}</span>
-                  <span className="k-mono k-muted">{acc.email}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

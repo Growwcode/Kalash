@@ -76,9 +76,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       <LoginView
         panelTitle="Kalas Kitchen Display (KDS)"
         panelDescription="Real-Time Station Routing, Prep Timers & Bump Screen"
-        demoAccounts={[
-          { label: 'Kitchen Chef (Kabir Singh)', email: 'kitchen@saffron.io', password: 'Password123!' },
-        ]}
       />
     );
   }

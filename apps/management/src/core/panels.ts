@@ -1,12 +1,5 @@
 export type ManagementPanelId = 'hotel-admin' | 'manager' | 'cashier' | 'kitchen';
 
-export interface PanelDemoAccount {
-  label: string;
-  email: string;
-  password: string;
-  roleHint?: string;
-}
-
 export interface ManagementPanelDefinition {
   id: ManagementPanelId;
   label: string;
@@ -17,7 +10,6 @@ export interface ManagementPanelDefinition {
   defaultRoute: string;
   allowedRoles: readonly string[];
   preferredRole: string;
-  demoAccounts: readonly PanelDemoAccount[];
 }
 
 export const MANAGEMENT_PANELS: readonly ManagementPanelDefinition[] = [
@@ -31,20 +23,6 @@ export const MANAGEMENT_PANELS: readonly ManagementPanelDefinition[] = [
     defaultRoute: 'dashboard',
     allowedRoles: ['HOTEL_ADMIN'],
     preferredRole: 'HOTEL_ADMIN',
-    demoAccounts: [
-      {
-        label: 'Saffron Heritage Owner',
-        email: 'owner@saffron.io',
-        password: 'Password123!',
-        roleHint: 'HOTEL_ADMIN',
-      },
-      {
-        label: 'Coastal Spice Owner (Tenant 2)',
-        email: 'owner@coastal.io',
-        password: 'Password123!',
-        roleHint: 'HOTEL_ADMIN',
-      },
-    ],
   },
   {
     id: 'manager',
@@ -56,14 +34,6 @@ export const MANAGEMENT_PANELS: readonly ManagementPanelDefinition[] = [
     defaultRoute: 'dashboard',
     allowedRoles: ['HOTEL_MANAGER', 'HOTEL_ADMIN'],
     preferredRole: 'HOTEL_MANAGER',
-    demoAccounts: [
-      {
-        label: 'Indiranagar Branch Manager',
-        email: 'manager@saffron.io',
-        password: 'Password123!',
-        roleHint: 'HOTEL_MANAGER',
-      },
-    ],
   },
   {
     id: 'cashier',
@@ -75,14 +45,6 @@ export const MANAGEMENT_PANELS: readonly ManagementPanelDefinition[] = [
     defaultRoute: 'tables',
     allowedRoles: ['CASHIER', 'HOTEL_MANAGER', 'HOTEL_ADMIN'],
     preferredRole: 'CASHIER',
-    demoAccounts: [
-      {
-        label: 'Indiranagar Cashier',
-        email: 'cashier@saffron.io',
-        password: 'Password123!',
-        roleHint: 'CASHIER',
-      },
-    ],
   },
   {
     id: 'kitchen',
@@ -94,14 +56,6 @@ export const MANAGEMENT_PANELS: readonly ManagementPanelDefinition[] = [
     defaultRoute: 'queue',
     allowedRoles: ['KITCHEN_STAFF', 'HOTEL_MANAGER', 'HOTEL_ADMIN'],
     preferredRole: 'KITCHEN_STAFF',
-    demoAccounts: [
-      {
-        label: 'Kitchen Chef (Kabir Singh)',
-        email: 'kitchen@saffron.io',
-        password: 'Password123!',
-        roleHint: 'KITCHEN_STAFF',
-      },
-    ],
   },
 ] as const;
 

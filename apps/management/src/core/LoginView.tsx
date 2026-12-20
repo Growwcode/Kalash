@@ -6,11 +6,8 @@ import {
   MANAGEMENT_PANELS,
   type ManagementPanelDefinition,
   type ManagementPanelId,
-  type PanelDemoAccount,
   getPanelById,
 } from './panels';
-
-export interface DemoAccountPreset extends PanelDemoAccount {}
 
 const PANEL_ICONS: Record<ManagementPanelId, React.ReactNode> = {
   'hotel-admin': <Building2 size={14} />,
@@ -22,7 +19,6 @@ const PANEL_ICONS: Record<ManagementPanelId, React.ReactNode> = {
 export function LoginView({
   panelTitle,
   panelDescription,
-  demoAccounts = [],
   panels,
   selectedPanelId,
   onSelectPanel,
@@ -30,31 +26,23 @@ export function LoginView({
 }: {
   panelTitle: string;
   panelDescription: string;
-  demoAccounts?: readonly DemoAccountPreset[];
   panels?: readonly ManagementPanelDefinition[];
   selectedPanelId?: ManagementPanelId;
   onSelectPanel?: (panelId: ManagementPanelId) => void;
   onAuthenticated?: (panelId: ManagementPanelId, activeRole: string) => void;
 }) {
   const { login } = useAuth();
-  const showDemos = (import.meta.env.VITE_ENABLE_DEMO_LOGIN as string | undefined) !== 'false';
   const hasPanelSelector = Boolean(panels && panels.length > 0 && selectedPanelId && onSelectPanel);
   const activePanel = hasPanelSelector ? getPanelById(selectedPanelId!) : null;
-  const effectiveDemos = showDemos ? (activePanel ? activePanel.demoAccounts : demoAccounts) : [];
 
-  const [email, setEmail] = useState(effectiveDemos[0]?.email ?? '');
-  const [password, setPassword] = useState(effectiveDemos[0]?.password ?? '');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!activePanel) return;
     setError(null);
-    if (showDemos && activePanel.demoAccounts.length > 0) {
-      setEmail(activePanel.demoAccounts[0].email);
-      setPassword(activePanel.demoAccounts[0].password);
-    }
-  }, [activePanel?.id, showDemos]);
+  }, [activePanel?.id]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -65,28 +53,6 @@ export function LoginView({
         email.trim(),
         password,
         activePanel?.preferredRole,
-        activePanel?.allowedRoles
-      );
-      if (activePanel && onAuthenticated) {
-        onAuthenticated(activePanel.id, user.activeRole);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to sign in');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const quickLogin = async (preset: DemoAccountPreset) => {
-    setEmail(preset.email);
-    setPassword(preset.password);
-    setSubmitting(true);
-    setError(null);
-    try {
-      const user = await login(
-        preset.email,
-        preset.password,
-        preset.roleHint ?? activePanel?.preferredRole,
         activePanel?.allowedRoles
       );
       if (activePanel && onAuthenticated) {
@@ -199,6 +165,7 @@ export function LoginView({
               type="email"
               required
               autoComplete="email"
+              placeholder="Enter your assigned email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
@@ -211,6 +178,7 @@ export function LoginView({
               type="password"
               required
               autoComplete="current-password"
+              placeholder="Enter your password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
@@ -230,34 +198,6 @@ export function LoginView({
                 : 'Sign In'}
           </motion.button>
         </form>
-
-        {effectiveDemos.length > 0 && (
-          <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-            <div className="k-muted" style={{ marginBottom: 8 }}>
-              {activePanel ? `Quick Sign-In · ${activePanel.label}` : 'Development Quick Sign-In'}
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {effectiveDemos.map((acc, idx) => (
-                <motion.button
-                  key={acc.email}
-                  type="button"
-                  className="k-btn"
-                  style={{ justifyContent: 'space-between', width: '100%' }}
-                  disabled={submitting}
-                  onClick={() => void quickLogin(acc)}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.06 + idx * 0.04, duration: 0.22 }}
-                  whileHover={{ x: 4 }}
-                  whileTap={{ scale: 0.98 }}
-                >
-                  <span>{acc.label}</span>
-                  <span className="k-mono k-muted">{acc.email}</span>
-                </motion.button>
-              ))}
-            </div>
-          </div>
-        )}
       </motion.div>
     </div>
   );

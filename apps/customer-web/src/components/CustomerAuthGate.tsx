@@ -24,7 +24,7 @@ export function CustomerAuthGate({
     fullName: '',
     email: '',
     phone: '',
-    password: 'Password123!',
+    password: '',
     marketingOptIn: true,
   });
 
@@ -59,9 +59,6 @@ export function CustomerAuthGate({
           <LoginView
             panelTitle="Kalas Dining — Customer"
             panelDescription="Browse restaurants, place orders, track fulfillment & earn loyalty points"
-            demoAccounts={[
-              { label: 'Demo Diner (Ananya Iyer)', email: 'customer@saffron.io', password: 'Password123!' },
-            ]}
           />
         ) : (
           <form className="k-login-card" onSubmit={handleRegister}>

@@ -271,10 +271,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       <LoginView
         panelTitle="Kalas Hotel Admin"
         panelDescription="Business Owner Management Console (/owner)"
-        demoAccounts={[
-          { label: 'Saffron Heritage Owner', email: 'owner@saffron.io', password: 'Password123!' },
-          { label: 'Coastal Spice Owner (Tenant 2)', email: 'owner@coastal.io', password: 'Password123!' },
-        ]}
       />
     );
   }
