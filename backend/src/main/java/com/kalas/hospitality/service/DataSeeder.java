@@ -62,6 +62,7 @@ public class DataSeeder implements CommandLineRunner {
     private final AuditLogRepository auditLogRepo;
     private final SyncCursorRepository syncCursorRepo;
     private final PasswordEncoder passwordEncoder;
+    private final ShowcaseDataSeeder showcaseDataSeeder;
 
     public DataSeeder(
             @Value("${app.seed.enabled:true}") boolean seedEnabled,
@@ -99,7 +100,8 @@ public class DataSeeder implements CommandLineRunner {
             StockMovementRepository stockMovementRepo,
             AuditLogRepository auditLogRepo,
             SyncCursorRepository syncCursorRepo,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder,
+            ShowcaseDataSeeder showcaseDataSeeder) {
         this.seedEnabled = seedEnabled;
         this.seedOnlyAndExit = seedOnlyAndExit;
         this.appContext = appContext;
@@ -136,6 +138,7 @@ public class DataSeeder implements CommandLineRunner {
         this.auditLogRepo = auditLogRepo;
         this.syncCursorRepo = syncCursorRepo;
         this.passwordEncoder = passwordEncoder;
+        this.showcaseDataSeeder = showcaseDataSeeder;
     }
 
     private static String id(String key) {
@@ -154,6 +157,7 @@ public class DataSeeder implements CommandLineRunner {
         ensureExtraDemoKots();
         ensureFullOperationalSeed();
         ensureMenuItemImages();
+        showcaseDataSeeder.seedIfNeeded();
         log.info(
                 "DATABASE_SEED_READY tenants={} branches={} users={} menuItems={} orders={} kitchenTickets={} invoices={} payments={} expenses={} stockMovements={} auditLogs={}",
                 tenantRepo.count(), branchRepo.count(), userRepo.count(), menuItemRepo.count(),
