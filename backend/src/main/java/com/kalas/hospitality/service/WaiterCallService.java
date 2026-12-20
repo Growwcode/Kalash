@@ -10,12 +10,18 @@ import com.kalas.hospitality.repository.DiningTableRepository;
 import com.kalas.hospitality.repository.TenantRepository;
 import com.kalas.hospitality.repository.WaiterCallRepository;
 import com.kalas.hospitality.security.TenantPrincipal;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
 
 @Service
 public class WaiterCallService {
@@ -25,6 +31,7 @@ public class WaiterCallService {
     private final DiningTableRepository tableRepo;
     private final TableSeatService tableSeatService;
     private final OutboxService outboxService;
+    private final Executor asyncExecutor;
 
     public WaiterCallService(
             WaiterCallRepository callRepo,
@@ -33,12 +40,25 @@ public class WaiterCallService {
             DiningTableRepository tableRepo,
             TableSeatService tableSeatService,
             OutboxService outboxService) {
+        this(callRepo, tenantRepo, branchRepo, tableRepo, tableSeatService, outboxService, null);
+    }
+
+    @Autowired
+    public WaiterCallService(
+            WaiterCallRepository callRepo,
+            TenantRepository tenantRepo,
+            BranchRepository branchRepo,
+            DiningTableRepository tableRepo,
+            TableSeatService tableSeatService,
+            OutboxService outboxService,
+            @Qualifier("posAsyncExecutor") Executor asyncExecutor) {
         this.callRepo = callRepo;
         this.tenantRepo = tenantRepo;
         this.branchRepo = branchRepo;
         this.tableRepo = tableRepo;
         this.tableSeatService = tableSeatService;
         this.outboxService = outboxService;
+        this.asyncExecutor = asyncExecutor;
     }
 
     public record CreateWaiterCallRequest(
@@ -55,21 +75,51 @@ public class WaiterCallService {
         if (req.tenantId() == null || req.tenantId().isBlank() || req.branchId() == null || req.branchId().isBlank()) {
             throw ApiException.badRequest("TENANT_BRANCH_REQUIRED", "Restaurant and branch are required.");
         }
-        Tenant tenant = tenantRepo.findById(req.tenantId())
-                .orElseThrow(() -> ApiException.notFound("TENANT_NOT_FOUND", "Restaurant not found."));
+
+        boolean hasTableId = req.tableId() != null && !req.tableId().isBlank();
+        Tenant tenant;
+        Branch branch;
+        Optional<DiningTable> tableOpt;
+
+        if (asyncExecutor != null) {
+            CompletableFuture<Optional<Tenant>> tenantFuture =
+                    CompletableFuture.supplyAsync(() -> tenantRepo.findById(req.tenantId()), asyncExecutor);
+            CompletableFuture<Optional<Branch>> branchFuture =
+                    CompletableFuture.supplyAsync(() -> branchRepo.findByIdAndTenantId(req.branchId(), req.tenantId()), asyncExecutor);
+            CompletableFuture<Optional<DiningTable>> tableFuture = hasTableId
+                    ? CompletableFuture.supplyAsync(() -> tableRepo.findByIdAndTenantId(req.tableId(), req.tenantId()), asyncExecutor)
+                    : CompletableFuture.completedFuture(Optional.empty());
+            try {
+                CompletableFuture.allOf(tenantFuture, branchFuture, tableFuture).join();
+            } catch (CompletionException ex) {
+                if (ex.getCause() instanceof RuntimeException re) {
+                    throw re;
+                }
+                throw ex;
+            }
+            tenant = tenantFuture.join()
+                    .orElseThrow(() -> ApiException.notFound("TENANT_NOT_FOUND", "Restaurant not found."));
+            branch = branchFuture.join()
+                    .orElseThrow(() -> ApiException.notFound("BRANCH_NOT_FOUND", "Branch not found."));
+            tableOpt = tableFuture.join();
+        } else {
+            tenant = tenantRepo.findById(req.tenantId())
+                    .orElseThrow(() -> ApiException.notFound("TENANT_NOT_FOUND", "Restaurant not found."));
+            branch = branchRepo.findByIdAndTenantId(req.branchId(), req.tenantId())
+                    .orElseThrow(() -> ApiException.notFound("BRANCH_NOT_FOUND", "Branch not found."));
+            tableOpt = hasTableId ? tableRepo.findByIdAndTenantId(req.tableId(), req.tenantId()) : Optional.empty();
+        }
+
         if ("SUSPENDED".equals(tenant.getStatus())) {
             throw ApiException.forbidden("RESTAURANT_UNAVAILABLE", "Restaurant is currently unavailable.");
         }
-        Branch branch = branchRepo.findByIdAndTenantId(req.branchId(), req.tenantId())
-                .orElseThrow(() -> ApiException.notFound("BRANCH_NOT_FOUND", "Branch not found."));
 
         DiningTable table = null;
         List<Integer> chairs = List.of();
         String tableNumber = "NA";
         String seatLabel = "Table unavailable";
-        if (req.tableId() != null && !req.tableId().isBlank()) {
-            table = tableRepo.findByIdAndTenantId(req.tableId(), req.tenantId())
-                    .orElseThrow(() -> ApiException.notFound("TABLE_NOT_FOUND", "Table not found."));
+        if (hasTableId) {
+            table = tableOpt.orElseThrow(() -> ApiException.notFound("TABLE_NOT_FOUND", "Table not found."));
             if (!req.branchId().equals(table.getBranchId())) {
                 throw ApiException.forbidden("BRANCH_MISMATCH", "Table does not belong to selected branch.");
             }

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Heart, Search, ShoppingBag } from 'lucide-react';
+import { ArrowLeft, Heart, QrCode, Search, ShoppingBag } from 'lucide-react';
 import { formatMoneyMinor } from '../core/permissions';
 import { getChannelBasePriceMinor } from '../VariationAddonModal';
 import type { MenuCategoryDto, MenuItemDto, OrderType, PublicRestaurantDto } from '../core/contracts';
@@ -30,6 +30,7 @@ export function MenuPage({
   menuItems,
   orderType,
   selectedSeatLabel,
+  tableSectionName,
   cartCount,
   onBack,
   onChangeOrderType,
@@ -42,6 +43,7 @@ export function MenuPage({
   menuItems: MenuItemDto[];
   orderType: OrderType;
   selectedSeatLabel?: string;
+  tableSectionName?: string;
   cartCount: number;
   onBack: () => void;
   onChangeOrderType: (t: OrderType) => void;
@@ -113,7 +115,9 @@ export function MenuPage({
           </div>
           <div className="cust-menu-brand-text">
             <div className="cust-menu-name">{selectedRestaurant?.tenantName ?? 'Restaurant'}</div>
-            <div className="cust-menu-tags">{categoryTagline}</div>
+            <div className="cust-menu-tags">
+              {selectedRestaurant?.branchName ? `${selectedRestaurant.branchName} • ${categoryTagline}` : categoryTagline}
+            </div>
           </div>
         </div>
 
@@ -160,6 +164,19 @@ export function MenuPage({
           </button>
         ))}
       </div>
+
+      {selectedRestaurant && selectedSeatLabel && (
+        <div className="cust-menu-seat-banner" role="status">
+          <QrCode size={15} strokeWidth={2.3} />
+          <span>
+            <strong>{selectedRestaurant.tenantName}</strong>
+            {selectedRestaurant.branchName ? ` (${selectedRestaurant.branchName})` : ''}
+            {' · '}
+            <strong>{selectedSeatLabel}</strong>
+            {tableSectionName ? ` · ${tableSectionName}` : ''}
+          </span>
+        </div>
+      )}
 
       {tab === 'menu' && (
         <div className="cust-menu-order-row">

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Clock, ShoppingCart, UtensilsCrossed } from 'lucide-react';
+import { Clock, MapPin, QrCode, ShoppingCart, UtensilsCrossed } from 'lucide-react';
 import { formatMoneyMinor } from '../core/permissions';
 import type { MenuItemDto } from '../core/contracts';
 
@@ -7,8 +7,12 @@ const CALL_WAITER_COOLDOWN_SECONDS = 60;
 
 export function HomePage({
   restaurantName,
+  branchName,
+  address,
   businessHours,
   seatLabel,
+  sectionName,
+  tableCapacity,
   popularItems = [],
   cartCount = 0,
   onOpenMenu,
@@ -17,8 +21,12 @@ export function HomePage({
   onCallWaiter,
 }: {
   restaurantName?: string;
+  branchName?: string;
+  address?: string;
   businessHours?: string;
   seatLabel?: string;
+  sectionName?: string;
+  tableCapacity?: number;
   popularItems?: MenuItemDto[];
   cartCount?: number;
   onOpenMenu: () => void;
@@ -68,20 +76,44 @@ export function HomePage({
           </div>
           <div className="cust-home-brand-text">
             <h1 className="cust-home-title">{brand}</h1>
-            <p className="cust-home-eyebrow">Restaurant</p>
+            <p className="cust-home-eyebrow">{branchName?.trim() || 'Restaurant'}</p>
           </div>
         </div>
       </header>
 
-      {(businessHours || seatLabel) && (
+      {(seatLabel || address || businessHours) && (
         <div className="cust-home-meta">
+          {seatLabel && (
+            <div className="cust-home-qr-card" role="status" aria-live="polite">
+              <div className="cust-home-qr-icon" aria-hidden="true">
+                <QrCode size={18} strokeWidth={2.3} />
+              </div>
+              <div className="cust-home-qr-copy">
+                <div className="cust-home-qr-title">
+                  Seated at <strong>{seatLabel}</strong>
+                  {sectionName ? ` · ${sectionName}` : ''}
+                </div>
+                <div className="cust-home-qr-sub">
+                  {brand}
+                  {branchName ? ` — ${branchName}` : ''}
+                  {tableCapacity ? ` · ${tableCapacity} seats` : ''}
+                </div>
+              </div>
+              <span className="cust-home-qr-pill">Dine-In</span>
+            </div>
+          )}
+          {address && (
+            <div className="cust-home-meta-row">
+              <MapPin size={14} strokeWidth={2.2} />
+              <span>{address}</span>
+            </div>
+          )}
           {businessHours && (
             <div className="cust-home-meta-row">
               <Clock size={14} strokeWidth={2.2} />
-              <span>{businessHours}</span>
+              <span>Open {businessHours}</span>
             </div>
           )}
-          {seatLabel && <div className="cust-home-seat">Seated: {seatLabel}</div>}
         </div>
       )}
 
@@ -147,7 +179,13 @@ export function HomePage({
               </svg>
             </span>
             <span className="cust-home-call-text">
-              {onCooldown ? (
+              {calling ? (
+                <>
+                  CALLING
+                  <br />
+                  WAITER…
+                </>
+              ) : onCooldown ? (
                 <>
                   PLEASE
                   <br />
@@ -164,9 +202,11 @@ export function HomePage({
           </button>
         </div>
         <p className="cust-home-hint">
-          {onCooldown
-            ? `Waiter notified. You can call again in ${cooldownLeft}s.`
-            : 'Tap once — waiter is notified with your table number.'}
+          {calling
+            ? 'Notifying your waiter now…'
+            : onCooldown
+              ? `Waiter notified. You can call again in ${cooldownLeft}s.`
+              : 'Tap once — waiter is notified with your table number.'}
         </p>
       </div>
 
