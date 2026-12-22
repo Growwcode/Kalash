@@ -3,3 +3,4 @@ packages:
   - "management"
   - "waiter-web"
   - "customer-web"
+  - "Mbackend"

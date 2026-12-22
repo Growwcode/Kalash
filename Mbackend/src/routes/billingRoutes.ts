@@ -1,0 +1,660 @@
+import { Router } from 'express';
+import { col, COLLECTIONS, toDto, toDtoList } from '../config/db.js';
+import { env } from '../config/env.js';
+import { asyncHandler } from '../common/asyncHandler.js';
+import { ApiException } from '../common/errors.js';
+import { sendOk } from '../common/response.js';
+import { newId, nowIso } from '../common/moneyMath.js';
+import { ROLES, type TenantPrincipal } from '../security/permissions.js';
+import { requireAnyTenantPermission, resolveBranchId } from '../security/tenantGuard.js';
+import { nextSequence } from '../services/sequenceService.js';
+import { executeIdempotent } from '../services/idempotencyService.js';
+import { recordAndBroadcast } from '../services/outboxService.js';
+import { recordAudit } from '../services/auditService.js';
+import { buildOrderItemSnapshot, calculateTotals } from '../services/pricingEngine.js';
+
+export const billingRouter = Router();
+
+function computeBogoDiscount(items: any[]): number {
+  const active = (items || []).filter((i) => i.kitchenStatus !== 'CANCELLED');
+  const totalQty = active.reduce((s, i) => s + Number(i.quantity || 0), 0);
+  if (totalQty < 2) return 0;
+  return active.reduce(
+    (min, i) => Math.min(min, Number(i.unitPriceMinor || 0) + Number(i.modifierTotalMinor || 0)),
+    Number.MAX_SAFE_INTEGER
+  );
+}
+
+async function allocateInvoiceNumber(tenantId: string, branchId: string, prefix: string, branchCode: string) {
+  const seq = await nextSequence(`INV:${tenantId}:${branchId}`, async () =>
+    col(COLLECTIONS.invoices).countDocuments({ tenantId, branchId })
+  );
+  return `${prefix}-${branchCode}-${new Date().getFullYear()}-${String(seq).padStart(5, '0')}`;
+}
+
+async function createInvoiceForOrder(
+  order: any,
+  actor: TenantPrincipal,
+  opts: {
+    discountPercent?: number;
+    discountReason?: string;
+    complimentary?: boolean;
+    bogoApplied?: boolean;
+    loyaltyApplied?: boolean;
+    sendFeedbackSms?: boolean;
+  } = {}
+) {
+  const existing = await col(COLLECTIONS.invoices).findOne({ tenantId: order.tenantId, orderId: String(order._id) });
+  if (existing) return existing;
+
+  let orderPatch: Record<string, any> = {};
+  let totals = order.totals || {};
+  let complimentary = opts.complimentary !== undefined ? Boolean(opts.complimentary) : Boolean(order.complimentary);
+  let bogoApplied = opts.bogoApplied !== undefined ? Boolean(opts.bogoApplied) : Boolean(order.bogoApplied);
+  if (opts.complimentary !== undefined) orderPatch.complimentary = complimentary;
+  if (opts.bogoApplied !== undefined) orderPatch.bogoApplied = bogoApplied;
+  if (opts.loyaltyApplied !== undefined) orderPatch.loyaltyApplied = Boolean(opts.loyaltyApplied);
+  if (opts.sendFeedbackSms !== undefined) orderPatch.sendFeedbackSms = Boolean(opts.sendFeedbackSms);
+
+  const branch = await col(COLLECTIONS.branches).findOne({ _id: order.branchId, tenantId: order.tenantId });
+  if (complimentary) {
+    const sub = Number(totals.subtotalMinor ?? 0);
+    totals = {
+      subtotalMinor: sub,
+      discountMinor: sub,
+      serviceChargeMinor: 0,
+      deliveryFeeMinor: 0,
+      taxMinor: 0,
+      totalMinor: 0,
+      currency: 'INR',
+    };
+    orderPatch.totals = totals;
+    orderPatch.discountReason = 'Complimentary';
+  } else if ((opts.discountPercent !== undefined && opts.discountPercent > 0) || bogoApplied) {
+    const pct = opts.discountPercent !== undefined ? Math.max(0, opts.discountPercent) : Number(order.discountPercentApplied || 0);
+    if (opts.discountPercent !== undefined && opts.discountPercent > 0 && actor.role !== ROLES.HOTEL_ADMIN) {
+      const m = await col(COLLECTIONS.memberships).findOne({ _id: actor.membershipId });
+      const maxDiscount = Number(m?.maxDiscountPercent ?? 0);
+      if (opts.discountPercent > maxDiscount) {
+        const approvalDoc = {
+          _id: newId(),
+          tenantId: actor.tenantId,
+          branchId: order.branchId,
+          type: 'DISCOUNT',
+          targetId: String(order._id),
+          targetLabel: `Order ${order.orderNumber} (${opts.discountPercent}% discount)`,
+          requestedPercent: opts.discountPercent,
+          amountMinor: Math.floor((Number(totals.subtotalMinor ?? 0) * opts.discountPercent) / 100),
+          reason: opts.discountReason || 'Requested POS discount',
+          requestedBy: actor.userId,
+          requestedByName: actor.fullName,
+          status: 'PENDING',
+          createdAt: nowIso(),
+          updatedAt: nowIso(),
+        };
+        await col(COLLECTIONS.approvalRequests).insertOne(approvalDoc);
+        throw ApiException.forbidden(
+          'DISCOUNT_APPROVAL_REQUIRED',
+          `Discount ${opts.discountPercent}% exceeds your limit (${maxDiscount}%). Approval request sent to manager.`
+        );
+      }
+    }
+    const extra = bogoApplied ? computeBogoDiscount(order.items || []) : 0;
+    totals = calculateTotals(order.items || [], branch, order.orderType, pct, extra);
+    orderPatch.discountPercentApplied = pct;
+    orderPatch.discountReason = opts.discountReason || (bogoApplied ? 'BOGO Offer' : order.discountReason || '');
+    orderPatch.totals = totals;
+  }
+
+  const settings = await col(COLLECTIONS.hotels).findOne({ tenantId: order.tenantId });
+  const prefix = settings?.invoicePrefix || 'INV';
+  const branchCode = branch?.code || 'BR';
+  const invNumber = await allocateInvoiceNumber(order.tenantId, order.branchId, prefix, branchCode);
+  const now = nowIso();
+
+  const invoice = {
+    _id: newId(),
+    tenantId: order.tenantId,
+    branchId: order.branchId,
+    orderId: String(order._id),
+    orderNumber: order.orderNumber,
+    invoiceNumber: invNumber,
+    tableNumber: order.tableNumber ?? null,
+    orderType: order.orderType,
+    customerName: order.customerName ?? null,
+    paxCount: order.paxCount ?? null,
+    complimentary,
+    immutable: true,
+    subtotalMinor: Number(totals.subtotalMinor ?? 0),
+    discountMinor: Number(totals.discountMinor ?? 0),
+    serviceChargeMinor: Number(totals.serviceChargeMinor ?? 0),
+    taxMinor: Number(totals.taxMinor ?? 0),
+    totalMinor: Number(totals.totalMinor ?? 0),
+    paidMinor: 0,
+    balanceMinor: Number(totals.totalMinor ?? 0),
+    currency: totals.currency || 'INR',
+    status: complimentary ? 'PAID' : 'ISSUED',
+    reprintCount: 0,
+    issuedBy: actor.email,
+    issuedAt: now,
+    items: order.items || [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  await col(COLLECTIONS.invoices).insertOne(invoice);
+
+  await col(COLLECTIONS.orders).updateOne(
+    { _id: order._id },
+    { $set: { ...orderPatch, status: complimentary ? 'PAID' : 'BILLED', updatedAt: now } }
+  );
+
+  if (complimentary && order.tableId) {
+    const remaining = await col(COLLECTIONS.orders).countDocuments({
+      tenantId: order.tenantId,
+      tableId: order.tableId,
+      status: { $nin: ['PAID', 'CANCELLED', 'HOLD'] },
+    });
+    if (remaining === 0) {
+      await col(COLLECTIONS.tables).updateOne(
+        { _id: order.tableId, tenantId: order.tenantId },
+        { $set: { status: 'AVAILABLE', activeOrderId: null, updatedAt: now } }
+      );
+    }
+  }
+
+  await recordAndBroadcast(order.tenantId, order.branchId, 'INVOICE', invoice._id, 1, 'InvoiceIssued', 'orders', {
+    invoiceNumber: invoice.invoiceNumber,
+    orderNumber: order.orderNumber,
+    totalMinor: invoice.totalMinor,
+  });
+  return invoice;
+}
+
+async function capturePaymentForInvoice(
+  invoice: any,
+  method: string,
+  amountMinor: number,
+  providerReference: string | null,
+  idempotencyKey: string | null,
+  actor: TenantPrincipal,
+  keepTablePaid = false
+) {
+  const amt = Math.trunc(Number(amountMinor || 0));
+  if (amt <= 0) {
+    throw ApiException.badRequest('INVALID_AMOUNT', 'Payment amount must be positive.');
+  }
+  const remaining = Math.max(0, Number(invoice.totalMinor ?? 0) - Number(invoice.paidMinor ?? 0));
+  if (invoice.status === 'PAID' || remaining === 0) {
+    throw ApiException.conflict('INVOICE_ALREADY_PAID', 'Invoice is already fully paid.');
+  }
+  if (amt > remaining) {
+    throw ApiException.conflict('OVERPAYMENT', `Payment exceeds remaining balance (${remaining}).`);
+  }
+
+  const now = nowIso();
+  const payment = {
+    _id: newId(),
+    tenantId: invoice.tenantId,
+    branchId: invoice.branchId,
+    invoiceId: String(invoice._id),
+    orderId: invoice.orderId,
+    method: method || 'CASH',
+    amountMinor: amt,
+    currency: invoice.currency || 'INR',
+    status: 'CAPTURED',
+    providerReference: providerReference ?? '',
+    idempotencyKey: idempotencyKey ?? null,
+    capturedBy: actor.email,
+    capturedAt: now,
+    createdAt: now,
+  };
+  await col(COLLECTIONS.payments).insertOne(payment);
+
+  const allPayments = await col(COLLECTIONS.payments)
+    .find({ tenantId: invoice.tenantId, invoiceId: String(invoice._id), status: 'CAPTURED' })
+    .toArray();
+  const paidMinor = allPayments.reduce((s, p) => s + Number(p.amountMinor ?? 0), 0);
+  const balanceMinor = Math.max(0, Number(invoice.totalMinor ?? 0) - paidMinor);
+  const status = balanceMinor === 0 ? 'PAID' : 'PARTIALLY_PAID';
+  await col(COLLECTIONS.invoices).updateOne(
+    { _id: invoice._id },
+    { $set: { paidMinor, balanceMinor, status, updatedAt: now } }
+  );
+
+  if (status === 'PAID' && invoice.orderId) {
+    const order = await col(COLLECTIONS.orders).findOne({ _id: invoice.orderId, tenantId: invoice.tenantId });
+    await col(COLLECTIONS.orders).updateOne(
+      { _id: invoice.orderId },
+      { $set: { status: 'PAID', updatedAt: now }, $inc: { version: 1 } }
+    );
+    if (order?.tableId) {
+      const remainingOnTable = await col(COLLECTIONS.orders).countDocuments({
+        tenantId: invoice.tenantId,
+        tableId: order.tableId,
+        status: { $nin: ['PAID', 'CANCELLED', 'HOLD'] },
+      });
+      if (remainingOnTable === 0) {
+        await col(COLLECTIONS.tables).updateOne(
+          { _id: order.tableId, tenantId: invoice.tenantId },
+          { $set: { status: keepTablePaid ? 'PAID' : 'AVAILABLE', activeOrderId: null, updatedAt: now } }
+        );
+      }
+    }
+    await recordAndBroadcast(invoice.tenantId, invoice.branchId, 'ORDER', invoice.orderId, 1, 'OrderPaid', 'orders', {
+      invoiceId: String(invoice._id),
+      status: 'PAID',
+    });
+  }
+
+  if (method === 'CASH') {
+    const openShift = await col(COLLECTIONS.cashShifts).findOne({
+      tenantId: invoice.tenantId,
+      branchId: invoice.branchId,
+      status: 'OPEN',
+    });
+    if (openShift) {
+      await col(COLLECTIONS.cashShifts).updateOne(
+        { _id: openShift._id },
+        {
+          $inc: { cashSalesMinor: amt, expectedCashMinor: amt },
+          $push: {
+            movements: {
+              id: newId(),
+              type: 'PAYMENT',
+              amountMinor: amt,
+              reason: `Invoice ${invoice.invoiceNumber}`,
+              recordedBy: actor.fullName,
+              recordedAt: now,
+            },
+          } as any,
+        }
+      );
+    }
+  }
+  return payment;
+}
+
+billingRouter.get('/bills', asyncHandler(async (req, res) => {
+  const actor = await requireAnyTenantPermission(req, 'billing.read', 'billing.create');
+  const branchIdParam = req.query.branchId ? String(req.query.branchId) : null;
+  const allBranches = req.query.allBranches === 'true';
+  const filter: Record<string, any> = { tenantId: actor.tenantId };
+  if (!(allBranches && actor.role === ROLES.HOTEL_ADMIN && !branchIdParam)) {
+    filter.branchId = resolveBranchId(actor, branchIdParam);
+  }
+  const list = await col(COLLECTIONS.invoices).find(filter).sort({ issuedAt: -1, createdAt: -1 }).limit(500).toArray();
+  sendOk(res, toDtoList(list), req);
+}));
+
+billingRouter.post('/bills', asyncHandler(async (req, res) => {
+  const actor = await requireAnyTenantPermission(req, 'billing.create', 'billing.read');
+  const orderId = String(req.body?.orderId ?? '');
+  const order = await col(COLLECTIONS.orders).findOne({ _id: orderId, tenantId: actor.tenantId });
+  if (!order) throw ApiException.notFound('ORDER_NOT_FOUND', 'Order not found.');
+  resolveBranchId(actor, order.branchId);
+  const invoice = await createInvoiceForOrder(order, actor, {
+    discountPercent: req.body?.discountPercent,
+    discountReason: req.body?.discountReason,
+    complimentary: req.body?.complimentary,
+    bogoApplied: req.body?.bogoApplied,
+    loyaltyApplied: req.body?.loyaltyApplied,
+    sendFeedbackSms: req.body?.sendFeedbackSms,
+  });
+  sendOk(res, toDto(invoice), req);
+}));
+
+billingRouter.post('/bills/:invoiceId/reprint', asyncHandler(async (req, res) => {
+  const actor = await requireAnyTenantPermission(req, 'billing.reprint', 'billing.print', 'billing.read');
+  const inv = await col(COLLECTIONS.invoices).findOne({ _id: String(req.params.invoiceId), tenantId: actor.tenantId });
+  if (!inv) throw ApiException.notFound('INVOICE_NOT_FOUND', 'Invoice not found.');
+  resolveBranchId(actor, inv.branchId);
+  await col(COLLECTIONS.invoices).updateOne(
+    { _id: inv._id },
+    { $inc: { reprintCount: 1 }, $set: { updatedAt: nowIso() } }
+  );
+  await recordAudit(actor, actor.tenantId, inv.branchId, 'INVOICE_REPRINTED', 'Invoice', String(inv._id), `Duplicate reprint #${Number(inv.reprintCount ?? 0) + 1}`);
+  sendOk(res, toDto(await col(COLLECTIONS.invoices).findOne({ _id: inv._id })), req);
+}));
+
+billingRouter.get('/payments', asyncHandler(async (req, res) => {
+  const actor = await requireAnyTenantPermission(req, 'billing.read', 'payments.collect', 'finance.read');
+  const branchIdParam = req.query.branchId ? String(req.query.branchId) : null;
+  const allBranches = req.query.allBranches === 'true';
+  const filter: Record<string, any> = { tenantId: actor.tenantId };
+  if (!(allBranches && actor.role === ROLES.HOTEL_ADMIN && !branchIdParam)) {
+    filter.branchId = resolveBranchId(actor, branchIdParam);
+  }
+  const list = await col(COLLECTIONS.payments).find(filter).sort({ capturedAt: -1, createdAt: -1 }).limit(500).toArray();
+  sendOk(res, toDtoList(list), req);
+}));
+
+billingRouter.post('/payments', asyncHandler(async (req, res) => {
+  const actor = await requireAnyTenantPermission(req, 'payments.collect', 'billing.create');
+  const idemKey = req.header('Idempotency-Key') || req.body?.idempotencyKey || null;
+  const result = await executeIdempotent(actor.tenantId, 'RECORD_PAYMENT', idemKey, async () => {
+    const invoiceId = String(req.body?.invoiceId ?? '');
+    const inv = await col(COLLECTIONS.invoices).findOne({ _id: invoiceId, tenantId: actor.tenantId });
+    if (!inv) throw ApiException.notFound('INVOICE_NOT_FOUND', 'Invoice not found.');
+    resolveBranchId(actor, inv.branchId);
+    const amountMinor = req.body?.amountMinor !== undefined ? Number(req.body.amountMinor) : Number(inv.totalMinor ?? 0) - Number(inv.paidMinor ?? 0);
+    const pay = await capturePaymentForInvoice(
+      inv,
+      String(req.body?.method ?? 'CASH'),
+      amountMinor,
+      req.body?.providerReference ?? req.body?.reference ?? null,
+      idemKey,
+      actor,
+      Boolean(req.body?.keepTablePaid)
+    );
+    return toDto(pay);
+  });
+  sendOk(res, result, req);
+}));
+
+billingRouter.post('/payments/batch', asyncHandler(async (req, res) => {
+  const actor = await requireAnyTenantPermission(req, 'payments.collect', 'billing.create');
+  const invoiceId = String(req.body?.invoiceId ?? '');
+  const inv = await col(COLLECTIONS.invoices).findOne({ _id: invoiceId, tenantId: actor.tenantId });
+  if (!inv) throw ApiException.notFound('INVOICE_NOT_FOUND', 'Invoice not found.');
+  resolveBranchId(actor, inv.branchId);
+  const tenders: any[] = Array.isArray(req.body?.tenders)
+    ? req.body.tenders
+    : Array.isArray(req.body?.payments)
+      ? req.body.payments
+      : [];
+  const created: any[] = [];
+  for (const t of tenders) {
+    if (Number(t.amountMinor ?? 0) <= 0) continue;
+    const freshInv = await col(COLLECTIONS.invoices).findOne({ _id: inv._id });
+    created.push(
+      toDto(
+        await capturePaymentForInvoice(
+          freshInv,
+          String(t.method ?? 'CASH'),
+          Number(t.amountMinor),
+          t.providerReference ?? t.reference ?? null,
+          null,
+          actor,
+          Boolean(req.body?.keepTablePaid)
+        )
+      )
+    );
+  }
+  sendOk(res, created, req);
+}));
+
+billingRouter.get('/refunds', asyncHandler(async (req, res) => {
+  const actor = await requireAnyTenantPermission(req, 'billing.read', 'refunds.approve', 'refunds.request');
+  const branchIdParam = req.query.branchId ? String(req.query.branchId) : null;
+  const allBranches = req.query.allBranches === 'true';
+  const filter: Record<string, any> = { tenantId: actor.tenantId };
+  if (!(allBranches && actor.role === ROLES.HOTEL_ADMIN && !branchIdParam)) {
+    filter.branchId = resolveBranchId(actor, branchIdParam);
+  }
+  const list = await col(COLLECTIONS.refunds).find(filter).sort({ createdAt: -1 }).limit(500).toArray();
+  sendOk(res, toDtoList(list), req);
+}));
+
+billingRouter.post('/payments/:paymentId/refund-requests', asyncHandler(async (req, res) => {
+  const actor = await requireAnyTenantPermission(req, 'refunds.request', 'refunds.approve', 'refunds.approve_limited');
+  const payment = await col(COLLECTIONS.payments).findOne({ _id: String(req.params.paymentId), tenantId: actor.tenantId });
+  if (!payment) throw ApiException.notFound('PAYMENT_NOT_FOUND', 'Payment not found.');
+  resolveBranchId(actor, payment.branchId);
+  const amountMinor = Math.min(Number(payment.amountMinor), Number(req.body?.amountMinor ?? payment.amountMinor));
+  if (amountMinor <= 0) throw ApiException.badRequest('INVALID_AMOUNT', 'Refund amount must be positive.');
+  const now = nowIso();
+  const doc = {
+    _id: newId(),
+    tenantId: actor.tenantId,
+    branchId: payment.branchId,
+    paymentId: String(payment._id),
+    invoiceId: payment.invoiceId,
+    amountMinor,
+    currency: payment.currency || 'INR',
+    reason: String(req.body?.reason ?? 'Refund requested'),
+    status: 'PENDING',
+    requestedBy: actor.fullName,
+    approvedBy: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await col(COLLECTIONS.refunds).insertOne(doc);
+  sendOk(res, toDto(doc), req);
+}));
+
+// Cash Shifts
+billingRouter.get('/cash-shifts', asyncHandler(async (req, res) => {
+  const actor = await requireAnyTenantPermission(req, 'billing.read', 'cash_shift.open', 'finance.read', 'reports.shift.read');
+  const branchIdParam = req.query.branchId ? String(req.query.branchId) : null;
+  const allBranches = req.query.allBranches === 'true';
+  const filter: Record<string, any> = { tenantId: actor.tenantId };
+  if (!(allBranches && actor.role === ROLES.HOTEL_ADMIN && !branchIdParam)) {
+    filter.branchId = resolveBranchId(actor, branchIdParam);
+  }
+  const list = await col(COLLECTIONS.cashShifts).find(filter).sort({ openedAt: -1 }).limit(200).toArray();
+  sendOk(res, toDtoList(list), req);
+}));
+
+billingRouter.post('/cash-shifts/open', asyncHandler(async (req, res) => {
+  const actor = await requireAnyTenantPermission(req, 'cash_shift.open', 'billing.create');
+  const branchId = resolveBranchId(actor, req.body?.branchId ? String(req.body.branchId) : null);
+  const openingFloatMinor = Math.max(0, Number(req.body?.openingFloatMinor ?? 0));
+  const now = nowIso();
+  const doc = {
+    _id: newId(),
+    tenantId: actor.tenantId,
+    branchId,
+    cashierId: actor.userId,
+    cashierName: actor.fullName,
+    status: 'OPEN',
+    openingFloatMinor,
+    cashSalesMinor: 0,
+    expectedCashMinor: openingFloatMinor,
+    countedCashMinor: null,
+    varianceMinor: null,
+    currency: 'INR',
+    movements: [
+      {
+        id: newId(),
+        type: 'OPENING_FLOAT',
+        amountMinor: openingFloatMinor,
+        reason: 'Shift opened',
+        recordedBy: actor.fullName,
+        recordedAt: now,
+      },
+    ],
+    openedAt: now,
+    closedAt: null,
+    closeNotes: null,
+  };
+  await col(COLLECTIONS.cashShifts).insertOne(doc);
+  sendOk(res, toDto(doc), req);
+}));
+
+billingRouter.post('/cash-shifts/:shiftId/movements', asyncHandler(async (req, res) => {
+  const actor = await requireAnyTenantPermission(req, 'cash_shift.open', 'cash_shift.close', 'billing.create');
+  const shift = await col(COLLECTIONS.cashShifts).findOne({ _id: String(req.params.shiftId), tenantId: actor.tenantId });
+  if (!shift) throw ApiException.notFound('SHIFT_NOT_FOUND', 'Cash shift not found.');
+  resolveBranchId(actor, shift.branchId);
+  const type = String(req.body?.type ?? 'CASH_IN').toUpperCase();
+  const amountMinor = Math.max(0, Number(req.body?.amountMinor ?? 0));
+  if (amountMinor <= 0) throw ApiException.badRequest('INVALID_AMOUNT', 'Movement amount must be positive.');
+  const movement = {
+    id: newId(),
+    type,
+    amountMinor,
+    reason: String(req.body?.reason ?? ''),
+    recordedBy: actor.fullName,
+    recordedAt: nowIso(),
+  };
+  const delta = type === 'CASH_OUT' || type === 'SAFE_DROP' ? -amountMinor : amountMinor;
+  await col(COLLECTIONS.cashShifts).updateOne(
+    { _id: shift._id },
+    {
+      $push: { movements: movement } as any,
+      $inc: { expectedCashMinor: delta },
+    }
+  );
+  sendOk(res, toDto(await col(COLLECTIONS.cashShifts).findOne({ _id: shift._id })), req);
+}));
+
+billingRouter.post('/cash-shifts/:shiftId/close', asyncHandler(async (req, res) => {
+  const actor = await requireAnyTenantPermission(req, 'cash_shift.close', 'cash_shift.open', 'billing.create');
+  const shift = await col(COLLECTIONS.cashShifts).findOne({ _id: String(req.params.shiftId), tenantId: actor.tenantId });
+  if (!shift) throw ApiException.notFound('SHIFT_NOT_FOUND', 'Cash shift not found.');
+  resolveBranchId(actor, shift.branchId);
+  const countedCashMinor = Number(req.body?.countedCashMinor ?? shift.expectedCashMinor ?? 0);
+  const varianceMinor = countedCashMinor - Number(shift.expectedCashMinor ?? 0);
+  await col(COLLECTIONS.cashShifts).updateOne(
+    { _id: shift._id },
+    {
+      $set: {
+        countedCashMinor,
+        varianceMinor,
+        status: 'CLOSED',
+        closedAt: nowIso(),
+        closeNotes: req.body?.notes ?? req.body?.closeNotes ?? '',
+      },
+    }
+  );
+  sendOk(res, toDto(await col(COLLECTIONS.cashShifts).findOne({ _id: shift._id })), req);
+}));
+
+/**
+ * Combined POS Checkout — supports BOTH Spring Boot nested payload
+ * ({ orderId, orderStatus, order, newItems, payMode, itsPaid, ... })
+ * AND flat legacy payloads.
+ */
+billingRouter.post('/pos/checkout', asyncHandler(async (req, res) => {
+  const actor = await requireAnyTenantPermission(req, 'payments.collect', 'billing.create', 'orders.create');
+  const idemKey = req.header('Idempotency-Key') || null;
+  const result = await executeIdempotent(actor.tenantId, 'POS_CHECKOUT', idemKey, async () => {
+    const branchId = resolveBranchId(
+      actor,
+      req.body?.branchId ? String(req.body.branchId) : req.query.branchId ? String(req.query.branchId) : null
+    );
+    const branch = await col(COLLECTIONS.branches).findOne({ _id: branchId, tenantId: actor.tenantId });
+    const nestedOrder = req.body?.order && typeof req.body.order === 'object' ? req.body.order : null;
+    const newItems: any[] = Array.isArray(req.body?.newItems) ? req.body.newItems : [];
+
+    let order: any = req.body?.orderId
+      ? await col(COLLECTIONS.orders).findOne({ _id: String(req.body.orderId), tenantId: actor.tenantId })
+      : null;
+
+    const buildLines = async (raw: any[], ot: string) => {
+      const snaps: any[] = [];
+      for (const line of raw) {
+        const mi = await col(COLLECTIONS.menuItems).findOne({ _id: line.menuItemId, tenantId: actor.tenantId });
+        if (!mi) throw ApiException.badRequest('ITEM_NOT_FOUND', `Menu item ${line.menuItemId} not found.`);
+        snaps.push(buildOrderItemSnapshot(mi, line, ot));
+      }
+      return snaps;
+    };
+
+    if (order) {
+      if (newItems.length > 0 && !['BILLED', 'PAID', 'CANCELLED'].includes(order.status)) {
+        const added = await buildLines(newItems, order.orderType);
+        const merged =
+          ['HOLD', 'DRAFT'].includes(req.body?.orderStatus) && Array.isArray(nestedOrder?.items)
+            ? await buildLines(nestedOrder.items, nestedOrder.orderType || order.orderType)
+            : [...(order.items || []), ...added];
+        const totals = calculateTotals(merged, branch, order.orderType, Number(req.body?.discountPercent ?? 0), 0);
+        await col(COLLECTIONS.orders).updateOne(
+          { _id: order._id },
+          { $set: { items: merged, totals, updatedAt: nowIso() }, $inc: { revision: 1, version: 1 } }
+        );
+        order = await col(COLLECTIONS.orders).findOne({ _id: order._id });
+      }
+    } else {
+      const src = nestedOrder || req.body || {};
+      const orderType = String(src.orderType ?? 'DINE_IN');
+      const items = await buildLines(Array.isArray(src.items) ? src.items : [], orderType);
+      if (items.length === 0) throw ApiException.badRequest('EMPTY_ORDER', 'Order items are required.');
+      const totals = src.complimentary
+        ? { ...calculateTotals(items, branch, orderType, 100, 0) }
+        : calculateTotals(items, branch, orderType, Number(src.discountPercent ?? req.body?.discountPercent ?? 0), 0);
+      const seq = await nextSequence(`ORD:${actor.tenantId}:${branchId}`, async () =>
+        col(COLLECTIONS.orders).countDocuments({ tenantId: actor.tenantId, branchId })
+      );
+      const table = src.tableId ? await col(COLLECTIONS.tables).findOne({ _id: src.tableId, tenantId: actor.tenantId }) : null;
+      const now = nowIso();
+      order = {
+        _id: newId(),
+        tenantId: actor.tenantId,
+        branchId,
+        orderNumber: `ORD-${String(seq).padStart(4, '0')}`,
+        orderType,
+        tableId: table ? String(table._id) : null,
+        tableNumber: table?.tableNumber ?? null,
+        chairNumbers: Array.isArray(src.chairNumbers) ? src.chairNumbers : [],
+        customerName: src.customerName ?? null,
+        customerPhone: src.customerPhone ?? null,
+        deliveryAddress: src.deliveryAddress ?? null,
+        paxCount: Number(src.paxCount ?? 2),
+        orderNote: src.orderNote ?? '',
+        complimentary: Boolean(src.complimentary ?? req.body?.complimentary),
+        bogoApplied: Boolean(src.bogoApplied ?? req.body?.bogoApplied),
+        loyaltyApplied: Boolean(src.loyaltyApplied ?? req.body?.loyaltyApplied),
+        sendFeedbackSms: Boolean(src.sendFeedbackSms ?? req.body?.sendFeedbackSms),
+        status: 'BILLED',
+        items,
+        totals,
+        createdBy: actor.userId,
+        createdByName: actor.fullName,
+        revision: 1,
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await col(COLLECTIONS.orders).insertOne(order);
+    }
+
+    const invoice = await createInvoiceForOrder(order, actor, {
+      discountPercent: req.body?.discountPercent,
+      discountReason: req.body?.discountReason,
+      complimentary: req.body?.complimentary,
+      bogoApplied: req.body?.bogoApplied,
+      loyaltyApplied: req.body?.loyaltyApplied,
+      sendFeedbackSms: req.body?.sendFeedbackSms,
+    });
+
+    let payment: any = null;
+    const payMode = String(req.body?.payMode ?? req.body?.paymentMethod ?? req.body?.method ?? 'CASH').toUpperCase();
+    const shouldCollect =
+      req.body?.itsPaid !== undefined ? Boolean(req.body.itsPaid) : req.body?.collectPayment !== false;
+    if (shouldCollect && payMode !== 'DUE' && payMode !== 'PART' && invoice.status !== 'PAID') {
+      const remaining = Math.max(0, Number(invoice.totalMinor ?? 0) - Number(invoice.paidMinor ?? 0));
+      if (remaining > 0) {
+        const method = ['UPI', 'CARD', 'OTHER', 'CASH'].includes(payMode) ? payMode : 'CASH';
+        payment = await capturePaymentForInvoice(
+          invoice,
+          method,
+          Number(req.body?.amountMinor ?? remaining),
+          req.body?.providerReference ?? req.body?.reference ?? null,
+          idemKey,
+          actor,
+          false
+        );
+      }
+    }
+
+    const freshOrder = await col(COLLECTIONS.orders).findOne({ _id: order._id });
+    const freshInvoice = await col(COLLECTIONS.invoices).findOne({ _id: invoice._id });
+    return { order: toDto(freshOrder), invoice: toDto(freshInvoice), payment: toDto(payment) };
+  });
+  sendOk(res, result, req);
+}));
+
+billingRouter.get('/pos/sync-status', asyncHandler(async (req, res) => {
+  const pendingEventsCount = await col(COLLECTIONS.outboxEvents).countDocuments({ syncStatus: 'PENDING' });
+  const failedEventsCount = await col(COLLECTIONS.outboxEvents).countDocuments({ syncStatus: 'FAILED' });
+  sendOk(res, {
+    nodeMode: env.nodeMode,
+    edgeConnectedToCloud: true,
+    pendingEventsCount,
+    failedEventsCount,
+    oldestPendingAgeSeconds: 0,
+    lastSuccessfulSyncAt: nowIso(),
+    cursorPosition: 0,
+  }, req);
+}));

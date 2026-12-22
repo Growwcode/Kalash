@@ -21,3 +21,6 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# Local-only legacy Spring Boot backend (kept locally, not pushed)
+/backend/

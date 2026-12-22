@@ -1,0 +1,414 @@
+import { Router } from 'express';
+import { col, COLLECTIONS, toDto, toDtoList } from '../config/db.js';
+import { env } from '../config/env.js';
+import { asyncHandler } from '../common/asyncHandler.js';
+import { ApiException } from '../common/errors.js';
+import { sendOk } from '../common/response.js';
+import { newId, nowIso } from '../common/moneyMath.js';
+import { requireTenantPermission } from '../security/tenantGuard.js';
+import { buildOrderItemSnapshot, calculateCouponDiscount, calculateTotals } from '../services/pricingEngine.js';
+import { nextSequence } from '../services/sequenceService.js';
+import { recordAndBroadcast } from '../services/outboxService.js';
+import { publicCache } from '../services/cacheService.js';
+
+export const customerRouter = Router();
+
+customerRouter.get('/public/panel-config/customer', (_req, res) => {
+  sendOk(res, {
+    panelId: env.customerPanel.panelId,
+    panelName: env.customerPanel.panelName,
+    wsUrl: env.customerPanel.wsUrl,
+    allowedRoles: env.customerPanel.allowedRoles,
+    tokenStorage: env.customerPanel.tokenStorage,
+    idleTimeoutMinutes: env.customerPanel.idleTimeoutMinutes,
+    panelSalt: env.customerPanel.panelSalt,
+    enableDemoLogin: env.customerPanel.enableDemoLogin,
+  });
+});
+
+customerRouter.get('/public/restaurants', asyncHandler(async (req, res) => {
+  const cached = publicCache.get<any[]>('public:restaurants');
+  if (cached) {
+    sendOk(res, cached, req);
+    return;
+  }
+  const tenants = await col(COLLECTIONS.tenants).find({ status: { $in: ['ACTIVE', 'TRIAL'] } }).toArray();
+  const result: any[] = [];
+  for (const t of tenants) {
+    const branches = await col(COLLECTIONS.branches).find({ tenantId: String(t._id), status: { $in: ['OPEN', 'ACTIVE'] } }).toArray();
+    for (const b of branches) {
+      result.push({
+        tenantId: String(t._id),
+        tenantName: t.name,
+        slug: t.slug,
+        branchId: String(b._id),
+        branchName: b.name,
+        address: b.address || '',
+        businessHours: b.businessHours || '09:00 - 23:00',
+        currency: 'INR',
+        deliveryEnabled: b.deliveryEnabled !== false,
+        pickupEnabled: b.pickupEnabled !== false,
+      });
+    }
+  }
+  publicCache.set('public:restaurants', result, 30_000);
+  sendOk(res, result, req);
+}));
+
+customerRouter.get('/public/restaurants/:slug/menu', asyncHandler(async (req, res) => {
+  const slug = String(req.params.slug);
+  const cacheKey = `public:menu:${slug}`;
+  const cached = publicCache.get<any>(cacheKey);
+  if (cached) {
+    sendOk(res, cached, req);
+    return;
+  }
+  const tenant = await col(COLLECTIONS.tenants).findOne({ slug });
+  if (!tenant || tenant.status === 'SUSPENDED') {
+    throw ApiException.notFound('RESTAURANT_NOT_FOUND', 'Restaurant not found or unavailable.');
+  }
+  const [categories, items] = await Promise.all([
+    col(COLLECTIONS.menuCategories).find({ tenantId: String(tenant._id), active: { $ne: false } }).sort({ sortOrder: 1 }).toArray(),
+    col(COLLECTIONS.menuItems).find({ tenantId: String(tenant._id) }).toArray(),
+  ]);
+  const payload = {
+    tenantId: String(tenant._id),
+    tenantName: tenant.name,
+    slug: tenant.slug,
+    categories: toDtoList(categories),
+    items: toDtoList(items),
+  };
+  publicCache.set(cacheKey, payload, 20_000);
+  sendOk(res, payload, req);
+}));
+
+customerRouter.get('/public/restaurants/:slug/tables', asyncHandler(async (req, res) => {
+  const tenant = await col(COLLECTIONS.tenants).findOne({ slug: String(req.params.slug) });
+  if (!tenant || tenant.status === 'SUSPENDED') {
+    throw ApiException.notFound('RESTAURANT_NOT_FOUND', 'Restaurant not found.');
+  }
+  const branches = await col(COLLECTIONS.branches).find({ tenantId: String(tenant._id) }).toArray();
+  if (branches.length === 0) {
+    sendOk(res, { sections: [], tables: [], branchId: '' }, req);
+    return;
+  }
+  const requestedBranch = req.query.branchId ? String(req.query.branchId) : '';
+  const selected = requestedBranch
+    ? branches.find((b) => String(b._id) === requestedBranch) ?? branches[0]
+    : branches[0];
+  const branchId = String(selected._id);
+
+  const [sections, tables, activeOrders, upcomingRes] = await Promise.all([
+    col(COLLECTIONS.floorSections).find({ tenantId: String(tenant._id), branchId }).toArray(),
+    col(COLLECTIONS.tables).find({ tenantId: String(tenant._id), branchId }).sort({ tableNumber: 1 }).toArray(),
+    col(COLLECTIONS.orders).find({
+      tenantId: String(tenant._id),
+      branchId,
+      status: { $in: ['DRAFT', 'CONFIRMED', 'IN_KITCHEN', 'READY', 'SERVED', 'BILL_REQUESTED', 'BILLED'] },
+    }).toArray(),
+    col(COLLECTIONS.tableReservations).find({
+      tenantId: String(tenant._id),
+      branchId,
+      status: 'CONFIRMED',
+    }).toArray(),
+  ]);
+
+  const nowMs = Date.now();
+  const imminentMs = nowMs + 30 * 60 * 1000;
+  const ordersByTable = new Map<string, any[]>();
+  for (const o of activeOrders) {
+    if (!o.tableId) continue;
+    const arr = ordersByTable.get(o.tableId) ?? [];
+    arr.push(o);
+    ordersByTable.set(o.tableId, arr);
+  }
+  const resByTable = new Map<string, any[]>();
+  for (const r of upcomingRes) {
+    if (!r.tableId) continue;
+    const endMs = r.endAt ? new Date(r.endAt).getTime() : 0;
+    if (endMs && endMs < nowMs) continue;
+    const arr = resByTable.get(r.tableId) ?? [];
+    arr.push(r);
+    resByTable.set(r.tableId, arr);
+  }
+
+  const tableDtos = tables.map((t) => {
+    const cap = Math.max(1, Number(t.capacity ?? 4));
+    const active = ordersByTable.get(String(t._id)) ?? [];
+    const fullOccupied = active.some((o) => !Array.isArray(o.chairNumbers) || o.chairNumbers.length === 0);
+    const occupiedSet = new Set<number>();
+    if (fullOccupied) {
+      for (let i = 1; i <= cap; i++) occupiedSet.add(i);
+    } else {
+      for (const o of active) {
+        for (const c of o.chairNumbers || []) {
+          if (c >= 1 && c <= cap) occupiedSet.add(c);
+        }
+      }
+    }
+    const upcoming = resByTable.get(String(t._id)) ?? [];
+    let hasImminentReservation = upcoming.some((r) => {
+      const sMs = r.startAt ? new Date(r.startAt).getTime() : 0;
+      const eMs = r.endAt ? new Date(r.endAt).getTime() : 0;
+      return sMs > 0 && eMs > 0 && sMs < imminentMs && eMs > nowMs;
+    });
+    if (t.status === 'RESERVED' && active.length === 0 && upcoming.length === 0) {
+      hasImminentReservation = true;
+    }
+    const freeChairs: number[] = [];
+    if (!hasImminentReservation && !fullOccupied) {
+      for (let i = 1; i <= cap; i++) {
+        if (!occupiedSet.has(i)) freeChairs.push(i);
+      }
+    }
+    return {
+      id: String(t._id),
+      sectionId: t.sectionId ?? null,
+      sectionName: t.sectionName ?? null,
+      tableNumber: t.tableNumber,
+      capacity: cap,
+      status: t.status,
+      reservationTime: t.reservationTime ?? null,
+      reservationStartDate: t.reservationStartDate ?? null,
+      reservationEndDate: t.reservationEndDate ?? null,
+      reservationStartTime: t.reservationStartTime ?? null,
+      reservationEndTime: t.reservationEndTime ?? null,
+      upcomingReservations: upcoming.map((r) => ({
+        id: String(r._id),
+        startDate: r.startDate,
+        endDate: r.endDate,
+        startTime: r.startTime,
+        endTime: r.endTime,
+        startAt: r.startAt,
+        endAt: r.endAt,
+        guestCount: r.guestCount,
+        slotLabel: r.slotLabel || `${r.startDate || ''} ${r.startTime || ''}`.trim(),
+      })),
+      canInstantDineIn: !hasImminentReservation && !fullOccupied && freeChairs.length > 0,
+      fullTableOccupied: fullOccupied,
+      occupiedChairs: Array.from(occupiedSet).sort((a, b) => a - b),
+      freeChairs,
+    };
+  });
+
+  sendOk(res, { sections: toDtoList(sections), tables: tableDtos, branchId }, req);
+}));
+
+customerRouter.get('/public/table-qr/:tableId', asyncHandler(async (req, res) => {
+  const table = await col(COLLECTIONS.tables).findOne({ _id: req.params.tableId });
+  if (!table) throw ApiException.notFound('TABLE_NOT_FOUND', 'Table QR is invalid or expired.');
+  const tenant = await col(COLLECTIONS.tenants).findOne({ _id: table.tenantId });
+  if (!tenant || tenant.status === 'SUSPENDED') {
+    throw ApiException.forbidden('RESTAURANT_UNAVAILABLE', 'Restaurant is currently unavailable.');
+  }
+  const branch = await col(COLLECTIONS.branches).findOne({ _id: table.branchId, tenantId: table.tenantId });
+  sendOk(res, {
+    tenantId: String(tenant._id),
+    tenantName: tenant.name,
+    slug: tenant.slug,
+    branchId: String(branch?._id ?? table.branchId),
+    branchName: branch?.name ?? '',
+    address: branch?.address ?? '',
+    tableId: String(table._id),
+    tableNumber: table.tableNumber,
+    capacity: table.capacity,
+    status: table.status,
+  }, req);
+}));
+
+async function quoteCart(body: any) {
+  const tenantId = String(body?.tenantId ?? '');
+  const branchId = String(body?.branchId ?? '');
+  const orderType = String(body?.orderType ?? 'DINE_IN');
+  const branch = branchId ? await col(COLLECTIONS.branches).findOne({ _id: branchId, tenantId }) : null;
+  const snapshots: any[] = [];
+  for (const line of body?.items || []) {
+    const item = await col(COLLECTIONS.menuItems).findOne({ _id: line.menuItemId, tenantId });
+    if (!item) throw ApiException.badRequest('ITEM_NOT_FOUND', `Menu item ${line.menuItemId} not found.`);
+    snapshots.push(buildOrderItemSnapshot(item, line, orderType));
+  }
+  const rawTotals = calculateTotals(snapshots, branch, orderType, 0, 0);
+  const couponDiscount = calculateCouponDiscount(rawTotals.subtotalMinor, body?.couponCode);
+  const totals = calculateTotals(snapshots, branch, orderType, 0, couponDiscount);
+  return { totals, snapshots };
+}
+
+customerRouter.post('/customer/cart/quote', asyncHandler(async (req, res) => {
+  const { totals } = await quoteCart(req.body);
+  sendOk(res, { ...totals, appliedCoupon: req.body?.couponCode ? String(req.body.couponCode).toUpperCase() : '' }, req);
+}));
+
+async function placeCustomerOrder(body: any, customerId: string | null, customerName: string) {
+  const tenantId = String(body?.tenantId ?? '');
+  const branchId = String(body?.branchId ?? '');
+  const tenant = await col(COLLECTIONS.tenants).findOne({ _id: tenantId });
+  if (!tenant || tenant.status === 'SUSPENDED') {
+    throw ApiException.forbidden('RESTAURANT_UNAVAILABLE', 'Restaurant is currently unavailable.');
+  }
+  const { totals, snapshots } = await quoteCart(body);
+  const seq = await nextSequence(`ORD:${tenantId}:${branchId}`, async () =>
+    col(COLLECTIONS.orders).countDocuments({ tenantId, branchId })
+  );
+  const now = nowIso();
+  const table = body?.tableId ? await col(COLLECTIONS.tables).findOne({ _id: body.tableId, tenantId }) : null;
+  const order = {
+    _id: newId(),
+    tenantId,
+    branchId,
+    orderNumber: `ORD-${String(seq).padStart(4, '0')}`,
+    orderType: String(body?.orderType ?? 'DINE_IN'),
+    tableId: table ? String(table._id) : null,
+    tableNumber: table?.tableNumber ?? body?.tableNumber ?? null,
+    customerId,
+    customerName: body?.customerName || customerName || 'Guest',
+    customerPhone: body?.customerPhone || '',
+    deliveryAddress: body?.deliveryAddress || '',
+    status: 'PENDING_WAITER',
+    items: snapshots,
+    totals,
+    appliedCoupon: body?.couponCode ? String(body.couponCode).toUpperCase() : null,
+    createdBy: customerId ?? 'guest',
+    createdByName: body?.customerName || customerName || 'Guest',
+    revision: 1,
+    version: 1,
+    orderNote: body?.notes ?? body?.orderNote ?? '',
+    createdAt: now,
+    updatedAt: now,
+  };
+  await col(COLLECTIONS.orders).insertOne(order);
+  await recordAndBroadcast(tenantId, branchId, 'Order', order._id, 1, 'OrderCreated', 'orders', toDto(order)!);
+  return toDto(order);
+}
+
+customerRouter.post('/customer/orders/guest', asyncHandler(async (req, res) => {
+  sendOk(res, await placeCustomerOrder(req.body, null, String(req.body?.customerName ?? 'Guest')), req);
+}));
+
+customerRouter.post('/customer/orders', asyncHandler(async (req, res) => {
+  const actor = await requireTenantPermission(req, 'customer.orders.create_own');
+  sendOk(res, await placeCustomerOrder({ ...req.body, tenantId: req.body?.tenantId || actor.tenantId }, actor.userId, actor.fullName), req);
+}));
+
+customerRouter.get('/customer/orders', asyncHandler(async (req, res) => {
+  const actor = await requireTenantPermission(req, 'customer.orders.read_own');
+  const list = await col(COLLECTIONS.orders).find({ customerId: actor.userId }).sort({ createdAt: -1 }).toArray();
+  sendOk(res, toDtoList(list), req);
+}));
+
+customerRouter.get('/customer/orders/:orderId', asyncHandler(async (req, res) => {
+  const actor = await requireTenantPermission(req, 'customer.orders.read_own');
+  const order = await col(COLLECTIONS.orders).findOne({ _id: req.params.orderId });
+  if (!order) throw ApiException.notFound('ORDER_NOT_FOUND', 'Order not found.');
+  if (order.customerId !== actor.userId) {
+    throw ApiException.forbidden('ORDER_ACCESS_DENIED', 'You can only access your own orders.');
+  }
+  sendOk(res, toDto(order), req);
+}));
+
+customerRouter.get('/customer/loyalty', asyncHandler(async (req, res) => {
+  const actor = await requireTenantPermission(req, 'customer.loyalty.read_own');
+  let profile = await col(COLLECTIONS.customers).findOne({ tenantId: actor.tenantId, userId: actor.userId });
+  if (!profile) {
+    profile = {
+      _id: newId(),
+      tenantId: actor.tenantId,
+      userId: actor.userId,
+      fullName: actor.fullName,
+      email: actor.email,
+      loyaltyPoints: 0,
+      visitCount: 0,
+      lifetimeSpendMinor: 0,
+      marketingOptIn: false,
+      createdAt: nowIso(),
+    };
+    await col(COLLECTIONS.customers).insertOne(profile);
+  }
+  sendOk(res, toDto(profile), req);
+}));
+
+customerRouter.patch('/customer/preferences', asyncHandler(async (req, res) => {
+  const actor = await requireTenantPermission(req, 'customer.profile.update_own');
+  await col(COLLECTIONS.customers).updateOne(
+    { tenantId: actor.tenantId, userId: actor.userId },
+    { $set: { marketingOptIn: Boolean(req.body?.marketingOptIn), updatedAt: nowIso() } }
+  );
+  sendOk(res, toDto(await col(COLLECTIONS.customers).findOne({ tenantId: actor.tenantId, userId: actor.userId })), req);
+}));
+
+customerRouter.post('/customer/feedback', asyncHandler(async (req, res) => {
+  const actor = await requireTenantPermission(req, 'customer.feedback.create');
+  const doc = {
+    _id: newId(),
+    tenantId: req.body?.tenantId || actor.tenantId,
+    branchId: req.body?.branchId || actor.branchId || '',
+    orderId: req.body?.orderId ?? null,
+    customerId: actor.userId,
+    customerName: actor.fullName,
+    rating: Math.max(1, Math.min(5, Number(req.body?.rating ?? 5))),
+    comment: String(req.body?.comment ?? ''),
+    status: 'OPEN',
+    createdAt: nowIso(),
+  };
+  await col(COLLECTIONS.feedback).insertOne(doc);
+  sendOk(res, toDto(doc), req);
+}));
+
+async function createBooking(body: any, customerId: string | null) {
+  const tableId = String(body?.tableId ?? '');
+  const table = await col(COLLECTIONS.tables).findOne({ _id: tableId });
+  if (!table) throw ApiException.notFound('TABLE_NOT_FOUND', 'Table not found.');
+  const now = nowIso();
+  const doc = {
+    _id: newId(),
+    tenantId: table.tenantId,
+    branchId: table.branchId,
+    tableId: String(table._id),
+    tableNumber: table.tableNumber,
+    customerId,
+    guestName: String(body?.guestName ?? body?.customerName ?? 'Guest'),
+    guestPhone: String(body?.guestPhone ?? body?.phone ?? ''),
+    partySize: Math.max(1, Number(body?.partySize ?? body?.paxCount ?? 2)),
+    reservedFor: body?.reservedFor ?? now,
+    status: 'CONFIRMED',
+    notes: body?.notes ?? '',
+    createdAt: now,
+    updatedAt: now,
+  };
+  await col(COLLECTIONS.tableReservations).insertOne(doc);
+  return toDto(doc);
+}
+
+customerRouter.post('/customer/tables/book/guest', asyncHandler(async (req, res) => {
+  sendOk(res, await createBooking(req.body, null), req);
+}));
+
+customerRouter.post('/customer/tables/book', asyncHandler(async (req, res) => {
+  const actor = await requireTenantPermission(req, 'customer.orders.create_own');
+  sendOk(res, await createBooking(req.body, actor.userId), req);
+}));
+
+async function createWaiterCall(body: any) {
+  const table = await col(COLLECTIONS.tables).findOne({ _id: String(body?.tableId ?? '') });
+  if (!table) throw ApiException.notFound('TABLE_NOT_FOUND', 'Table not found.');
+  const doc = {
+    _id: newId(),
+    tenantId: table.tenantId,
+    branchId: table.branchId,
+    tableId: String(table._id),
+    tableNumber: table.tableNumber,
+    note: String(body?.note ?? 'Customer requested assistance'),
+    status: 'OPEN',
+    createdAt: nowIso(),
+  };
+  await col(COLLECTIONS.waiterCalls).insertOne(doc);
+  await recordAndBroadcast(table.tenantId, table.branchId, 'WaiterCall', doc._id, 1, 'WaiterCallCreated', 'orders', toDto(doc)!);
+  return toDto(doc);
+}
+
+customerRouter.post('/customer/waiter-calls/guest', asyncHandler(async (req, res) => {
+  sendOk(res, await createWaiterCall(req.body), req);
+}));
+
+customerRouter.post('/customer/waiter-calls', asyncHandler(async (req, res) => {
+  sendOk(res, await createWaiterCall(req.body), req);
+}));

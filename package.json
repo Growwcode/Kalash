@@ -7,6 +7,10 @@
   "scripts": {
     "dev:backend": ".\\mvnw.cmd -f backend\\pom.xml spring-boot:run",
     "test:backend": ".\\mvnw.cmd -f backend\\pom.xml test",
+    "dev:mbackend": "pnpm --filter @kalas/mbackend dev",
+    "build:mbackend": "pnpm --filter @kalas/mbackend build",
+    "start:mbackend": "pnpm --filter @kalas/mbackend start",
+    "typecheck:mbackend": "pnpm --filter @kalas/mbackend typecheck",
     "dev:super-admin": "pnpm --filter @kalas/super-admin-web dev",
     "dev:management": "pnpm --filter @kalas/management dev",
     "dev:hotel-admin": "pnpm --filter @kalas/management dev",
