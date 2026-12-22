@@ -35,8 +35,8 @@ export function IntegrationsSyncPage({
   return (
     <>
       <PageHeader
-        title="Edge Sync & API Connectivity"
-        subtitle="Monitor local branch offline sync health, trigger manual cloud sync, and inspect ingested event logs."
+        title="Sync & API"
+        subtitle="Offline sync status and recent event logs"
         actions={
           <>
             <a
@@ -53,10 +53,6 @@ export function IntegrationsSyncPage({
           </>
         }
       />
-
-      <div className="k-help">
-        When your branch runs on <strong>Edge LAN mode</strong> during internet outages, POS and Waiter orders queue locally and automatically push to Cloud when connectivity returns.
-      </div>
 
       {syncStatus && (
         <div className="k-grid k-grid-4" style={{ marginBottom: 18 }}>

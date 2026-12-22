@@ -1,19 +1,17 @@
 import { useMemo, useState } from 'react';
-import { Check, Eye, Printer, RefreshCw, RotateCcw, Search, X } from 'lucide-react';
+import { Check, Eye, Printer, RefreshCw, Search, X } from 'lucide-react';
 import type { KalasApiClient } from '../../../core/api';
 import { ConfirmModal, EmptyState, Modal, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
-import { createIdempotencyKey, formatMoneyMinor } from '../../../core/permissions';
-import { BillingVault3DScene } from '../components/Live3DScenes';
-import type { ApprovalRequestDto, InvoiceDto, OrderDto, PaymentDto, RefundRecordDto } from '../../../core/contracts';
+import { formatMoneyMinor } from '../../../core/permissions';
+import type { ApprovalRequestDto, InvoiceDto, OrderDto, PaymentDto } from '../../../core/contracts';
 
-type BillingTab = 'invoices' | 'payments' | 'refunds' | 'orders' | 'approvals';
+type BillingTab = 'invoices' | 'payments' | 'orders' | 'approvals';
 
 export function BillingPage({
   api,
   orders,
   invoices,
   payments,
-  refunds = [],
   approvals,
   onReload,
   pushToast,
@@ -22,7 +20,6 @@ export function BillingPage({
   orders: OrderDto[];
   invoices: InvoiceDto[];
   payments: PaymentDto[];
-  refunds?: RefundRecordDto[];
   approvals: ApprovalRequestDto[];
   onReload: () => Promise<void>;
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
@@ -38,11 +35,6 @@ export function BillingPage({
   const [selectedOrder, setSelectedOrder] = useState<OrderDto | null>(null);
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceDto | null>(null);
   const [declineTarget, setDeclineTarget] = useState<ApprovalRequestDto | null>(null);
-
-  const [refundTarget, setRefundTarget] = useState<PaymentDto | null>(null);
-  const [refundRupees, setRefundRupees] = useState('');
-  const [refundReason, setRefundReason] = useState('Customer requested refund');
-  const [submittingRefund, setSubmittingRefund] = useState(false);
 
   const currency = invoices[0]?.currency ?? payments[0]?.currency ?? orders[0]?.totals.currency ?? 'INR';
 
@@ -109,17 +101,6 @@ export function BillingPage({
     });
   }, [payments, methodFilter, q]);
 
-  const filteredRefunds = useMemo(() => {
-    return refunds.filter((r) => {
-      if (!q) return true;
-      return (
-        r.reason.toLowerCase().includes(q) ||
-        r.requestedBy.toLowerCase().includes(q) ||
-        r.status.toLowerCase().includes(q)
-      );
-    });
-  }, [refunds, q]);
-
   const filteredApprovals = useMemo(() => {
     return approvals.filter((a) => {
       if (statusFilter !== 'ALL' && a.status !== statusFilter) return false;
@@ -173,32 +154,6 @@ export function BillingPage({
     }
   };
 
-  const handleSubmitRefund = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!refundTarget) return;
-    const amountMinor = Math.round((Number(refundRupees) || 0) * 100);
-    if (amountMinor <= 0 || amountMinor > refundTarget.amountMinor) {
-      pushToast('Enter a valid refund amount up to the payment total', 'error');
-      return;
-    }
-    setSubmittingRefund(true);
-    try {
-      await api.post(
-        `/api/v1/payments/${refundTarget.id}/refund-requests`,
-        { amountMinor, reason: refundReason.trim() || 'Owner refund' },
-        createIdempotencyKey('refund')
-      );
-      pushToast('Refund processed / requested', 'success');
-      setRefundTarget(null);
-      setTab('refunds');
-      await onReload();
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to process refund', 'error');
-    } finally {
-      setSubmittingRefund(false);
-    }
-  };
-
   const switchTab = (next: BillingTab) => {
     setTab(next);
     setStatusFilter('ALL');
@@ -208,24 +163,13 @@ export function BillingPage({
   return (
     <>
       <PageHeader
-        title="Orders, Bills, Payments & Refunds"
-        subtitle="Inspect GST invoices, reprint bills, issue refunds, and approve high-value discounts or void requests."
+        title="Billing & Approvals"
+        subtitle="Invoices, payment statuses, and approvals"
         actions={
           <button type="button" className="k-btn" onClick={() => void handleRefresh()} disabled={refreshing}>
             <RefreshCw size={15} /> {refreshing ? 'Refreshing...' : 'Refresh'}
           </button>
         }
-      />
-
-      <BillingVault3DScene
-        invoices={invoices}
-        payments={payments}
-        approvals={approvals}
-        currency={currency}
-        decidingId={decidingId}
-        onInspectInvoice={(inv) => setSelectedInvoice(inv)}
-        onApprove={(ap) => void handleDecision(ap, true)}
-        onDecline={(ap) => setDeclineTarget(ap)}
       />
 
       <div className="k-grid k-grid-4" style={{ marginBottom: 16 }}>
@@ -240,7 +184,7 @@ export function BillingPage({
         <StatCard
           label="Captured Payments"
           value={formatMoneyMinor(capturedMinor, currency)}
-          hint={`${payments.length} Transactions · ${refunds.length} Refunds`}
+          hint={`${payments.length} Transactions`}
           tone="success"
           onClick={() => switchTab('payments')}
         />
@@ -259,7 +203,7 @@ export function BillingPage({
             <div>
               <strong style={{ fontSize: 15, color: '#92400e' }}>Pending Approvals ({pendingApprovals.length})</strong>
               <div className="k-muted" style={{ color: '#78350f' }}>
-                Discounts, voids, or refunds above manager limits awaiting owner review
+                Order cancellations or requests awaiting owner review
               </div>
             </div>
             <button type="button" className="k-btn k-btn-sm" onClick={() => switchTab('approvals')}>
@@ -318,9 +262,6 @@ export function BillingPage({
             <button type="button" className={`k-tab ${tab === 'payments' ? 'active' : ''}`} onClick={() => switchTab('payments')}>
               Payments ({payments.length})
             </button>
-            <button type="button" className={`k-tab ${tab === 'refunds' ? 'active' : ''}`} onClick={() => switchTab('refunds')}>
-              Refunds ({refunds.length})
-            </button>
             <button type="button" className={`k-tab ${tab === 'orders' ? 'active' : ''}`} onClick={() => switchTab('orders')}>
               Orders ({orders.length})
             </button>
@@ -344,7 +285,7 @@ export function BillingPage({
         {tab === 'invoices' && (
           <>
             <div className="k-row" style={{ gap: 6, marginBottom: 12 }}>
-              {['ALL', 'ISSUED', 'PARTIALLY_PAID', 'PAID', 'REFUNDED'].map((st) => (
+              {['ALL', 'ISSUED', 'PARTIALLY_PAID', 'PAID'].map((st) => (
                 <button
                   key={st}
                   type="button"
@@ -443,7 +384,6 @@ export function BillingPage({
                       <th>Status</th>
                       <th>Collected By</th>
                       <th>Captured At</th>
-                      <th>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -455,23 +395,6 @@ export function BillingPage({
                         <td><StatusBadge status={p.status} /></td>
                         <td>{p.capturedBy}</td>
                         <td className="k-muted">{new Date(p.capturedAt).toLocaleString()}</td>
-                        <td>
-                          {p.status === 'CAPTURED' ? (
-                            <button
-                              type="button"
-                              className="k-btn k-btn-sm"
-                              onClick={() => {
-                                setRefundTarget(p);
-                                setRefundRupees(((p.amountMinor || 0) / 100).toFixed(2));
-                                setRefundReason('Customer requested refund');
-                              }}
-                            >
-                              <RotateCcw size={13} /> Refund
-                            </button>
-                          ) : (
-                            <span className="k-muted">—</span>
-                          )}
-                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -479,44 +402,6 @@ export function BillingPage({
               </div>
             )}
           </>
-        )}
-
-        {tab === 'refunds' && (
-          filteredRefunds.length === 0 ? (
-            <EmptyState
-              title="No refunds recorded"
-              description="Processed or pending refund requests appear here with full audit tracking."
-            />
-          ) : (
-            <div className="k-table-wrap">
-              <table className="k-table">
-                <thead>
-                  <tr>
-                    <th>Refund ID</th>
-                    <th>Amount</th>
-                    <th>Reason</th>
-                    <th>Requested By</th>
-                    <th>Approved By</th>
-                    <th>Status</th>
-                    <th>Date</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredRefunds.map((rf) => (
-                    <tr key={rf.id}>
-                      <td className="k-mono">{rf.id.slice(0, 8)}</td>
-                      <td><strong>{formatMoneyMinor(rf.amountMinor, rf.currency)}</strong></td>
-                      <td>{rf.reason}</td>
-                      <td>{rf.requestedBy}</td>
-                      <td>{rf.approvedBy || '-'}</td>
-                      <td><StatusBadge status={rf.status} /></td>
-                      <td className="k-muted">{new Date(rf.createdAt).toLocaleString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )
         )}
 
         {tab === 'orders' && (
@@ -592,7 +477,7 @@ export function BillingPage({
               ))}
             </div>
             {filteredApprovals.length === 0 ? (
-              <EmptyState title="No approval requests" description="High-value discount, void, refund, and PO approval requests appear here." />
+              <EmptyState title="No approval requests" description="Waiter order cancellation requests appear here for owner approval." />
             ) : (
               <div className="k-table-wrap">
                 <table className="k-table">
@@ -730,46 +615,6 @@ export function BillingPage({
               </button>
             </div>
           </div>
-        )}
-      </Modal>
-
-      {/* Issue Refund Modal */}
-      <Modal open={Boolean(refundTarget)} title="Issue Payment Refund" onClose={() => setRefundTarget(null)} maxWidth={440}>
-        {refundTarget && (
-          <form onSubmit={handleSubmitRefund}>
-            <div className="k-help">
-              Payment Ref: <span className="k-mono">{refundTarget.providerReference}</span> · Max refundable:{' '}
-              <strong>{formatMoneyMinor(refundTarget.amountMinor, refundTarget.currency)}</strong>
-            </div>
-            <div className="k-field">
-              <label className="k-label">Refund Amount (₹)</label>
-              <input
-                className="k-input"
-                type="number"
-                step="0.01"
-                min="0.01"
-                max={(refundTarget.amountMinor / 100).toFixed(2)}
-                required
-                value={refundRupees}
-                onChange={(e) => setRefundRupees(e.target.value)}
-              />
-            </div>
-            <div className="k-field">
-              <label className="k-label">Reason (Audited)</label>
-              <input
-                className="k-input"
-                required
-                value={refundReason}
-                onChange={(e) => setRefundReason(e.target.value)}
-              />
-            </div>
-            <div className="k-row" style={{ justifyContent: 'flex-end' }}>
-              <button type="button" className="k-btn" onClick={() => setRefundTarget(null)}>Cancel</button>
-              <button type="submit" className="k-btn k-btn-danger" disabled={submittingRefund}>
-                {submittingRefund ? 'Processing...' : 'Process Refund'}
-              </button>
-            </div>
-          </form>
         )}
       </Modal>
 

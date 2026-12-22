@@ -343,6 +343,48 @@ export default function App() {
 
   const cartCount = cart.reduce((a, b) => a + b.quantity, 0);
 
+  const requestBill = async (targetOrder?: OrderDto | null) => {
+    const tId = targetOrder?.tableId || selectedTableId;
+    if (!selectedRestaurant) {
+      pushToast('Select a restaurant before requesting the bill.', 'error');
+      return;
+    }
+    if (!tId) {
+      pushToast('Scan the QR code on your table first.', 'error');
+      return;
+    }
+    try {
+      const endpoint = user ? '/api/v1/customer/waiter-calls' : '/api/v1/customer/waiter-calls/guest';
+      const callLabel = targetOrder?.tableNumber
+        ? `Table ${targetOrder.tableNumber}`
+        : tableNumberLabel
+          ? `Table ${tableNumberLabel}`
+          : selectedSeatLabel || 'A table';
+      await api.post(endpoint, {
+        tenantId: selectedRestaurant.tenantId,
+        branchId: selectedRestaurant.branchId,
+        tableId: tId,
+        chairNumbers: targetOrder?.chairNumbers ?? selectedChairNumbers,
+        orderId: targetOrder?.id ?? trackedOrder?.id ?? null,
+        customerName: user?.fullName ?? 'Guest',
+        reason: 'BILL_REQUEST',
+        note: `${callLabel} requested the bill`,
+      });
+      if (targetOrder) {
+        setTrackedOrder({ ...targetOrder, status: 'BILL_REQUESTED' });
+      } else if (trackedOrder && trackedOrder.tableId === tId) {
+        setTrackedOrder({ ...trackedOrder, status: 'BILL_REQUESTED' });
+      }
+      pushToast(`Bill requested for ${callLabel}. Waiter & Cashier notified!`, 'success');
+      if (user) {
+        await loadCustomerAccountData();
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not request bill', 'error');
+      throw err;
+    }
+  };
+
   if (section === 'home') {
     return (
       <HomePage
@@ -388,6 +430,7 @@ export default function App() {
             throw err;
           }
         }}
+        onRequestBill={() => requestBill(trackedOrder && trackedOrder.tableId === selectedTableId ? trackedOrder : null)}
       />
     );
   }
@@ -503,7 +546,9 @@ export default function App() {
           onPlaceOrder={placeOrder}
         />
       )}
-      {section === 'tracking' && <OrderTrackingPage trackedOrder={trackedOrder} />}
+      {section === 'tracking' && (
+        <OrderTrackingPage trackedOrder={trackedOrder} onRequestBill={(o) => requestBill(o)} />
+      )}
     </CustomerShell>
   );
 }

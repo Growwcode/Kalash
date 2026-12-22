@@ -237,8 +237,8 @@ export function ReportsPage({
   return (
     <>
       <PageHeader
-        title="Reports & Business Analytics"
-        subtitle="Audited sales, GST tax breakdown, item performance, cash shift variances, expenses, and stock reports."
+        title="Reports"
+        subtitle="Sales, GST, items, payments, shifts, and stock"
         actions={
           <button type="button" className="k-btn k-btn-primary" onClick={handleExportCurrentTab}>
             <Download size={15} /> Export Current Report CSV

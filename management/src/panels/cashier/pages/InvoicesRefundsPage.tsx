@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Download, Search } from 'lucide-react';
-import { EmptyState, Modal, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
+import { EmptyState, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
-import { createIdempotencyKey, formatMoneyMinor } from '../../../core/permissions';
+import { formatMoneyMinor } from '../../../core/permissions';
 import type { InvoiceDto, PaymentDto } from '../../../core/contracts';
 import type { PrintPreviewTarget } from '../PrintReceiptModal';
 
@@ -15,7 +15,6 @@ export function InvoicesRefundsPage({
   onPrintTarget,
   onOpenPartPay,
   onReload,
-  pushToast,
 }: {
   api: KalasApiClient;
   invoices: InvoiceDto[];
@@ -23,12 +22,10 @@ export function InvoicesRefundsPage({
   onPrintTarget: (target: PrintPreviewTarget) => void;
   onOpenPartPay: (invoice: InvoiceDto) => void;
   onReload: () => Promise<void>;
-  pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
+  pushToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
   const [tab, setTab] = useState<TabKind>('ALL_BILLS');
   const [search, setSearch] = useState('');
-  const [refundTarget, setRefundTarget] = useState<PaymentDto | null>(null);
-  const [refundForm, setRefundForm] = useState({ amountMinor: 0, reason: '' });
 
   const totalBilledMinor = useMemo(() => invoices.reduce((s, i) => s + i.totalMinor, 0), [invoices]);
   const totalCollectedMinor = useMemo(
@@ -68,19 +65,6 @@ export function InvoicesRefundsPage({
     );
   }, [payments, q]);
 
-  const handleRefundSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!refundTarget) return;
-    try {
-      await api.post(`/api/v1/payments/${refundTarget.id}/refund-requests`, refundForm, createIdempotencyKey('refund'));
-      pushToast('Refund request submitted for approval', 'success');
-      setRefundTarget(null);
-      await onReload();
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to submit refund request', 'error');
-    }
-  };
-
   const exportCsv = () => {
     const headers = ['InvoiceNumber,OrderNumber,Table,Customer,TotalINR,PaidINR,DueINR,Reprints,Status,IssuedAt'];
     const rows = filteredInvoices.map((i) =>
@@ -109,8 +93,8 @@ export function InvoicesRefundsPage({
   return (
     <div style={{ padding: 20 }}>
       <PageHeader
-        title="Invoices, Due / Credit & Refunds"
-        subtitle="Settle pending customer dues, collect split payments, print/reprint audited bills, or raise refunds."
+        title="Invoices & Payments"
+        subtitle="Settle pending customer dues, collect split payments, and print/reprint bills."
         actions={
           <button type="button" className="pp-btn-outline" onClick={exportCsv}>
             <Download size={14} /> Export Bills CSV
@@ -155,7 +139,7 @@ export function InvoicesRefundsPage({
               style={{ padding: '5px 12px', fontSize: 12 }}
               onClick={() => setTab('PAYMENTS')}
             >
-              Payments &amp; Refunds ({payments.length})
+              Payments ({payments.length})
             </button>
           </div>
           <div style={{ position: 'relative', width: 240 }}>
@@ -241,7 +225,7 @@ export function InvoicesRefundsPage({
         ) : (
           <div className="k-table-wrap">
             <table className="k-table">
-              <thead><tr><th>Payment Ref</th><th>Method</th><th>Amount</th><th>Status</th><th>Time</th><th>Action</th></tr></thead>
+              <thead><tr><th>Payment Ref</th><th>Method</th><th>Amount</th><th>Status</th><th>Time</th></tr></thead>
               <tbody>
                 {filteredPayments.map((p) => (
                   <tr key={p.id}>
@@ -250,21 +234,6 @@ export function InvoicesRefundsPage({
                     <td><strong>{formatMoneyMinor(p.amountMinor, p.currency)}</strong></td>
                     <td><StatusBadge status={p.status} /></td>
                     <td className="k-muted">{new Date(p.capturedAt).toLocaleString()}</td>
-                    <td>
-                      {p.status === 'CAPTURED' && (
-                        <button
-                          type="button"
-                          className="pp-btn-red"
-                          style={{ padding: '5px 10px', fontSize: 12 }}
-                          onClick={() => {
-                            setRefundTarget(p);
-                            setRefundForm({ amountMinor: p.amountMinor, reason: '' });
-                          }}
-                        >
-                          Request Refund
-                        </button>
-                      )}
-                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -272,28 +241,6 @@ export function InvoicesRefundsPage({
           </div>
         )}
       </div>
-
-      <Modal open={Boolean(refundTarget)} title="Request Payment Refund" onClose={() => setRefundTarget(null)}>
-        <form onSubmit={handleRefundSubmit}>
-          <div className="k-field">
-            <label className="k-label">Amount (₹)</label>
-            <input
-              className="k-input"
-              type="number"
-              step="0.01"
-              max={(refundTarget?.amountMinor ?? 0) / 100}
-              min={0.01}
-              value={refundForm.amountMinor / 100}
-              onChange={(e) => setRefundForm({ ...refundForm, amountMinor: Math.round(Number(e.target.value) * 100) })}
-            />
-          </div>
-          <div className="k-field">
-            <label className="k-label">Reason</label>
-            <input className="k-input" required value={refundForm.reason} onChange={(e) => setRefundForm({ ...refundForm, reason: e.target.value })} />
-          </div>
-          <button type="submit" className="pp-btn-red">Submit Refund Request</button>
-        </form>
-      </Modal>
     </div>
   );
 }

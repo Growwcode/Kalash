@@ -1770,3 +1770,102 @@ button, input, select, textarea { font-family: inherit; }
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Collapsible desktop sidebar (Admin, Manager, Kitchen) */
+.k-desktop-sidebar {
+  transition: width 0.18s ease;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+}
+
+.k-desktop-sidebar.collapsed {
+  width: 68px;
+}
+
+.k-desktop-sidebar.collapsed .k-sidebar-brand {
+  padding: 12px 8px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.k-brand-mini {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 800;
+  font-size: 15px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.k-sidebar-collapse-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.k-sidebar-collapse-btn:hover {
+  background: var(--surface-muted);
+  color: var(--text);
+  border-color: #d1d5db;
+}
+
+.k-mobile-drawer .k-sidebar-collapse-btn {
+  display: none;
+}
+
+.k-desktop-sidebar.collapsed .k-nav {
+  padding: 10px 8px;
+  align-items: center;
+}
+
+.k-desktop-sidebar.collapsed .k-nav-group {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.k-desktop-sidebar.collapsed .k-nav-item {
+  width: 44px;
+  height: 40px;
+  padding: 0;
+  justify-content: center;
+  border-left: none;
+  position: relative;
+}
+
+.k-nav-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--primary);
+}
+
+.k-desktop-sidebar.collapsed .k-sidebar-user {
+  padding: 10px 8px;
+}
+
+.k-sidebar-user-actions-col {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}

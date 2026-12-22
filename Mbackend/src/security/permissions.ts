@@ -72,7 +72,7 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
   WAITER: [
     'tables.read_assigned', 'tables.assign', 'orders.create', 'orders.read_assigned',
     'orders.add_items', 'orders.request_cancel', 'orders.read_kitchen_status',
-    'orders.request_bill', 'orders.transfer_limited',
+    'orders.transfer_limited',
   ],
   KITCHEN_STAFF: [
     'kitchen.tickets.read_station', 'kitchen.ticket.start',

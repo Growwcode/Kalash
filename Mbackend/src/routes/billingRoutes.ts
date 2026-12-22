@@ -71,34 +71,7 @@ async function createInvoiceForOrder(
     orderPatch.totals = totals;
     orderPatch.discountReason = 'Complimentary';
   } else if ((opts.discountPercent !== undefined && opts.discountPercent > 0) || bogoApplied) {
-    const pct = opts.discountPercent !== undefined ? Math.max(0, opts.discountPercent) : Number(order.discountPercentApplied || 0);
-    if (opts.discountPercent !== undefined && opts.discountPercent > 0 && actor.role !== ROLES.HOTEL_ADMIN) {
-      const m = await col(COLLECTIONS.memberships).findOne({ _id: actor.membershipId });
-      const maxDiscount = Number(m?.maxDiscountPercent ?? 0);
-      if (opts.discountPercent > maxDiscount) {
-        const approvalDoc = {
-          _id: newId(),
-          tenantId: actor.tenantId,
-          branchId: order.branchId,
-          type: 'DISCOUNT',
-          targetId: String(order._id),
-          targetLabel: `Order ${order.orderNumber} (${opts.discountPercent}% discount)`,
-          requestedPercent: opts.discountPercent,
-          amountMinor: Math.floor((Number(totals.subtotalMinor ?? 0) * opts.discountPercent) / 100),
-          reason: opts.discountReason || 'Requested POS discount',
-          requestedBy: actor.userId,
-          requestedByName: actor.fullName,
-          status: 'PENDING',
-          createdAt: nowIso(),
-          updatedAt: nowIso(),
-        };
-        await col(COLLECTIONS.approvalRequests).insertOne(approvalDoc);
-        throw ApiException.forbidden(
-          'DISCOUNT_APPROVAL_REQUIRED',
-          `Discount ${opts.discountPercent}% exceeds your limit (${maxDiscount}%). Approval request sent to manager.`
-        );
-      }
-    }
+    const pct = opts.discountPercent !== undefined ? Math.max(0, Math.min(100, opts.discountPercent)) : Number(order.discountPercentApplied || 0);
     const extra = bogoApplied ? computeBogoDiscount(order.items || []) : 0;
     totals = calculateTotals(order.items || [], branch, order.orderType, pct, extra);
     orderPatch.discountPercentApplied = pct;

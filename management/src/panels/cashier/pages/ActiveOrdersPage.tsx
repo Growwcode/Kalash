@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { ArrowRightLeft, Printer, Receipt, Search, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, Check, CheckCircle2, Printer, Receipt, Search, Trash2 } from 'lucide-react';
 import { EmptyState, Modal, PageHeader, StatusBadge } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
 import { formatMoneyMinor } from '../../../core/permissions';
-import type { DiningTableDto, InvoiceDto, OrderDto } from '../../../core/contracts';
+import type { DiningTableDto, InvoiceDto, OrderDto, WaiterCallDto } from '../../../core/contracts';
 import type { PrintPreviewTarget } from '../PrintReceiptModal';
 
 type OrdersFilterTab = 'ALL_ACTIVE' | 'HOLD' | 'READY' | 'BILL_REQUESTED' | 'COMPLETED';
@@ -14,6 +14,7 @@ export function ActiveOrdersPage({
   activeOrdersList,
   invoices,
   tables,
+  waiterCalls = [],
   onOpenOrder,
   onOpenSplitPayment,
   onPrintTarget,
@@ -26,6 +27,7 @@ export function ActiveOrdersPage({
   activeOrdersList: OrderDto[];
   invoices: InvoiceDto[];
   tables: DiningTableDto[];
+  waiterCalls?: WaiterCallDto[];
   onOpenOrder: (order: OrderDto) => void;
   onOpenSplitPayment: (invoice: InvoiceDto) => void;
   onPrintTarget: (target: PrintPreviewTarget) => void;
@@ -45,6 +47,13 @@ export function ActiveOrdersPage({
   const readyCount = useMemo(() => activeOrdersList.filter((o) => o.status === 'READY' || o.status === 'SERVED').length, [activeOrdersList]);
   const billReqCount = useMemo(() => activeOrdersList.filter((o) => o.status === 'BILL_REQUESTED' || o.status === 'BILLED').length, [activeOrdersList]);
   const completedList = useMemo(() => orders.filter((o) => o.status === 'PAID' || o.status === 'CANCELLED'), [orders]);
+  const openCustomerBillRequests = useMemo(
+    () =>
+      waiterCalls
+        .filter((c) => c.reason === 'BILL_REQUEST' && c.status !== 'COMPLETED')
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
+    [waiterCalls]
+  );
 
   const list = useMemo(() => {
     let src = activeOrdersList;
@@ -68,8 +77,125 @@ export function ActiveOrdersPage({
     <div style={{ padding: 20 }}>
       <PageHeader
         title="Active, Hold & Live Branch Orders"
-        subtitle="Resume Hold bills, move tables, print KOTs, collect split payments, or request voids."
+        subtitle="Resume Hold bills, move tables, print KOTs, collect split payments, or handle customer bill requests."
       />
+
+      {openCustomerBillRequests.length > 0 && (
+        <div className="k-card" style={{ marginBottom: 16, borderLeft: '4px solid #d97706', background: '#fffbeb' }}>
+          <div className="k-between" style={{ marginBottom: 10 }}>
+            <div className="k-row" style={{ gap: 8 }}>
+              <Receipt size={16} color="#b45309" />
+              <strong style={{ color: '#92400e' }}>
+                Customer Bill Requests ({openCustomerBillRequests.length})
+              </strong>
+            </div>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {openCustomerBillRequests.map((req) => {
+              const matchedOrder = req.orderId
+                ? orders.find((o) => o.id === req.orderId)
+                : orders.find((o) => o.tableId === req.tableId && !['PAID', 'CANCELLED'].includes(o.status));
+              const label = req.seatLabel || `Table ${req.tableNumber}`;
+              const isAccepted = req.status === 'ACKNOWLEDGED';
+              return (
+                <div
+                  key={req.id}
+                  className="k-between"
+                  style={{
+                    background: '#ffffff',
+                    border: '1px solid #fde68a',
+                    borderRadius: 8,
+                    padding: '10px 14px',
+                    gap: 10,
+                  }}
+                >
+                  <div>
+                    <div className="k-row" style={{ gap: 8 }}>
+                      <StatusBadge status={isAccepted ? 'ACCEPTED' : 'PENDING'} label={isAccepted ? 'ACCEPTED' : 'REQUESTED'} />
+                      <strong>{label}</strong>
+                      {(req.orderNumber || matchedOrder?.orderNumber) && (
+                        <span className="k-mono k-muted" style={{ fontSize: 12 }}>
+                          {req.orderNumber || matchedOrder?.orderNumber}
+                        </span>
+                      )}
+                      {(matchedOrder?.totals?.totalMinor ?? req.totalMinor) ? (
+                        <strong>
+                          {formatMoneyMinor(
+                            matchedOrder?.totals?.totalMinor ?? Number(req.totalMinor ?? 0),
+                            matchedOrder?.totals?.currency ?? 'INR'
+                          )}
+                        </strong>
+                      ) : null}
+                    </div>
+                    <div className="k-muted" style={{ fontSize: 12, marginTop: 3 }}>
+                      Requested at {new Date(req.createdAt).toLocaleTimeString()}
+                      {req.acknowledgedBy || req.acknowledgedByName
+                        ? ` · Accepted by ${req.acknowledgedBy || req.acknowledgedByName}${req.acknowledgedByRole ? ` (${req.acknowledgedByRole.replace(/_/g, ' ')})` : ''}`
+                        : ''}
+                    </div>
+                  </div>
+                  <div className="k-row" style={{ gap: 6 }}>
+                    {req.status === 'OPEN' && (
+                      <button
+                        type="button"
+                        className="pp-btn-red"
+                        style={{ padding: '5px 10px', fontSize: 12 }}
+                        disabled={busyId === req.id}
+                        onClick={async () => {
+                          setBusyId(req.id);
+                          try {
+                            await api.post(`/api/v1/waiter/calls/${req.id}/ack`);
+                            pushToast(`Accepted bill request for ${label}`, 'success');
+                            await onReload();
+                          } catch (err) {
+                            pushToast(err instanceof Error ? err.message : 'Unable to accept bill request', 'error');
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                      >
+                        <Check size={13} /> Accept
+                      </button>
+                    )}
+                    {matchedOrder && !['PAID', 'CANCELLED'].includes(matchedOrder.status) && (
+                      <button
+                        type="button"
+                        className="pp-btn-outline"
+                        style={{ padding: '5px 10px', fontSize: 12 }}
+                        onClick={() => onOpenOrder(matchedOrder)}
+                      >
+                        Open in POS
+                      </button>
+                    )}
+                    {isAccepted && (
+                      <button
+                        type="button"
+                        className="pp-btn-dark"
+                        style={{ padding: '5px 10px', fontSize: 12 }}
+                        disabled={busyId === req.id}
+                        onClick={async () => {
+                          setBusyId(req.id);
+                          try {
+                            await api.post(`/api/v1/waiter/calls/${req.id}/complete`);
+                            pushToast(`Marked bill request done for ${label}`, 'success');
+                            await onReload();
+                          } catch (err) {
+                            pushToast(err instanceof Error ? err.message : 'Unable to update bill request', 'error');
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                      >
+                        <CheckCircle2 size={13} /> Mark Done
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="k-card">
         <div className="k-between" style={{ marginBottom: 14, paddingBottom: 12, borderBottom: '1px solid var(--border)' }}>

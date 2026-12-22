@@ -1,24 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { BriefcaseBusiness, Calculator, Clock, Copy, Download, Eye, EyeOff, Flame, Plus, RefreshCw, Search, Shield, UtensilsCrossed } from 'lucide-react';
-import { ConfirmModal, EmptyState, Modal, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
-import { StaffDutyFloor3DScene } from '../components/Enterprise3DScenes';
+import { Clock, Copy, Download, Eye, EyeOff, Plus, RefreshCw, Search, Shield } from 'lucide-react';
+import { ConfirmModal, EmptyState, Modal, PageHeader, StatusBadge } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
-import { formatMoneyMinor } from '../../../core/permissions';
-import type { BranchDto, HotelSettingsDto, StaffMemberDto, StaffShiftLogDto } from '../../../core/contracts';
+import type { StaffMemberDto, StaffShiftLogDto } from '../../../core/contracts';
 
 const ROLE_OPTIONS = [
-  { value: 'CASHIER', label: 'Cashier (POS Billing)', panelPath: '/cashier', defaultDisc: 10, defaultRefund: 0 },
-  { value: 'HOTEL_MANAGER', label: 'Branch Manager', panelPath: '/manager', defaultDisc: 20, defaultRefund: 500 },
-  { value: 'WAITER', label: 'Waiter (Table Service)', panelPath: 'Waiter App', defaultDisc: 0, defaultRefund: 0 },
-  { value: 'KITCHEN_STAFF', label: 'Kitchen Panel (KDS)', panelPath: '/kitchen', defaultDisc: 0, defaultRefund: 0 },
-  { value: 'HOTEL_ADMIN', label: 'Hotel Admin (Co-Owner)', panelPath: '/hotel-admin', defaultDisc: 100, defaultRefund: 10000 },
-];
-
-const PANEL_ACCESS_CARDS = [
-  { role: 'HOTEL_MANAGER', title: 'Managers', subtitle: 'Multiple branch managers', path: '/manager', btnLabel: 'Add Manager', icon: BriefcaseBusiness, tone: 'info' as const },
-  { role: 'CASHIER', title: 'Cashiers (POS)', subtitle: 'Multiple billing counters', path: '/cashier', btnLabel: 'Add Cashier', icon: Calculator, tone: 'warning' as const },
-  { role: 'WAITER', title: 'Waiters', subtitle: 'Multiple waiter devices', path: 'Waiter App', btnLabel: 'Add Waiter', icon: UtensilsCrossed, tone: 'success' as const },
-  { role: 'KITCHEN_STAFF', title: 'Kitchen Panels', subtitle: 'Multiple KDS screens', path: '/kitchen', btnLabel: 'Add Kitchen', icon: Flame, tone: 'danger' as const },
+  { value: 'CASHIER', label: 'Cashier (POS Billing)', panelPath: '/cashier' },
+  { value: 'HOTEL_MANAGER', label: 'Manager', panelPath: '/manager' },
+  { value: 'WAITER', label: 'Waiter (Table Service)', panelPath: 'Waiter App' },
+  { value: 'KITCHEN_STAFF', label: 'Kitchen Panel (KDS)', panelPath: '/kitchen' },
+  { value: 'HOTEL_ADMIN', label: 'Hotel Admin (Co-Owner)', panelPath: '/hotel-admin' },
 ];
 
 function generateStaffPassword(length = 10): string {
@@ -34,18 +25,14 @@ export function StaffManagementPage({
   api,
   staff,
   staffShifts = [],
-  branches,
   activeBranchId,
-  settings,
   onReload,
   pushToast,
 }: {
   api: KalasApiClient;
   staff: StaffMemberDto[];
   staffShifts?: StaffShiftLogDto[];
-  branches: BranchDto[];
   activeBranchId: string;
-  settings: HotelSettingsDto | null;
   onReload: () => Promise<void>;
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
@@ -64,7 +51,6 @@ export function StaffManagementPage({
     panelPath: string;
     email: string;
     password: string;
-    branchNames: string;
   } | null>(null);
   const [newStaff, setNewStaff] = useState<{
     fullName: string;
@@ -72,29 +58,20 @@ export function StaffManagementPage({
     phone: string;
     role: string;
     password: string;
-    branchIds: string[];
-    maxDiscountPercent: number;
-    maxRefundRupees: number;
   }>({
     fullName: '',
     email: '',
     phone: '',
     role: 'CASHIER',
     password: '',
-    branchIds: [],
-    maxDiscountPercent: 10,
-    maxRefundRupees: 0,
   });
 
   const [editingStaff, setEditingStaff] = useState<StaffMemberDto | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editStaffForm, setEditStaffForm] = useState<{
     role: string;
-    maxDiscountPercent: number;
-    maxRefundRupees: number;
-    branchIds: string[];
     resetPassword: string;
-  }>({ role: 'CASHIER', maxDiscountPercent: 10, maxRefundRupees: 0, branchIds: [], resetPassword: '' });
+  }>({ role: 'CASHIER', resetPassword: '' });
 
   const [confirmToggleTarget, setConfirmToggleTarget] = useState<StaffMemberDto | null>(null);
   const [togglingStatus, setTogglingStatus] = useState(false);
@@ -115,19 +92,6 @@ export function StaffManagementPage({
     });
   }, [staff, search, roleFilter, statusFilter]);
 
-  const activeCount = useMemo(() => staff.filter((s) => s.status === 'ACTIVE').length, [staff]);
-  const onDutyCount = useMemo(() => staff.filter((s) => s.onDuty && s.status === 'ACTIVE').length, [staff]);
-
-  const activeCountByRole = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const s of staff) {
-      if (s.status === 'ACTIVE') {
-        map.set(s.role, (map.get(s.role) ?? 0) + 1);
-      }
-    }
-    return map;
-  }, [staff]);
-
   const openCreateModalForRole = (role: string) => {
     const meta = ROLE_OPTIONS.find((r) => r.value === role) ?? ROLE_OPTIONS[0];
     setShowNewPass(false);
@@ -137,9 +101,6 @@ export function StaffManagementPage({
       phone: '',
       role: meta.value,
       password: '',
-      branchIds: activeBranchId ? [activeBranchId] : (branches[0] ? [branches[0].id] : []),
-      maxDiscountPercent: meta.defaultDisc,
-      maxRefundRupees: meta.defaultRefund,
     });
     setStaffModal(true);
   };
@@ -148,9 +109,6 @@ export function StaffManagementPage({
     setEditingStaff(s);
     setEditStaffForm({
       role: s.role,
-      maxDiscountPercent: s.maxDiscountPercent ?? 0,
-      maxRefundRupees: (s.maxRefundMinor ?? 0) / 100,
-      branchIds: s.branchIds ?? [],
       resetPassword: '',
     });
   };
@@ -162,13 +120,7 @@ export function StaffManagementPage({
       pushToast('Password is required and must be at least 6 characters', 'error');
       return;
     }
-    const targetBranches = newStaff.branchIds.length > 0
-      ? newStaff.branchIds
-      : (activeBranchId ? [activeBranchId] : []);
-    if (targetBranches.length === 0) {
-      pushToast('Please select at least one branch for this login', 'error');
-      return;
-    }
+    const targetBranches = activeBranchId ? [activeBranchId] : [];
     setSavingNew(true);
     try {
       await api.post('/api/v1/staff/invitations', {
@@ -178,20 +130,16 @@ export function StaffManagementPage({
         role: newStaff.role,
         password: rawPassword,
         branchIds: targetBranches,
-        maxDiscountPercent: Math.max(0, Number(newStaff.maxDiscountPercent) || 0),
-        maxRefundMinor: Math.max(0, Math.round((Number(newStaff.maxRefundRupees) || 0) * 100)),
+        maxDiscountPercent: 100,
+        maxRefundMinor: 0,
       });
       const roleMeta = ROLE_OPTIONS.find((r) => r.value === newStaff.role);
-      const branchNames = targetBranches
-        .map((bid) => branches.find((b) => b.id === bid)?.name ?? bid)
-        .join(', ');
       setCreatedLogin({
         fullName: newStaff.fullName.trim(),
         roleLabel: roleMeta?.label ?? newStaff.role.replace(/_/g, ' '),
         panelPath: roleMeta?.panelPath ?? '/',
         email: newStaff.email.trim().toLowerCase(),
         password: rawPassword,
-        branchNames,
       });
       pushToast(`${roleMeta?.label ?? newStaff.role.replace(/_/g, ' ')} login created`, 'success');
       setStaffModal(false);
@@ -200,19 +148,6 @@ export function StaffManagementPage({
       pushToast(err instanceof Error ? err.message : 'Unable to create employee account', 'error');
     } finally {
       setSavingNew(false);
-    }
-  };
-
-  const toggleDuty = async (s: StaffMemberDto) => {
-    setDutyBusyId(s.id);
-    try {
-      await api.patch(`/api/v1/staff/${s.id}/duty`, { onDuty: !s.onDuty });
-      pushToast(`${s.fullName} marked ${!s.onDuty ? 'On Duty' : 'Off Duty'}`, 'success');
-      await onReload();
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to update duty status', 'error');
-    } finally {
-      setDutyBusyId(null);
     }
   };
 
@@ -297,60 +232,17 @@ export function StaffManagementPage({
   return (
     <>
       <PageHeader
-        title="Staff, Panel Logins & Shift Duty"
-        subtitle="Create multiple Manager, Cashier, Waiter & Kitchen Panel logins. No panel can be accessed unless you create an active account here."
+        title="Staff & Logins"
+        subtitle="Manage logins, roles, and shift attendance"
         actions={
           <button
             type="button"
             className="k-btn k-btn-primary"
             onClick={() => openCreateModalForRole('CASHIER')}
           >
-            <Plus size={15} /> Create Panel / Staff Login
+            <Plus size={15} /> Add Login
           </button>
         }
-      />
-
-      <div className="k-grid k-grid-4" style={{ marginBottom: 14 }}>
-        {PANEL_ACCESS_CARDS.map((card) => {
-          const Icon = card.icon;
-          const count = activeCountByRole.get(card.role) ?? 0;
-          return (
-            <div key={card.role} className="k-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div className="k-between" style={{ gap: 8 }}>
-                <div className="k-row" style={{ gap: 8 }}>
-                  <Icon size={17} />
-                  <strong style={{ fontSize: 14 }}>{card.title}</strong>
-                </div>
-                <span className="k-badge k-badge-info">{count} active</span>
-              </div>
-              <div className="k-muted" style={{ fontSize: 12 }}>
-                {card.subtitle} · <span className="k-mono">{card.path}</span>
-              </div>
-              <button
-                type="button"
-                className="k-btn k-btn-sm k-btn-primary"
-                style={{ width: '100%' }}
-                onClick={() => openCreateModalForRole(card.role)}
-              >
-                <Plus size={13} /> {card.btnLabel}
-              </button>
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="k-grid k-grid-3" style={{ marginBottom: 16 }}>
-        <StatCard label="Total Team Members" value={staff.length} hint="Across selected scope" />
-        <StatCard label="Active Logins" value={activeCount} tone="success" hint={`${staff.length - activeCount} deactivated`} />
-        <StatCard label="Currently On Duty" value={onDutyCount} tone="info" hint="Active shift roster" />
-      </div>
-
-      <StaffDutyFloor3DScene
-        staff={staff}
-        branches={branches}
-        dutyBusyId={dutyBusyId}
-        onToggleDuty={(m) => void toggleDuty(m)}
-        onEditStaff={openEditStaff}
       />
 
       <div className="k-card" style={{ marginBottom: 14 }}>
@@ -462,7 +354,7 @@ export function StaffManagementPage({
       ) : filteredStaff.length === 0 ? (
         <EmptyState
           title="No matching staff members"
-          description="Try clearing your search or invite a Cashier, Waiter, Chef, or Branch Manager."
+          description="Try clearing your search or invite a Cashier, Waiter, Chef, or Manager."
         />
       ) : (
         <div className="k-table-wrap">
@@ -471,8 +363,6 @@ export function StaffManagementPage({
               <tr>
                 <th>Employee</th>
                 <th>Role</th>
-                <th>Branches</th>
-                <th>Approval Limits</th>
                 <th>Shift Duty</th>
                 <th>Access</th>
                 <th>Actions</th>
@@ -486,15 +376,6 @@ export function StaffManagementPage({
                     <div className="k-muted">{s.email}{s.phone ? ` · ${s.phone}` : ''}</div>
                   </td>
                   <td><span className="k-badge k-badge-info">{s.role.replace(/_/g, ' ')}</span></td>
-                  <td>
-                    {s.branchIds && s.branchIds.length > 0
-                      ? s.branchIds.map((bid) => branches.find((b) => b.id === bid)?.code ?? bid).join(', ')
-                      : 'All'}
-                  </td>
-                  <td style={{ fontSize: 12.5 }}>
-                    <div>Disc ≤ <strong>{s.maxDiscountPercent ?? 0}%</strong></div>
-                    <div className="k-muted">Refund ≤ {formatMoneyMinor(s.maxRefundMinor ?? 0)}</div>
-                  </td>
                   <td>
                     <div className="k-row" style={{ gap: 6 }}>
                       <button
@@ -540,15 +421,24 @@ export function StaffManagementPage({
         </div>
       )}
 
-      <Modal open={staffModal} title={`Create ${ROLE_OPTIONS.find((r) => r.value === newStaff.role)?.label ?? 'Panel'} Login`} onClose={() => setStaffModal(false)}>
+      <Modal open={staffModal} title="Add Login" onClose={() => setStaffModal(false)}>
         <form onSubmit={handleCreate}>
-          <div className="k-banner k-banner-info" style={{ marginBottom: 12, fontSize: 12.5 }}>
-            You can create multiple accounts for each panel (e.g. Cashier 1, Cashier 2, Tandoor Kitchen, Main Kitchen). Without an account created here, login is blocked.
+          <div className="k-field">
+            <label className="k-label">Panel / Role *</label>
+            <select
+              className="k-select"
+              value={newStaff.role}
+              onChange={(e) => setNewStaff({ ...newStaff, role: e.target.value })}
+            >
+              {ROLE_OPTIONS.filter((r) => r.value !== 'HOTEL_ADMIN').map((r) => (
+                <option key={r.value} value={r.value}>{r.label}</option>
+              ))}
+            </select>
           </div>
           <div className="k-grid k-grid-2">
             <div className="k-field">
-              <label className="k-label">Name / Panel Label *</label>
-              <input className="k-input" required placeholder="e.g. Cashier Counter 1 / Main Kitchen" value={newStaff.fullName} onChange={(e) => setNewStaff({ ...newStaff, fullName: e.target.value })} />
+              <label className="k-label">Name / Label *</label>
+              <input className="k-input" required placeholder="e.g. Counter 1 / Main Kitchen" value={newStaff.fullName} onChange={(e) => setNewStaff({ ...newStaff, fullName: e.target.value })} />
             </div>
             <div className="k-field">
               <label className="k-label">Phone (optional)</label>
@@ -558,17 +448,20 @@ export function StaffManagementPage({
           <div className="k-grid k-grid-2">
             <div className="k-field">
               <label className="k-label">Login Email *</label>
-              <input className="k-input" type="email" required placeholder="cashier1@yourhotel.com" value={newStaff.email} onChange={(e) => setNewStaff({ ...newStaff, email: e.target.value })} />
+              <input className="k-input" type="email" name="staff-login-email" autoComplete="off" required placeholder="name@hotel.com" value={newStaff.email} onChange={(e) => setNewStaff({ ...newStaff, email: e.target.value })} />
             </div>
             <div className="k-field">
               <label className="k-label">Password (min 6 chars) *</label>
-              <div className="k-row" style={{ gap: 6 }}>
+              <div className="k-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
                 <input
                   className="k-input"
+                  style={{ flex: 1, minWidth: 0 }}
                   type={showNewPass ? 'text' : 'password'}
+                  name="staff-login-password"
+                  autoComplete="new-password"
                   required
                   minLength={6}
-                  placeholder="Set strong password"
+                  placeholder="Set password"
                   value={newStaff.password}
                   onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })}
                 />
@@ -583,7 +476,7 @@ export function StaffManagementPage({
                 <button
                   type="button"
                   className="k-btn k-btn-sm"
-                  title="Generate random password"
+                  title="Generate password"
                   onClick={() => {
                     setNewStaff({ ...newStaff, password: generateStaffPassword() });
                     setShowNewPass(true);
@@ -592,60 +485,6 @@ export function StaffManagementPage({
                   <RefreshCw size={13} />
                 </button>
               </div>
-            </div>
-          </div>
-          <div className="k-grid k-grid-3">
-            <div className="k-field">
-              <label className="k-label">Panel / Role *</label>
-              <select
-                className="k-select"
-                value={newStaff.role}
-                onChange={(e) => {
-                  const nextRole = e.target.value;
-                  const meta = ROLE_OPTIONS.find((r) => r.value === nextRole);
-                  setNewStaff({
-                    ...newStaff,
-                    role: nextRole,
-                    maxDiscountPercent: meta?.defaultDisc ?? newStaff.maxDiscountPercent,
-                    maxRefundRupees: meta?.defaultRefund ?? newStaff.maxRefundRupees,
-                  });
-                }}
-              >
-                {ROLE_OPTIONS.filter((r) => r.value !== 'HOTEL_ADMIN').map((r) => (
-                  <option key={r.value} value={r.value}>{r.label}</option>
-                ))}
-              </select>
-            </div>
-            <div className="k-field">
-              <label className="k-label">Max Discount (%)</label>
-              <input className="k-input" type="number" min={0} max={100} value={newStaff.maxDiscountPercent} onChange={(e) => setNewStaff({ ...newStaff, maxDiscountPercent: Number(e.target.value) })} />
-            </div>
-            <div className="k-field">
-              <label className="k-label">Max Refund (₹)</label>
-              <input className="k-input" type="number" min={0} step="10" value={newStaff.maxRefundRupees} onChange={(e) => setNewStaff({ ...newStaff, maxRefundRupees: Number(e.target.value) })} />
-            </div>
-          </div>
-          <div className="k-field">
-            <label className="k-label">Allowed Branches ({settings?.businessName ?? 'this hotel'}) *</label>
-            <div className="k-row" style={{ gap: 12, flexWrap: 'wrap' }}>
-              {branches.map((b) => {
-                const checked = newStaff.branchIds.includes(b.id);
-                return (
-                  <label key={b.id} className="k-row" style={{ fontSize: 13, cursor: 'pointer', gap: 6 }}>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={(e) => {
-                        const next = e.target.checked
-                          ? [...newStaff.branchIds, b.id]
-                          : newStaff.branchIds.filter((id) => id !== b.id);
-                        setNewStaff({ ...newStaff, branchIds: next });
-                      }}
-                    />
-                    {b.name} ({b.code})
-                  </label>
-                );
-              })}
             </div>
           </div>
           <div className="k-row" style={{ justifyContent: 'flex-end' }}>
@@ -667,11 +506,11 @@ export function StaffManagementPage({
                 try {
                   await api.patch(`/api/v1/staff/${editingStaff.id}`, {
                     role: editStaffForm.role,
-                    maxDiscountPercent: Math.max(0, Number(editStaffForm.maxDiscountPercent) || 0),
-                    maxRefundMinor: Math.max(0, Math.round((Number(editStaffForm.maxRefundRupees) || 0) * 100)),
-                    branchIds: editStaffForm.branchIds,
+                    branchIds: editingStaff.branchIds?.length
+                      ? editingStaff.branchIds
+                      : (activeBranchId ? [activeBranchId] : []),
                   });
-                  pushToast('Staff role, limits & branch access updated', 'success');
+                  pushToast('Staff role updated', 'success');
                   setEditingStaff(null);
                   await onReload();
                 } catch (err) {
@@ -681,49 +520,16 @@ export function StaffManagementPage({
                 }
               }}
             >
-              <div className="k-grid k-grid-3">
-                <div className="k-field">
-                  <label className="k-label">Role</label>
-                  <select className="k-select" value={editStaffForm.role} onChange={(e) => setEditStaffForm({ ...editStaffForm, role: e.target.value })}>
-                    {ROLE_OPTIONS.map((r) => (
-                      <option key={r.value} value={r.value}>{r.value.replace(/_/g, ' ')}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="k-field">
-                  <label className="k-label">Max Discount (%)</label>
-                  <input className="k-input" type="number" min={0} max={100} value={editStaffForm.maxDiscountPercent} onChange={(e) => setEditStaffForm({ ...editStaffForm, maxDiscountPercent: Number(e.target.value) })} />
-                </div>
-                <div className="k-field">
-                  <label className="k-label">Max Refund (₹)</label>
-                  <input className="k-input" type="number" min={0} step="10" value={editStaffForm.maxRefundRupees} onChange={(e) => setEditStaffForm({ ...editStaffForm, maxRefundRupees: Number(e.target.value) })} />
-                </div>
-              </div>
               <div className="k-field">
-                <label className="k-label">Allowed Branches</label>
-                <div className="k-row" style={{ gap: 12, flexWrap: 'wrap' }}>
-                  {branches.map((b) => {
-                    const checked = editStaffForm.branchIds.includes(b.id);
-                    return (
-                      <label key={b.id} className="k-row" style={{ fontSize: 13, cursor: 'pointer', gap: 6 }}>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => {
-                            const next = e.target.checked
-                              ? [...editStaffForm.branchIds, b.id]
-                              : editStaffForm.branchIds.filter((id) => id !== b.id);
-                            setEditStaffForm({ ...editStaffForm, branchIds: next });
-                          }}
-                        />
-                        {b.name} ({b.code})
-                      </label>
-                    );
-                  })}
-                </div>
+                <label className="k-label">Role</label>
+                <select className="k-select" value={editStaffForm.role} onChange={(e) => setEditStaffForm({ ...editStaffForm, role: e.target.value })}>
+                  {ROLE_OPTIONS.map((r) => (
+                    <option key={r.value} value={r.value}>{r.value.replace(/_/g, ' ')}</option>
+                  ))}
+                </select>
               </div>
               <button type="submit" className="k-btn k-btn-primary" disabled={savingEdit}>
-                {savingEdit ? 'Saving...' : 'Save Role, Limits & Branches'}
+                {savingEdit ? 'Saving...' : 'Save Changes'}
               </button>
             </form>
 
@@ -787,7 +593,6 @@ export function StaffManagementPage({
               <div><strong>Name / Label:</strong> {createdLogin.fullName}</div>
               <div><strong>Panel / Role:</strong> {createdLogin.roleLabel}</div>
               <div><strong>Login Path:</strong> <span className="k-mono">{createdLogin.panelPath}</span></div>
-              <div><strong>Branches:</strong> {createdLogin.branchNames}</div>
               <div><strong>Email:</strong> <span className="k-mono">{createdLogin.email}</span></div>
               <div><strong>Password:</strong> <span className="k-mono">{createdLogin.password}</span></div>
             </div>
@@ -796,7 +601,7 @@ export function StaffManagementPage({
                 type="button"
                 className="k-btn"
                 onClick={() => {
-                  const text = `Panel: ${createdLogin.roleLabel} (${createdLogin.panelPath})\nLabel: ${createdLogin.fullName}\nBranches: ${createdLogin.branchNames}\nEmail: ${createdLogin.email}\nPassword: ${createdLogin.password}`;
+                  const text = `Panel: ${createdLogin.roleLabel} (${createdLogin.panelPath})\nLabel: ${createdLogin.fullName}\nEmail: ${createdLogin.email}\nPassword: ${createdLogin.password}`;
                   void navigator.clipboard.writeText(text).then(() => pushToast('Credentials copied', 'success'));
                 }}
               >

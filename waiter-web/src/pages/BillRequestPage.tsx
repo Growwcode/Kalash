@@ -1,109 +1,73 @@
 import { useMemo, useState } from 'react';
-import { Receipt, Utensils } from 'lucide-react';
+import { Check, CheckCircle2, Receipt } from 'lucide-react';
 import type { KalasApiClient } from '../core/api';
+import { StatusBadge } from '../core/ui';
 import { formatMoneyMinor } from '../core/permissions';
-import type { DiningTableDto, OrderDto } from '../core/contracts';
+import type { OrderDto, WaiterCallDto } from '../core/contracts';
 
-type BillStatusTab = 'PENDING' | 'DONE';
-
-interface TableBillGroup {
-  key: string;
-  tableNumber: string;
-  sectionName: string;
-  isTable: boolean;
-  orders: OrderDto[];
-  totalMinor: number;
-  currency: string;
-}
+type RequestTab = 'ACTIVE' | 'DONE';
 
 export function BillRequestPage({
   api,
+  waiterCalls,
   orders,
-  tables,
-  onAddItems,
   onReload,
   pushToast,
 }: {
   api: KalasApiClient;
+  waiterCalls: WaiterCallDto[];
   orders: OrderDto[];
-  tables: DiningTableDto[];
-  onAddItems: (order: OrderDto) => void;
   onReload: () => Promise<void>;
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
-  const [tab, setTab] = useState<BillStatusTab>('PENDING');
-  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [tab, setTab] = useState<RequestTab>('ACTIVE');
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  const tableMap = useMemo(() => {
-    const map = new Map<string, DiningTableDto>();
-    for (const t of tables) map.set(t.id, t);
-    return map;
-  }, [tables]);
-
-  const pendingOrders = useMemo(
-    () => orders.filter((o) => !['PAID', 'CANCELLED', 'DRAFT', 'HOLD'].includes(o.status)),
-    [orders]
+  const billRequests = useMemo(
+    () =>
+      waiterCalls
+        .filter((c) => c.reason === 'BILL_REQUEST')
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
+    [waiterCalls]
   );
 
-  const doneOrders = useMemo(
-    () => orders.filter((o) => o.status === 'PAID'),
-    [orders]
+  const activeRequests = useMemo(
+    () => billRequests.filter((c) => c.status !== 'COMPLETED' && c.status !== 'CLOSED'),
+    [billRequests]
   );
 
-  const visibleOrders = tab === 'PENDING' ? pendingOrders : doneOrders;
-
-  const tableGroups = useMemo<TableBillGroup[]>(() => {
-    const grouped = new Map<string, TableBillGroup>();
-    for (const o of visibleOrders) {
-      const tbl = o.tableId ? tableMap.get(o.tableId) : undefined;
-      const tNum = o.tableNumber ?? tbl?.tableNumber ?? '';
-      const key = o.tableId ? `table:${o.tableId}` : `other:${o.orderType}`;
-      const existing = grouped.get(key);
-      const orderTotal = o.totals?.totalMinor ?? 0;
-      if (existing) {
-        existing.orders.push(o);
-        existing.totalMinor += orderTotal;
-      } else {
-        grouped.set(key, {
-          key,
-          tableNumber: tNum,
-          sectionName: tbl?.sectionName ?? (tNum ? 'Dining' : o.orderType.replace(/_/g, ' ')),
-          isTable: Boolean(o.tableId && tNum),
-          orders: [o],
-          totalMinor: orderTotal,
-          currency: o.totals?.currency ?? 'INR',
-        });
-      }
-    }
-
-    return Array.from(grouped.values()).sort((a, b) => {
-      if (a.isTable !== b.isTable) return a.isTable ? -1 : 1;
-      return a.tableNumber.localeCompare(b.tableNumber, undefined, { numeric: true });
-    });
-  }, [tableMap, visibleOrders]);
-
-  const totalAmountMinor = useMemo(
-    () => tableGroups.reduce((sum, g) => sum + g.totalMinor, 0),
-    [tableGroups]
+  const doneRequests = useMemo(
+    () => billRequests.filter((c) => c.status === 'COMPLETED' || c.status === 'CLOSED'),
+    [billRequests]
   );
 
-  const requestBill = async (o: OrderDto) => {
-    setBusyOrderId(o.id);
+  const visible = tab === 'ACTIVE' ? activeRequests : doneRequests;
+
+  const acceptRequest = async (call: WaiterCallDto) => {
+    setBusyId(call.id);
     try {
-      await api.post(`/api/v1/orders/${o.id}/bill-requests`);
-      pushToast(
-        `Bill requested for ${o.tableNumber ? `Table ${o.tableNumber}` : o.orderNumber}`,
-        'success'
-      );
+      await api.post(`/api/v1/waiter/calls/${call.id}/ack`);
+      pushToast(`Accepted bill request for ${call.seatLabel || `Table ${call.tableNumber ?? ''}`}`, 'success');
       await onReload();
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to request bill', 'error');
+      pushToast(err instanceof Error ? err.message : 'Unable to accept bill request', 'error');
     } finally {
-      setBusyOrderId(null);
+      setBusyId(null);
     }
   };
 
-  const isDoneTab = tab === 'DONE';
+  const markDelivered = async (call: WaiterCallDto) => {
+    setBusyId(call.id);
+    try {
+      await api.post(`/api/v1/waiter/calls/${call.id}/complete`);
+      pushToast(`Bill delivered to ${call.seatLabel || `Table ${call.tableNumber ?? ''}`}`, 'success');
+      await onReload();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Unable to mark bill delivered', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
     <>
@@ -111,164 +75,120 @@ export function BillRequestPage({
         <div className="w-menu-diet-row" style={{ flex: 1, minWidth: 0 }}>
           <button
             type="button"
-            className={`w-menu-chip ${tab === 'PENDING' ? 'is-active' : ''}`}
-            onClick={() => setTab('PENDING')}
+            className={`w-menu-chip ${tab === 'ACTIVE' ? 'is-active' : ''}`}
+            onClick={() => setTab('ACTIVE')}
           >
-            Bill Pending ({pendingOrders.length})
+            Customer Requests ({activeRequests.length})
           </button>
           <button
             type="button"
             className={`w-menu-chip ${tab === 'DONE' ? 'is-active' : ''}`}
             onClick={() => setTab('DONE')}
           >
-            Bill Done ({doneOrders.length})
+            Delivered ({doneRequests.length})
           </button>
         </div>
-        <span className={`k-badge ${isDoneTab ? 'k-badge-success' : 'k-badge-warning'}`}>
+        <span className={`k-badge ${tab === 'DONE' ? 'k-badge-success' : 'k-badge-warning'}`}>
           <Receipt size={13} />
-          {tableGroups.length} Table{tableGroups.length === 1 ? '' : 's'} · {formatMoneyMinor(totalAmountMinor)}
+          {visible.length}
         </span>
       </div>
 
-      {tableGroups.length === 0 ? (
+      {visible.length === 0 ? (
         <div className="k-card" style={{ textAlign: 'center', padding: 28 }}>
           <div style={{ fontWeight: 600, marginBottom: 4 }}>
-            {isDoneTab ? 'No completed bills yet' : 'No pending bills'}
+            {tab === 'DONE' ? 'No delivered bills yet' : 'No customer bill requests'}
           </div>
           <div className="k-muted">
-            {isDoneTab ? 'Settled table bills will appear here.' : 'All active table bills are settled.'}
+            {tab === 'DONE'
+              ? 'Bill requests marked delivered will appear here.'
+              : 'When a customer requests the bill from their table, it will appear here to accept.'}
           </div>
         </div>
       ) : (
         <div className="k-grid k-grid-2">
-          {tableGroups.map((group) => (
-            <div
-              key={group.key}
-              className="k-card"
-              style={{
-                borderLeft: `4px solid ${isDoneTab ? '#16a34a' : '#d97706'}`,
-                padding: 14,
-              }}
-            >
-              <div className="k-between" style={{ marginBottom: 10 }}>
-                <div className="k-row" style={{ gap: 10 }}>
-                  <span
-                    style={{
-                      width: 36,
-                      height: 36,
-                      borderRadius: 10,
-                      background: isDoneTab ? 'var(--success-soft)' : 'var(--warning-soft)',
-                      color: isDoneTab ? '#065f46' : '#92400e',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Utensils size={16} />
-                  </span>
+          {visible.map((call) => {
+            const matchedOrder = call.orderId
+              ? orders.find((o) => o.id === call.orderId)
+              : orders.find((o) => o.tableId === call.tableId && !['PAID', 'CANCELLED'].includes(o.status));
+            const label = call.seatLabel || (call.tableNumber ? `Table ${call.tableNumber}` : 'Table');
+            const amountMinor = matchedOrder?.totals?.totalMinor ?? call.totalMinor ?? null;
+            const isOpen = call.status === 'OPEN';
+            const isAccepted = call.status === 'ACKNOWLEDGED';
+            const isDone = call.status === 'COMPLETED' || call.status === 'CLOSED';
+
+            return (
+              <div
+                key={call.id}
+                className="k-card"
+                style={{
+                  borderLeft: `4px solid ${isDone ? '#16a34a' : isAccepted ? '#2563eb' : '#d97706'}`,
+                  padding: 14,
+                }}
+              >
+                <div className="k-between" style={{ marginBottom: 8 }}>
                   <div>
-                    <div style={{ fontWeight: 700, fontSize: 16 }}>
-                      {group.isTable ? `Table ${group.tableNumber}` : group.sectionName}
-                    </div>
-                    <div className="k-muted">
-                      {group.isTable ? `${group.sectionName} · ` : ''}
-                      {group.orders.length} bill{group.orders.length === 1 ? '' : 's'}
+                    <div style={{ fontWeight: 700, fontSize: 16 }}>{label}</div>
+                    <div className="k-muted" style={{ fontSize: 12 }}>
+                      {call.orderNumber || matchedOrder?.orderNumber
+                        ? `${call.orderNumber || matchedOrder?.orderNumber} · `
+                        : ''}
+                      Requested at {new Date(call.createdAt).toLocaleTimeString()}
                     </div>
                   </div>
+                  <StatusBadge status={isDone ? 'DELIVERED' : isAccepted ? 'ACCEPTED' : 'REQUESTED'} />
                 </div>
-                <div style={{ textAlign: 'right' }}>
-                  <span className={`k-badge ${isDoneTab ? 'k-badge-success' : 'k-badge-warning'}`}>
-                    {isDoneTab ? 'Bill Done' : 'Bill Pending'}
-                  </span>
-                  <div style={{ marginTop: 4 }}>
-                    <strong style={{ fontSize: 16 }}>
-                      {formatMoneyMinor(group.totalMinor, group.currency)}
-                    </strong>
+
+                {amountMinor !== null && (
+                  <div style={{ fontSize: 14, marginBottom: 8 }}>
+                    <span className="k-muted">Bill Amount: </span>
+                    <strong>{formatMoneyMinor(amountMinor, matchedOrder?.totals?.currency ?? 'INR')}</strong>
                   </div>
-                </div>
+                )}
+
+                {call.acknowledgedByName && (
+                  <div className="k-muted" style={{ fontSize: 12, marginBottom: 8 }}>
+                    Accepted by <strong>{call.acknowledgedByName}</strong>
+                    {call.acknowledgedByRole ? ` (${call.acknowledgedByRole.replace(/_/g, ' ')})` : ''}
+                  </div>
+                )}
+
+                {isDone && call.completedByName && (
+                  <div className="k-muted" style={{ fontSize: 12 }}>
+                    Delivered by <strong>{call.completedByName}</strong>
+                    {call.completedAt ? ` at ${new Date(call.completedAt).toLocaleTimeString()}` : ''}
+                  </div>
+                )}
+
+                {!isDone && (
+                  <div className="k-row" style={{ gap: 8, marginTop: 10 }}>
+                    {isOpen && (
+                      <button
+                        type="button"
+                        className="k-btn k-btn-sm k-btn-primary"
+                        disabled={busyId === call.id}
+                        onClick={() => void acceptRequest(call)}
+                      >
+                        <Check size={14} />
+                        {busyId === call.id ? 'Accepting...' : 'Accept'}
+                      </button>
+                    )}
+                    {isAccepted && (
+                      <button
+                        type="button"
+                        className="k-btn k-btn-sm k-btn-success"
+                        disabled={busyId === call.id}
+                        onClick={() => void markDelivered(call)}
+                      >
+                        <CheckCircle2 size={14} />
+                        {busyId === call.id ? 'Saving...' : 'Mark Bill Delivered'}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {group.orders.map((o, idx) => {
-                  const isPaid = o.status === 'PAID';
-                  const canRequestBill = !isPaid && !['BILL_REQUESTED', 'BILLED', 'PENDING_WAITER'].includes(o.status);
-                  const seatInfo =
-                    o.chairNumbers && o.chairNumbers.length > 0
-                      ? `Chairs ${o.chairNumbers.map((c) => `C${c}`).join(', ')}`
-                      : 'Full Table';
-
-                  return (
-                    <div
-                      key={o.id}
-                      style={{
-                        borderTop: '1px solid var(--border)',
-                        paddingTop: idx === 0 ? 10 : 12,
-                      }}
-                    >
-                      <div className="k-between" style={{ marginBottom: 6 }}>
-                        <div style={{ fontSize: 13 }}>
-                          <strong className="k-mono">{o.orderNumber}</strong>
-                          <span className="k-muted"> · {seatInfo}</span>
-                        </div>
-                        <span className={`k-badge ${isPaid ? 'k-badge-success' : 'k-badge-warning'}`}>
-                          {isPaid ? 'Bill Done' : 'Bill Pending'}
-                        </span>
-                      </div>
-
-                      <div style={{ marginBottom: 8 }}>
-                        {o.items.map((it) => (
-                          <div key={it.lineId} className="k-between" style={{ padding: '2px 0', fontSize: 12.5 }}>
-                            <span>
-                              {it.quantity}× {it.nameSnapshot}
-                              {it.variantName ? ` (${it.variantName})` : ''}
-                            </span>
-                            <span className="k-muted">
-                              {formatMoneyMinor(
-                                (it.unitPriceMinor + (it.modifierTotalMinor ?? 0)) * it.quantity,
-                                o.totals.currency
-                              )}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-
-                      <div className="k-between">
-                        <div style={{ fontSize: 13 }}>
-                          <span className="k-muted">Bill: </span>
-                          <strong>{formatMoneyMinor(o.totals.totalMinor, o.totals.currency)}</strong>
-                        </div>
-                        {!isPaid && (
-                          <div className="k-row" style={{ gap: 6 }}>
-                            {!['BILLED', 'PENDING_WAITER'].includes(o.status) && (
-                              <button
-                                type="button"
-                                className="k-btn k-btn-sm"
-                                onClick={() => onAddItems(o)}
-                              >
-                                + Add Items
-                              </button>
-                            )}
-                            {canRequestBill && (
-                              <button
-                                type="button"
-                                className="k-btn k-btn-sm k-btn-primary"
-                                disabled={busyOrderId === o.id}
-                                onClick={() => void requestBill(o)}
-                              >
-                                <Receipt size={13} />
-                                {busyOrderId === o.id ? 'Requesting...' : 'Request Bill'}
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </>

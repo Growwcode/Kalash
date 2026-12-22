@@ -18,7 +18,6 @@ const EXPENSE_CATEGORIES = [
 export function FinancePage({
   api,
   activeBranchId,
-  branchScopeAll,
   finance,
   expenses,
   payments,
@@ -30,7 +29,6 @@ export function FinancePage({
 }: {
   api: KalasApiClient;
   activeBranchId: string;
-  branchScopeAll: boolean;
   finance: Record<string, unknown> | null;
   expenses: ExpenseDto[];
   payments: PaymentDto[];
@@ -174,7 +172,7 @@ export function FinancePage({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `kalas-accounting-expenses-${branchScopeAll ? 'all' : activeBranchId}.csv`;
+    a.download = `kalas-accounting-expenses-${activeBranchId}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -182,10 +180,10 @@ export function FinancePage({
   return (
     <>
       <PageHeader
-        title="Accounting & Financial Reconciliation"
+        title="Accounting"
         subtitle={String(
           finance?.operatingContributionNote ??
-            'Net sales (gross sales minus discounts) minus refunds and recorded branch expenses'
+            'Net sales (gross sales minus discounts) minus recorded expenses'
         )}
         actions={
           <>
@@ -220,7 +218,7 @@ export function FinancePage({
       {!finance ? (
         <EmptyState
           title="Financial summary unavailable"
-          description="Refresh to reload branch accounting metrics."
+          description="Refresh to reload accounting metrics."
           action={
             <button type="button" className="k-btn k-btn-primary" onClick={() => void onReload()}>
               Retry
@@ -244,9 +242,9 @@ export function FinancePage({
               hint={`Gross ${formatMoneyMinor(grossSalesMinor, currency)} - Disc ${formatMoneyMinor(discountsMinor, currency)}`}
             />
             <StatCard
-              label="Net Collected Payments"
+              label="Collected Payments"
               value={formatMoneyMinor(collectedPaymentsMinor, currency)}
-              hint={`Gross ${formatMoneyMinor(grossCollectedMinor, currency)} · Refunds ${formatMoneyMinor(refundsMinor, currency)}`}
+              hint={`Gross collected: ${formatMoneyMinor(grossCollectedMinor, currency)}`}
               tone="success"
             />
             <StatCard
@@ -264,7 +262,7 @@ export function FinancePage({
             <StatCard
               label="Operating Net Surplus"
               value={formatMoneyMinor(operatingSurplusMinor, currency)}
-              hint="Net Sales - Refunds - Expenses"
+              hint="Net Sales - Expenses"
               tone={operatingSurplusMinor >= 0 ? 'success' : 'danger'}
             />
           </div>
@@ -410,8 +408,8 @@ export function FinancePage({
       <div className="k-card">
         <div className="k-between" style={{ marginBottom: 12 }}>
           <div>
-            <h3 className="k-card-title" style={{ margin: 0 }}>Branch Expenses Ledger ({filteredExpenses.length})</h3>
-            <div className="k-muted">Manual branch expenses and auto-linked Purchase Order goods receipts</div>
+            <h3 className="k-card-title" style={{ margin: 0 }}>Expenses Ledger ({filteredExpenses.length})</h3>
+            <div className="k-muted">Manual expenses and auto-linked Purchase Order goods receipts</div>
           </div>
           <div className="k-row" style={{ gap: 8 }}>
             <select
@@ -441,7 +439,7 @@ export function FinancePage({
         {filteredExpenses.length === 0 ? (
           <EmptyState
             title="No expenses matching filter"
-            description="Record branch expenses such as utilities, rent, supplies, payroll, or maintenance."
+            description="Record expenses such as utilities, rent, supplies, payroll, or maintenance."
             action={
               <button type="button" className="k-btn k-btn-primary" onClick={() => setModalOpen(true)}>
                 <Plus size={15} /> Record Expense
@@ -478,8 +476,8 @@ export function FinancePage({
         )}
       </div>
 
-      {/* Record Branch Expense Modal */}
-      <Modal open={modalOpen} title="Record Branch Expense" onClose={() => setModalOpen(false)}>
+      {/* Record Expense Modal */}
+      <Modal open={modalOpen} title="Record Expense" onClose={() => setModalOpen(false)}>
         <form onSubmit={handleSubmit}>
           <div className="k-field">
             <label className="k-label">Category</label>
@@ -597,7 +595,7 @@ export function FinancePage({
                     <tr><td>Card Collected</td><td><strong>{formatMoneyMinor(zReport.cardCollectedMinor, zReport.currency)}</strong></td></tr>
                     <tr><td>Discounts Given</td><td>{formatMoneyMinor(zReport.discountsMinor, zReport.currency)}</td></tr>
                     <tr><td>Refunds Processed</td><td>{formatMoneyMinor(zReport.refundsMinor, zReport.currency)}</td></tr>
-                    <tr><td>Branch Expenses</td><td>{formatMoneyMinor(zReport.expensesMinor, zReport.currency)}</td></tr>
+                    <tr><td>Expenses</td><td>{formatMoneyMinor(zReport.expensesMinor, zReport.currency)}</td></tr>
                     <tr><td>Shift Cash Variance</td><td style={{ color: zReport.varianceMinor < 0 ? 'var(--danger)' : 'inherit' }}><strong>{formatMoneyMinor(zReport.varianceMinor, zReport.currency)}</strong></td></tr>
                   </tbody>
                 </table>

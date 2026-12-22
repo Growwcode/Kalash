@@ -1,1115 +1,480 @@
-import { useMemo, useState } from 'react';
-import { ArrowRightLeft, BookOpen, Download, Edit3, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { EmptyState, Modal, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
-import { InventoryWarehouse3DScene } from '../components/Enterprise3DScenes';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Download, Plus, Search, Trash2 } from 'lucide-react';
+import { EmptyState, Modal, PageHeader, StatCard } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
 import { formatMoneyMinor } from '../../../core/permissions';
-import type { BranchDto, IngredientDto, MenuItemDto, RecipeDto, StockMovementDto } from '../../../core/contracts';
+import type { IngredientDto } from '../../../core/contracts';
 
-function expiryStatus(expiryDate?: string): { label: string; color: string } | null {
-  if (!expiryDate) return null;
-  const days = Math.ceil((new Date(`${expiryDate}T23:59:59`).getTime() - Date.now()) / (24 * 60 * 60 * 1000));
-  if (Number.isNaN(days)) return null;
-  if (days < 0) return { label: `Expired (${expiryDate})`, color: '#d92b2b' };
-  if (days <= 7) return { label: `Exp in ${days}d (${expiryDate})`, color: '#d97706' };
-  return { label: expiryDate, color: 'var(--text-muted)' };
+type PeriodKey = 'WEEK' | 'MONTH' | 'YEAR' | 'ALL';
+type ViewTab = 'summary' | 'log';
+
+interface PurchaseSummaryItem {
+  ingredientId: string;
+  name: string;
+  unit: string;
+  totalQuantity: number;
+  totalCostMinor: number;
+  entryCount: number;
+  lastPurchasedAt: string;
+  lastSupplierName: string;
 }
 
-type InventoryTab = 'stock' | 'recipes' | 'movements';
+interface PurchaseEntry {
+  id: string;
+  ingredientId: string;
+  itemName: string;
+  quantity: number;
+  unit: string;
+  unitCostMinor: number;
+  totalCostMinor: number;
+  supplierName: string;
+  notes: string;
+  purchasedAt: string;
+  recordedBy: string;
+}
+
+interface PurchaseSummaryResponse {
+  period: PeriodKey;
+  totalSpendMinor: number;
+  entryCount: number;
+  totalItems: number;
+  items: PurchaseSummaryItem[];
+  entries: PurchaseEntry[];
+}
+
+const UNIT_OPTIONS = ['kg', 'g', 'L', 'ml', 'pcs', 'pkt', 'box', 'tray', 'bottle', 'bag'];
+
+function todayDateInput(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
 export function InventoryPage({
   api,
   activeBranchId,
-  branches = [],
   ingredients,
-  movements,
-  recipes,
-  menuItems,
+  canDelete = true,
   onReload,
   pushToast,
 }: {
   api: KalasApiClient;
   activeBranchId: string;
-  branches?: BranchDto[];
   ingredients: IngredientDto[];
-  movements: StockMovementDto[];
-  recipes: RecipeDto[];
-  menuItems: MenuItemDto[];
+  canDelete?: boolean;
+  movements?: unknown[];
+  recipes?: unknown[];
+  menuItems?: unknown[];
   onReload: () => Promise<void>;
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
-  const [tab, setTab] = useState<InventoryTab>('stock');
+  const [period, setPeriod] = useState<PeriodKey>('MONTH');
+  const [tab, setTab] = useState<ViewTab>('summary');
   const [search, setSearch] = useState('');
-  const [stockFilter, setStockFilter] = useState<'ALL' | 'LOW' | 'OK'>('ALL');
-  const [movementFilter, setMovementFilter] = useState<string>('ALL');
+  const [summary, setSummary] = useState<PurchaseSummaryResponse | null>(null);
+  const [loading, setLoading] = useState(false);
 
-  const [addModalOpen, setAddModalOpen] = useState(false);
-  const [newIngredient, setNewIngredient] = useState({
-    name: '',
+  const [modalOpen, setModalOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState({
+    itemName: '',
+    quantity: '',
     unit: 'kg',
-    currentQuantity: '10',
-    reorderThreshold: '3',
-    unitCostRupees: '150',
-    batchCode: '',
-    expiryDate: '',
-  });
-  const [savingAdd, setSavingAdd] = useState(false);
-
-  const [editTarget, setEditTarget] = useState<IngredientDto | null>(null);
-  const [editForm, setEditForm] = useState({
-    name: '',
-    unit: 'kg',
-    reorderThreshold: '3',
-    unitCostRupees: '150',
-    batchCode: '',
-    expiryDate: '',
-  });
-  const [savingEdit, setSavingEdit] = useState(false);
-
-  const [transferModalOpen, setTransferModalOpen] = useState(false);
-  const [transferForm, setTransferForm] = useState({
-    ingredientId: '',
-    targetBranchId: '',
-    quantity: '2',
+    totalCostRupees: '',
+    supplierName: '',
+    purchasedAt: todayDateInput(),
     notes: '',
+    addToExpense: true,
   });
-  const [transferring, setTransferring] = useState(false);
 
-  const [adjustTarget, setAdjustTarget] = useState<IngredientDto | null>(null);
-  const [adjustForm, setAdjustForm] = useState({
-    movementType: 'ADJUSTMENT' as 'ADJUSTMENT' | 'WASTAGE' | 'RECEIPT',
-    direction: 'IN' as 'IN' | 'OUT',
-    quantity: '5',
-    reason: '',
-  });
-  const [savingAdjust, setSavingAdjust] = useState(false);
+  const loadSummary = useCallback(async () => {
+    if (!activeBranchId) return;
+    setLoading(true);
+    try {
+      const res = await api.get<PurchaseSummaryResponse>(
+        `/api/v1/inventory/purchase-summary?branchId=${encodeURIComponent(activeBranchId)}&period=${period}`
+      );
+      setSummary(res);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Unable to load stock summary', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [activeBranchId, api, period, pushToast]);
 
-  const [recipeModalOpen, setRecipeModalOpen] = useState(false);
-  const [recipeForm, setRecipeForm] = useState<{
-    id?: string;
-    menuItemId: string;
-    lines: Array<{ ingredientId: string; quantityPerServing: string }>;
-  }>({ menuItemId: '', lines: [] });
-  const [savingRecipe, setSavingRecipe] = useState(false);
+  useEffect(() => {
+    void loadSummary();
+  }, [loadSummary]);
 
-  const lowStockCount = useMemo(() => ingredients.filter((i) => i.lowStock).length, [ingredients]);
-  const totalValuationMinor = useMemo(
-    () =>
-      ingredients.reduce(
-        (sum, ing) => sum + Math.round(Math.max(0, ing.currentQuantity) * Math.max(0, ing.unitCostMinor)),
-        0
-      ),
+  const existingNames = useMemo(
+    () => Array.from(new Set(ingredients.map((i) => i.name).filter(Boolean))).sort(),
     [ingredients]
   );
 
-  const filteredIngredients = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return ingredients.filter((ing) => {
-      if (stockFilter === 'LOW' && !ing.lowStock) return false;
-      if (stockFilter === 'OK' && ing.lowStock) return false;
-      if (!q) return true;
-      return ing.name.toLowerCase().includes(q) || ing.unit.toLowerCase().includes(q);
-    });
-  }, [ingredients, search, stockFilter]);
+  const q = search.trim().toLowerCase();
+  const filteredItems = useMemo(() => {
+    const src = summary?.items ?? [];
+    if (!q) return src;
+    return src.filter(
+      (i) => i.name.toLowerCase().includes(q) || i.lastSupplierName.toLowerCase().includes(q)
+    );
+  }, [summary, q]);
 
-  const filteredMovements = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return movements.filter((mv) => {
-      if (movementFilter !== 'ALL' && mv.movementType !== movementFilter) return false;
-      if (!q) return true;
-      return (
-        mv.ingredientName.toLowerCase().includes(q) ||
-        (mv.referenceId ?? '').toLowerCase().includes(q) ||
-        (mv.reason ?? '').toLowerCase().includes(q)
-      );
-    });
-  }, [movements, movementFilter, search]);
+  const filteredEntries = useMemo(() => {
+    const src = summary?.entries ?? [];
+    if (!q) return src;
+    return src.filter(
+      (e) =>
+        e.itemName.toLowerCase().includes(q) ||
+        e.supplierName.toLowerCase().includes(q) ||
+        e.notes.toLowerCase().includes(q) ||
+        e.recordedBy.toLowerCase().includes(q)
+    );
+  }, [summary, q]);
 
-  const filteredRecipes = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return recipes.filter((r) => {
-      if (!q) return true;
-      return (
-        r.menuItemName.toLowerCase().includes(q) ||
-        r.lines.some((l) => l.ingredientName.toLowerCase().includes(q))
-      );
-    });
-  }, [recipes, search]);
-
-  const handleAddIngredient = async (e: React.FormEvent) => {
+  const handleSaveEntry = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSavingAdd(true);
-    try {
-      await api.post(`/api/v1/inventory/ingredients?branchId=${activeBranchId}`, {
-        name: newIngredient.name.trim(),
-        unit: newIngredient.unit.trim() || 'kg',
-        currentQuantity: Math.max(0, Number(newIngredient.currentQuantity) || 0),
-        reorderThreshold: Math.max(0, Number(newIngredient.reorderThreshold) || 0),
-        unitCostMinor: Math.max(0, Math.round((Number(newIngredient.unitCostRupees) || 0) * 100)),
-        batchCode: newIngredient.batchCode.trim() || null,
-        expiryDate: newIngredient.expiryDate || null,
-      });
-      pushToast(`Added ingredient "${newIngredient.name.trim()}"`, 'success');
-      setAddModalOpen(false);
-      setNewIngredient({ name: '', unit: 'kg', currentQuantity: '10', reorderThreshold: '3', unitCostRupees: '150', batchCode: '', expiryDate: '' });
-      await onReload();
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to add ingredient', 'error');
-    } finally {
-      setSavingAdd(false);
-    }
-  };
-
-  const openEditModal = (ing: IngredientDto) => {
-    setEditTarget(ing);
-    setEditForm({
-      name: ing.name,
-      unit: ing.unit,
-      reorderThreshold: String(ing.reorderThreshold),
-      unitCostRupees: ((ing.unitCostMinor || 0) / 100).toFixed(2),
-      batchCode: ing.batchCode || '',
-      expiryDate: ing.expiryDate || '',
-    });
-  };
-
-  const handleUpdateIngredient = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editTarget) return;
-    setSavingEdit(true);
-    try {
-      await api.patch(`/api/v1/inventory/ingredients/${editTarget.id}`, {
-        name: editForm.name.trim(),
-        unit: editForm.unit.trim() || 'kg',
-        reorderThreshold: Math.max(0, Number(editForm.reorderThreshold) || 0),
-        unitCostMinor: Math.max(0, Math.round((Number(editForm.unitCostRupees) || 0) * 100)),
-        batchCode: editForm.batchCode.trim(),
-        expiryDate: editForm.expiryDate || '',
-      });
-      pushToast(`Updated "${editForm.name.trim()}"`, 'success');
-      setEditTarget(null);
-      await onReload();
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to update ingredient', 'error');
-    } finally {
-      setSavingEdit(false);
-    }
-  };
-
-  const otherBranches = useMemo(
-    () => branches.filter((b) => b.id !== activeBranchId),
-    [branches, activeBranchId]
-  );
-
-  const openTransferModal = () => {
-    const firstIng = ingredients.find((i) => i.branchId === activeBranchId) ?? ingredients[0];
-    setTransferForm({
-      ingredientId: firstIng?.id ?? '',
-      targetBranchId: otherBranches[0]?.id ?? '',
-      quantity: '1',
-      notes: '',
-    });
-    setTransferModalOpen(true);
-  };
-
-  const handleTransferStock = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const ing = ingredients.find((i) => i.id === transferForm.ingredientId);
-    if (!ing || !transferForm.targetBranchId) {
-      pushToast('Select ingredient and destination branch', 'error');
+    const qty = Number(form.quantity);
+    const costMinor = Math.round((Number(form.totalCostRupees) || 0) * 100);
+    if (!form.itemName.trim()) {
+      pushToast('Enter item name', 'error');
       return;
     }
-    setTransferring(true);
-    try {
-      await api.post('/api/v1/inventory/transfers', {
-        sourceBranchId: ing.branchId || activeBranchId,
-        targetBranchId: transferForm.targetBranchId,
-        ingredientId: ing.id,
-        quantity: Number(transferForm.quantity) || 0,
-        notes: transferForm.notes.trim(),
-      });
-      pushToast(`Transferred ${transferForm.quantity} ${ing.unit} of ${ing.name}`, 'success');
-      setTransferModalOpen(false);
-      await onReload();
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to transfer stock', 'error');
-    } finally {
-      setTransferring(false);
-    }
-  };
-
-  const openAdjustModal = (ing: IngredientDto) => {
-    setAdjustTarget(ing);
-    setAdjustForm({
-      movementType: 'ADJUSTMENT',
-      direction: 'IN',
-      quantity: '5',
-      reason: 'Owner stock count update',
-    });
-  };
-
-  const handleAdjustStock = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!adjustTarget) return;
-    const qty = Math.abs(Number(adjustForm.quantity) || 0);
-    if (qty <= 0) {
-      pushToast('Adjustment quantity must be greater than 0', 'error');
+    if (!Number.isFinite(qty) || qty <= 0) {
+      pushToast('Quantity must be greater than 0', 'error');
       return;
     }
-    const signedDelta = adjustForm.movementType === 'WASTAGE' || adjustForm.direction === 'OUT' ? -qty : qty;
-    setSavingAdjust(true);
+    setSaving(true);
     try {
-      await api.post(`/api/v1/inventory/adjustments?branchId=${activeBranchId}`, {
-        ingredientId: adjustTarget.id,
-        movementType: adjustForm.movementType,
-        deltaQuantity: signedDelta,
-        reason: adjustForm.reason.trim() || (adjustForm.movementType === 'WASTAGE' ? 'Spoilage / Kitchen wastage' : 'Manual adjustment'),
+      await api.post(`/api/v1/inventory/stock-entries?branchId=${encodeURIComponent(activeBranchId)}`, {
+        branchId: activeBranchId,
+        itemName: form.itemName.trim(),
+        quantity: qty,
+        unit: form.unit,
+        totalCostMinor: Math.max(0, costMinor),
+        supplierName: form.supplierName.trim(),
+        purchasedAt: form.purchasedAt ? `${form.purchasedAt}T12:00:00.000Z` : undefined,
+        notes: form.notes.trim(),
+        addToExpense: form.addToExpense,
       });
-      pushToast(`Stock updated for ${adjustTarget.name}`, 'success');
-      setAdjustTarget(null);
-      await onReload();
+      pushToast(`Added ${qty} ${form.unit} ${form.itemName.trim()}`, 'success');
+      setModalOpen(false);
+      setForm({
+        itemName: '',
+        quantity: '',
+        unit: 'kg',
+        totalCostRupees: '',
+        supplierName: '',
+        purchasedAt: todayDateInput(),
+        notes: '',
+        addToExpense: true,
+      });
+      await Promise.all([loadSummary(), onReload()]);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to adjust stock', 'error');
+      pushToast(err instanceof Error ? err.message : 'Unable to save stock entry', 'error');
     } finally {
-      setSavingAdjust(false);
+      setSaving(false);
     }
   };
 
-  const openRecipeModal = (existing?: RecipeDto) => {
-    if (existing) {
-      setRecipeForm({
-        id: existing.id,
-        menuItemId: existing.menuItemId,
-        lines: existing.lines.map((l) => ({
-          ingredientId: l.ingredientId,
-          quantityPerServing: String(l.quantityPerServing),
-        })),
-      });
-    } else {
-      setRecipeForm({
-        menuItemId: menuItems[0]?.id ?? '',
-        lines: ingredients[0] ? [{ ingredientId: ingredients[0].id, quantityPerServing: '0.2' }] : [],
-      });
-    }
-    setRecipeModalOpen(true);
-  };
-
-  const handleSaveRecipe = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!recipeForm.menuItemId) {
-      pushToast('Please select a menu item', 'error');
-      return;
-    }
-    const validLines = recipeForm.lines
-      .filter((l) => l.ingredientId && Number(l.quantityPerServing) > 0)
-      .map((l) => {
-        const ing = ingredients.find((i) => i.id === l.ingredientId);
-        return {
-          ingredientId: l.ingredientId,
-          ingredientName: ing?.name ?? '',
-          quantityPerServing: Number(l.quantityPerServing),
-          unit: ing?.unit ?? 'unit',
-        };
-      });
-    if (validLines.length === 0) {
-      pushToast('Add at least one ingredient with positive quantity per serving', 'error');
-      return;
-    }
-    setSavingRecipe(true);
+  const handleDeleteEntry = async (entry: PurchaseEntry) => {
     try {
-      const mi = menuItems.find((m) => m.id === recipeForm.menuItemId);
-      await api.post('/api/v1/inventory/recipes', {
-        id: recipeForm.id,
-        menuItemId: recipeForm.menuItemId,
-        menuItemName: mi?.name ?? '',
-        lines: validLines,
-      });
-      pushToast(`Recipe saved for ${mi?.name ?? 'menu item'}`, 'success');
-      setRecipeModalOpen(false);
-      await onReload();
+      await api.delete(`/api/v1/inventory/stock-entries/${entry.id}`);
+      pushToast(`Removed ${entry.itemName} entry`, 'info');
+      await Promise.all([loadSummary(), onReload()]);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to save recipe', 'error');
-    } finally {
-      setSavingRecipe(false);
+      pushToast(err instanceof Error ? err.message : 'Unable to delete entry', 'error');
     }
   };
 
   const exportCsv = () => {
-    const headers = ['Ingredient,Unit,CurrentQty,ReorderThreshold,UnitCostINR,StockValueINR,LowStock'];
-    const rows = ingredients.map((ing) => {
-      const val = ((ing.currentQuantity * ing.unitCostMinor) / 100).toFixed(2);
-      return [
-        `"${ing.name.replace(/"/g, '""')}"`,
-        ing.unit,
-        ing.currentQuantity.toFixed(2),
-        ing.reorderThreshold.toFixed(2),
-        ((ing.unitCostMinor || 0) / 100).toFixed(2),
-        val,
-        ing.lowStock ? 'LOW' : 'OK',
-      ].join(',');
-    });
+    const headers = ['Date,Item,Quantity,Unit,TotalCostINR,Supplier,RecordedBy,Notes'];
+    const rows = (summary?.entries ?? []).map((e) =>
+      [
+        new Date(e.purchasedAt).toLocaleDateString('en-IN'),
+        `"${e.itemName.replace(/"/g, '""')}"`,
+        e.quantity,
+        e.unit,
+        (e.totalCostMinor / 100).toFixed(2),
+        `"${(e.supplierName || '').replace(/"/g, '""')}"`,
+        `"${(e.recordedBy || '').replace(/"/g, '""')}"`,
+        `"${(e.notes || '').replace(/"/g, '""')}"`,
+      ].join(',')
+    );
     const blob = new Blob([headers.concat(rows).join('\n')], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `kalas-inventory-${activeBranchId}.csv`;
+    a.download = `stock-purchases-${period.toLowerCase()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
+  const periodLabel =
+    period === 'WEEK' ? 'Last 7 Days' : period === 'MONTH' ? 'This Month' : period === 'YEAR' ? 'This Year' : 'All Time';
+
   return (
     <>
       <PageHeader
-        title="Inventory & Recipes"
-        subtitle="Manage raw ingredients, stock valuation, kitchen auto-deduction recipes, and audited stock movements."
+        title="Stock Register"
+        subtitle="Record incoming stock and track weekly, monthly, and yearly usage"
         actions={
           <>
-            <button type="button" className="k-btn" onClick={exportCsv}>
+            <button type="button" className="k-btn" onClick={exportCsv} disabled={!summary?.entries?.length}>
               <Download size={15} /> Export CSV
             </button>
-            {otherBranches.length > 0 && (
-              <button type="button" className="k-btn" onClick={openTransferModal} disabled={ingredients.length === 0}>
-                <ArrowRightLeft size={15} /> Transfer Stock
-              </button>
-            )}
-            <button type="button" className="k-btn" onClick={() => openRecipeModal()}>
-              <BookOpen size={15} /> + Link Recipe
-            </button>
-            <button type="button" className="k-btn k-btn-primary" onClick={() => setAddModalOpen(true)}>
-              <Plus size={15} /> Add Ingredient
+            <button type="button" className="k-btn k-btn-primary" onClick={() => setModalOpen(true)}>
+              <Plus size={15} /> Add Stock Entry
             </button>
           </>
         }
       />
 
-      <div className="k-grid k-grid-4" style={{ marginBottom: 16 }}>
-        <StatCard label="Ingredients" value={ingredients.length} hint="Tracked raw stock SKUs" />
-        <StatCard
-          label="Stock Valuation"
-          value={formatMoneyMinor(totalValuationMinor)}
-          hint="Current Qty × Unit Cost"
-          tone="info"
-        />
-        <StatCard
-          label="Low Stock Alerts"
-          value={lowStockCount}
-          hint={lowStockCount > 0 ? 'Below reorder threshold' : 'All items healthy'}
-          tone={lowStockCount > 0 ? 'danger' : 'success'}
-        />
-        <StatCard
-          label="Active Recipes"
-          value={recipes.length}
-          hint="Auto-deducted on order KOT"
-          tone="success"
-        />
+      <div className="k-row" style={{ gap: 6, marginBottom: 14 }}>
+        {([
+          { id: 'WEEK', label: 'Weekly (7 Days)' },
+          { id: 'MONTH', label: 'Monthly' },
+          { id: 'YEAR', label: 'Yearly' },
+          { id: 'ALL', label: 'All Time' },
+        ] as { id: PeriodKey; label: string }[]).map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            className={`k-btn k-btn-sm ${period === p.id ? 'k-btn-primary' : ''}`}
+            onClick={() => setPeriod(p.id)}
+          >
+            {p.label}
+          </button>
+        ))}
       </div>
 
-      <InventoryWarehouse3DScene
-        ingredients={ingredients}
-        recipes={recipes}
-        movements={movements}
-        onAdjustIngredient={openAdjustModal}
-        onSelectRecipe={(r) => openRecipeModal(r)}
-      />
+      <div className="k-grid k-grid-3" style={{ marginBottom: 16 }}>
+        <StatCard
+          label={`Stock Spend (${periodLabel})`}
+          value={formatMoneyMinor(summary?.totalSpendMinor ?? 0)}
+          tone="info"
+        />
+        <StatCard label="Purchase Entries" value={summary?.entryCount ?? 0} hint={periodLabel} />
+        <StatCard label="Distinct Items" value={summary?.totalItems ?? 0} hint="Items purchased in period" />
+      </div>
 
       <div className="k-card">
         <div className="k-between" style={{ marginBottom: 14, paddingBottom: 12, borderBottom: '1px solid var(--border)' }}>
-          <div className="k-row" style={{ gap: 6 }}>
-            <button
-              type="button"
-              className={`k-btn k-btn-sm ${tab === 'stock' ? 'k-btn-primary' : ''}`}
-              onClick={() => setTab('stock')}
-            >
-              Stock &amp; Ingredients ({ingredients.length})
+          <div className="k-tabs">
+            <button type="button" className={`k-tab ${tab === 'summary' ? 'active' : ''}`} onClick={() => setTab('summary')}>
+              Item Summary ({summary?.totalItems ?? 0})
             </button>
-            <button
-              type="button"
-              className={`k-btn k-btn-sm ${tab === 'recipes' ? 'k-btn-primary' : ''}`}
-              onClick={() => setTab('recipes')}
-            >
-              Menu Recipes ({recipes.length})
-            </button>
-            <button
-              type="button"
-              className={`k-btn k-btn-sm ${tab === 'movements' ? 'k-btn-primary' : ''}`}
-              onClick={() => setTab('movements')}
-            >
-              Movement Ledger ({movements.length})
+            <button type="button" className={`k-tab ${tab === 'log' ? 'active' : ''}`} onClick={() => setTab('log')}>
+              Purchase Log ({summary?.entryCount ?? 0})
             </button>
           </div>
-
-          <div style={{ position: 'relative', width: 260, maxWidth: '100%' }}>
+          <div style={{ position: 'relative', width: 250, maxWidth: '100%' }}>
             <Search size={14} style={{ position: 'absolute', left: 10, top: 10, color: '#6b7280' }} />
             <input
               className="k-input"
               style={{ paddingLeft: 30, paddingTop: 6, paddingBottom: 6, fontSize: 13 }}
-              placeholder="Search ingredient, recipe, ref..."
+              placeholder="Search item, supplier, note..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
         </div>
 
-        {tab === 'stock' && (
-          <>
-            <div className="k-row" style={{ gap: 6, marginBottom: 12 }}>
-              <button
-                type="button"
-                className={`k-btn k-btn-sm ${stockFilter === 'ALL' ? 'k-btn-primary' : ''}`}
-                onClick={() => setStockFilter('ALL')}
-              >
-                All ({ingredients.length})
-              </button>
-              <button
-                type="button"
-                className={`k-btn k-btn-sm ${stockFilter === 'LOW' ? 'k-btn-primary' : ''}`}
-                onClick={() => setStockFilter('LOW')}
-              >
-                Low Stock ({lowStockCount})
-              </button>
-              <button
-                type="button"
-                className={`k-btn k-btn-sm ${stockFilter === 'OK' ? 'k-btn-primary' : ''}`}
-                onClick={() => setStockFilter('OK')}
-              >
-                Healthy ({ingredients.length - lowStockCount})
-              </button>
-            </div>
-
-            {filteredIngredients.length === 0 ? (
-              <EmptyState
-                title="No matching ingredients"
-                description="Add raw ingredients with opening quantity, reorder alerts, and unit cost to enable live inventory valuation."
-                action={
-                  <button type="button" className="k-btn k-btn-primary" onClick={() => setAddModalOpen(true)}>
-                    <Plus size={15} /> Add Ingredient
-                  </button>
-                }
-              />
-            ) : (
-              <div className="k-table-wrap">
-                <table className="k-table">
-                  <thead>
-                    <tr>
-                      <th>Ingredient</th>
-                      <th>Current Stock</th>
-                      <th>Reorder Level</th>
-                      <th>Unit Cost</th>
-                      <th>Stock Value</th>
-                      <th>Status</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredIngredients.map((ing) => {
-                      const valMinor = Math.round(Math.max(0, ing.currentQuantity) * Math.max(0, ing.unitCostMinor));
-                      const exp = expiryStatus(ing.expiryDate);
-                      return (
-                        <tr key={ing.id}>
-                          <td>
-                            <strong>{ing.name}</strong>
-                            {(ing.batchCode || exp) && (
-                              <div className="k-muted" style={{ fontSize: 11, color: exp?.color }}>
-                                {ing.batchCode ? `Batch ${ing.batchCode}` : ''}
-                                {ing.batchCode && exp ? ' · ' : ''}
-                                {exp ? `Exp: ${exp.label}` : ''}
-                              </div>
-                            )}
-                          </td>
-                          <td>{ing.currentQuantity.toFixed(2)} {ing.unit}</td>
-                          <td className="k-muted">{ing.reorderThreshold} {ing.unit}</td>
-                          <td>{formatMoneyMinor(ing.unitCostMinor, ing.currency)} / {ing.unit}</td>
-                          <td><strong>{formatMoneyMinor(valMinor, ing.currency)}</strong></td>
-                          <td><StatusBadge status={ing.lowStock ? 'PAST_DUE' : 'AVAILABLE'} /></td>
-                          <td>
-                            <div className="k-row" style={{ gap: 6 }}>
-                              <button type="button" className="k-btn k-btn-sm" onClick={() => openAdjustModal(ing)}>
-                                <SlidersHorizontal size={13} /> Adjust / Wastage
-                              </button>
-                              <button type="button" className="k-btn k-btn-sm" onClick={() => openEditModal(ing)}>
-                                <Edit3 size={13} /> Edit
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </>
-        )}
-
-        {tab === 'recipes' && (
-          <>
-            {filteredRecipes.length === 0 ? (
-              <EmptyState
-                title="No recipes mapped yet"
-                description="Map menu items to raw ingredients so stock deducts automatically when Cashiers or Waiters send orders to kitchen."
-                action={
-                  <button type="button" className="k-btn k-btn-primary" onClick={() => openRecipeModal()}>
-                    <BookOpen size={15} /> Create First Recipe
-                  </button>
-                }
-              />
-            ) : (
-              <div className="k-table-wrap">
-                <table className="k-table">
-                  <thead>
-                    <tr>
-                      <th>Menu Item</th>
-                      <th>Ingredients Deducted Per Serving</th>
-                      <th>Est. Ingredient Cost</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredRecipes.map((rec) => {
-                      const estCostMinor = rec.lines.reduce((sum, l) => {
-                        const ing = ingredients.find((i) => i.id === l.ingredientId);
-                        return sum + Math.round((l.quantityPerServing || 0) * (ing?.unitCostMinor ?? 0));
-                      }, 0);
-                      return (
-                        <tr key={rec.id}>
-                          <td><strong>{rec.menuItemName}</strong></td>
-                          <td>
-                            <div className="k-row" style={{ gap: 6 }}>
-                              {rec.lines.map((l, idx) => (
-                                <span key={idx} className="k-badge k-badge-neutral">
-                                  {l.ingredientName}: {l.quantityPerServing} {l.unit}
-                                </span>
-                              ))}
-                            </div>
-                          </td>
-                          <td><strong>{formatMoneyMinor(estCostMinor)}</strong></td>
-                          <td>
-                            <div className="k-row" style={{ gap: 6 }}>
-                              <button type="button" className="k-btn k-btn-sm" onClick={() => openRecipeModal(rec)}>
-                                <Edit3 size={13} /> Edit
-                              </button>
-                              <button
-                                type="button"
-                                className="k-btn k-btn-sm k-btn-danger"
-                                onClick={async () => {
-                                  try {
-                                    await api.request(`/api/v1/inventory/recipes/${rec.id}`, { method: 'DELETE' });
-                                    pushToast(`Deleted recipe for ${rec.menuItemName}`, 'success');
-                                    await onReload();
-                                  } catch (err) {
-                                    pushToast(err instanceof Error ? err.message : 'Unable to delete recipe', 'error');
-                                  }
-                                }}
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </>
-        )}
-
-        {tab === 'movements' && (
-          <>
-            <div className="k-row" style={{ gap: 6, marginBottom: 12 }}>
-              {['ALL', 'OPENING_STOCK', 'RECEIPT', 'ORDER_DEDUCTION', 'VOID_RESTORE', 'WASTAGE', 'ADJUSTMENT'].map((mt) => (
-                <button
-                  key={mt}
-                  type="button"
-                  className={`k-btn k-btn-sm ${movementFilter === mt ? 'k-btn-primary' : ''}`}
-                  onClick={() => setMovementFilter(mt)}
-                >
-                  {mt === 'ALL' ? 'All Movements' : mt.replace(/_/g, ' ')}
+        {loading && !summary ? (
+          <div className="k-muted" style={{ padding: 20 }}>Loading stock register...</div>
+        ) : tab === 'summary' ? (
+          filteredItems.length === 0 ? (
+            <EmptyState
+              title="No stock entries in this period"
+              description="Click 'Add Stock Entry' to record purchased items like paneer, oil, rice, or vegetables."
+              action={
+                <button type="button" className="k-btn k-btn-primary" onClick={() => setModalOpen(true)}>
+                  <Plus size={15} /> Add Stock Entry
                 </button>
-              ))}
-            </div>
-            {filteredMovements.length === 0 ? (
-              <EmptyState
-                title="No stock movements logged"
-                description="Opening stock, PO goods receipts, recipe order deductions, void restores, and wastage entries appear here."
-              />
-            ) : (
-              <div className="k-table-wrap">
-                <table className="k-table">
-                  <thead>
-                    <tr>
-                      <th>Ingredient</th>
-                      <th>Type</th>
-                      <th>Change</th>
-                      <th>Ref / Reason</th>
-                      <th>Recorded By</th>
-                      <th>Time</th>
+              }
+            />
+          ) : (
+            <div className="k-table-wrap">
+              <table className="k-table">
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th>Total Qty ({periodLabel})</th>
+                    <th>Total Spend</th>
+                    <th>Purchases</th>
+                    <th>Last Supplier</th>
+                    <th>Last Date</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredItems.map((it) => (
+                    <tr key={`${it.name}-${it.unit}`}>
+                      <td><strong>{it.name}</strong></td>
+                      <td><strong>{it.totalQuantity.toFixed(2).replace(/\.00$/, '')} {it.unit}</strong></td>
+                      <td><strong>{formatMoneyMinor(it.totalCostMinor)}</strong></td>
+                      <td>{it.entryCount}</td>
+                      <td className="k-muted">{it.lastSupplierName || '-'}</td>
+                      <td className="k-muted">{new Date(it.lastPurchasedAt).toLocaleDateString('en-IN')}</td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {filteredMovements.map((mv) => (
-                      <tr key={mv.id}>
-                        <td><strong>{mv.ingredientName}</strong></td>
-                        <td><StatusBadge status={mv.movementType} /></td>
-                        <td style={{ color: mv.deltaQuantity >= 0 ? 'var(--success)' : 'var(--danger)', fontWeight: 700 }}>
-                          {mv.deltaQuantity >= 0 ? '+' : ''}
-                          {mv.deltaQuantity.toFixed(2)} {mv.unit}
-                        </td>
-                        <td>
-                          {mv.referenceId && <span className="k-mono" style={{ marginRight: 6 }}>{mv.referenceId}</span>}
-                          <span className="k-muted">{mv.reason || '-'}</span>
-                        </td>
-                        <td className="k-muted">{mv.recordedBy || '-'}</td>
-                        <td className="k-muted">{new Date(mv.createdAt).toLocaleString()}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
+        ) : filteredEntries.length === 0 ? (
+          <EmptyState title="No purchase records" description="Every stock purchase you add appears here with date, qty, and cost." />
+        ) : (
+          <div className="k-table-wrap">
+            <table className="k-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Item</th>
+                  <th>Qty</th>
+                  <th>Cost</th>
+                  <th>Supplier</th>
+                  <th>Added By</th>
+                  <th>Note</th>
+                  {canDelete && <th>Action</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {filteredEntries.map((entry) => (
+                  <tr key={entry.id}>
+                    <td className="k-muted">{new Date(entry.purchasedAt).toLocaleDateString('en-IN')}</td>
+                    <td><strong>{entry.itemName}</strong></td>
+                    <td>{entry.quantity} {entry.unit}</td>
+                    <td><strong>{formatMoneyMinor(entry.totalCostMinor)}</strong></td>
+                    <td className="k-muted">{entry.supplierName || '-'}</td>
+                    <td className="k-muted">{entry.recordedBy || '-'}</td>
+                    <td className="k-muted">{entry.notes || '-'}</td>
+                    {canDelete && (
+                      <td>
+                        <button
+                          type="button"
+                          className="k-btn k-btn-sm k-btn-danger"
+                          title="Delete entry"
+                          onClick={() => void handleDeleteEntry(entry)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
 
-      {/* Add Ingredient Modal */}
-      <Modal open={addModalOpen} title="Add Raw Ingredient" onClose={() => setAddModalOpen(false)}>
-        <form onSubmit={handleAddIngredient}>
+      <Modal open={modalOpen} title="Add Stock Entry" onClose={() => setModalOpen(false)}>
+        <form onSubmit={handleSaveEntry}>
           <div className="k-grid k-grid-2">
             <div className="k-field">
-              <label className="k-label">Ingredient Name</label>
+              <label className="k-label">Item Name *</label>
               <input
                 className="k-input"
+                list="stock-item-names"
                 required
-                autoFocus
-                placeholder="e.g. Paneer, Cooking Oil, Basmati Rice"
-                value={newIngredient.name}
-                onChange={(e) => setNewIngredient({ ...newIngredient, name: e.target.value })}
+                placeholder="e.g. Paneer, Cooking Oil, Onion"
+                value={form.itemName}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const match = ingredients.find((i) => i.name.toLowerCase() === val.toLowerCase());
+                  setForm((f) => ({ ...f, itemName: val, unit: match?.unit || f.unit }));
+                }}
               />
+              <datalist id="stock-item-names">
+                {existingNames.map((n) => (
+                  <option key={n} value={n} />
+                ))}
+              </datalist>
             </div>
             <div className="k-field">
-              <label className="k-label">Unit</label>
-              <select
-                className="k-select"
-                value={newIngredient.unit}
-                onChange={(e) => setNewIngredient({ ...newIngredient, unit: e.target.value })}
-              >
-                <option value="kg">kg</option>
-                <option value="gm">gm</option>
-                <option value="ltr">ltr</option>
-                <option value="ml">ml</option>
-                <option value="pcs">pcs</option>
-                <option value="box">box</option>
-              </select>
+              <label className="k-label">Purchase Date</label>
+              <input
+                className="k-input"
+                type="date"
+                required
+                value={form.purchasedAt}
+                onChange={(e) => setForm({ ...form, purchasedAt: e.target.value })}
+              />
             </div>
           </div>
+
           <div className="k-grid k-grid-3">
             <div className="k-field">
-              <label className="k-label">Opening Qty</label>
+              <label className="k-label">Quantity *</label>
               <input
                 className="k-input"
                 type="number"
-                min="0"
                 step="0.01"
+                min="0.01"
                 required
-                value={newIngredient.currentQuantity}
-                onChange={(e) => setNewIngredient({ ...newIngredient, currentQuantity: e.target.value })}
-              />
-            </div>
-            <div className="k-field">
-              <label className="k-label">Reorder Threshold</label>
-              <input
-                className="k-input"
-                type="number"
-                min="0"
-                step="0.01"
-                required
-                value={newIngredient.reorderThreshold}
-                onChange={(e) => setNewIngredient({ ...newIngredient, reorderThreshold: e.target.value })}
-              />
-            </div>
-            <div className="k-field">
-              <label className="k-label">Unit Cost (₹)</label>
-              <input
-                className="k-input"
-                type="number"
-                min="0"
-                step="0.01"
-                required
-                value={newIngredient.unitCostRupees}
-                onChange={(e) => setNewIngredient({ ...newIngredient, unitCostRupees: e.target.value })}
-              />
-            </div>
-          </div>
-          <div className="k-grid k-grid-2">
-            <div className="k-field">
-              <label className="k-label">Batch Code (optional)</label>
-              <input
-                className="k-input"
-                placeholder="e.g. B-DEC-04"
-                value={newIngredient.batchCode}
-                onChange={(e) => setNewIngredient({ ...newIngredient, batchCode: e.target.value })}
-              />
-            </div>
-            <div className="k-field">
-              <label className="k-label">Expiry Date (optional)</label>
-              <input
-                className="k-input"
-                type="date"
-                value={newIngredient.expiryDate}
-                onChange={(e) => setNewIngredient({ ...newIngredient, expiryDate: e.target.value })}
-              />
-            </div>
-          </div>
-          <div className="k-row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
-            <button type="button" className="k-btn" onClick={() => setAddModalOpen(false)}>Cancel</button>
-            <button type="submit" className="k-btn k-btn-primary" disabled={savingAdd}>
-              {savingAdd ? 'Saving...' : 'Create Ingredient'}
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Edit Ingredient Modal */}
-      <Modal
-        open={Boolean(editTarget)}
-        title={editTarget ? `Edit ${editTarget.name}` : ''}
-        onClose={() => setEditTarget(null)}
-      >
-        <form onSubmit={handleUpdateIngredient}>
-          <div className="k-grid k-grid-2">
-            <div className="k-field">
-              <label className="k-label">Name</label>
-              <input
-                className="k-input"
-                required
-                value={editForm.name}
-                onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                placeholder="e.g. 5"
+                value={form.quantity}
+                onChange={(e) => setForm({ ...form, quantity: e.target.value })}
               />
             </div>
             <div className="k-field">
               <label className="k-label">Unit</label>
-              <input
-                className="k-input"
-                required
-                value={editForm.unit}
-                onChange={(e) => setEditForm({ ...editForm, unit: e.target.value })}
-              />
-            </div>
-          </div>
-          <div className="k-grid k-grid-2">
-            <div className="k-field">
-              <label className="k-label">Reorder Threshold</label>
-              <input
-                className="k-input"
-                type="number"
-                min="0"
-                step="0.01"
-                required
-                value={editForm.reorderThreshold}
-                onChange={(e) => setEditForm({ ...editForm, reorderThreshold: e.target.value })}
-              />
-            </div>
-            <div className="k-field">
-              <label className="k-label">Unit Cost (₹)</label>
-              <input
-                className="k-input"
-                type="number"
-                min="0"
-                step="0.01"
-                required
-                value={editForm.unitCostRupees}
-                onChange={(e) => setEditForm({ ...editForm, unitCostRupees: e.target.value })}
-              />
-            </div>
-          </div>
-          <div className="k-grid k-grid-2">
-            <div className="k-field">
-              <label className="k-label">Batch Code (optional)</label>
-              <input
-                className="k-input"
-                value={editForm.batchCode}
-                onChange={(e) => setEditForm({ ...editForm, batchCode: e.target.value })}
-              />
-            </div>
-            <div className="k-field">
-              <label className="k-label">Expiry Date (optional)</label>
-              <input
-                className="k-input"
-                type="date"
-                value={editForm.expiryDate}
-                onChange={(e) => setEditForm({ ...editForm, expiryDate: e.target.value })}
-              />
-            </div>
-          </div>
-          <div className="k-row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
-            <button type="button" className="k-btn" onClick={() => setEditTarget(null)}>Cancel</button>
-            <button type="submit" className="k-btn k-btn-primary" disabled={savingEdit}>
-              {savingEdit ? 'Saving...' : 'Save Changes'}
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Stock Adjustment / Wastage Modal */}
-      <Modal
-        open={Boolean(adjustTarget)}
-        title={adjustTarget ? `Adjust Stock — ${adjustTarget.name}` : ''}
-        onClose={() => setAdjustTarget(null)}
-      >
-        {adjustTarget && (
-          <form onSubmit={handleAdjustStock}>
-            <div className="k-muted" style={{ marginBottom: 12 }}>
-              Current Stock: <strong>{adjustTarget.currentQuantity.toFixed(2)} {adjustTarget.unit}</strong>
-            </div>
-            <div className="k-grid k-grid-2">
-              <div className="k-field">
-                <label className="k-label">Movement Type</label>
-                <select
-                  className="k-select"
-                  value={adjustForm.movementType}
-                  onChange={(e) => {
-                    const mt = e.target.value as 'ADJUSTMENT' | 'WASTAGE' | 'RECEIPT';
-                    setAdjustForm({
-                      ...adjustForm,
-                      movementType: mt,
-                      direction: mt === 'WASTAGE' ? 'OUT' : mt === 'RECEIPT' ? 'IN' : adjustForm.direction,
-                      reason: mt === 'WASTAGE' ? 'Spoilage / Kitchen wastage' : adjustForm.reason,
-                    });
-                  }}
-                >
-                  <option value="ADJUSTMENT">Manual Stock Adjustment</option>
-                  <option value="RECEIPT">Direct Purchase / Stock In (+)</option>
-                  <option value="WASTAGE">Wastage / Spoilage (-)</option>
-                </select>
-              </div>
-              {adjustForm.movementType === 'ADJUSTMENT' && (
-                <div className="k-field">
-                  <label className="k-label">Direction</label>
-                  <select
-                    className="k-select"
-                    value={adjustForm.direction}
-                    onChange={(e) => setAdjustForm({ ...adjustForm, direction: e.target.value as 'IN' | 'OUT' })}
-                  >
-                    <option value="IN">Add Stock (+)</option>
-                    <option value="OUT">Deduct Stock (-)</option>
-                  </select>
-                </div>
-              )}
-            </div>
-            <div className="k-field">
-              <label className="k-label">Quantity ({adjustTarget.unit})</label>
-              <input
-                className="k-input"
-                type="number"
-                min="0.01"
-                step="0.01"
-                required
-                value={adjustForm.quantity}
-                onChange={(e) => setAdjustForm({ ...adjustForm, quantity: e.target.value })}
-              />
-            </div>
-            <div className="k-field">
-              <label className="k-label">Reason (Audited)</label>
-              <input
-                className="k-input"
-                required
-                placeholder="e.g. Physical audit count, Kitchen prep wastage"
-                value={adjustForm.reason}
-                onChange={(e) => setAdjustForm({ ...adjustForm, reason: e.target.value })}
-              />
-            </div>
-            <div className="k-between" style={{ marginTop: 12 }}>
-              <span className="k-muted">
-                Projected Stock:{' '}
-                <strong>
-                  {Math.max(
-                    0,
-                    adjustTarget.currentQuantity +
-                      (adjustForm.movementType === 'WASTAGE' || adjustForm.direction === 'OUT'
-                        ? -(Number(adjustForm.quantity) || 0)
-                        : Number(adjustForm.quantity) || 0)
-                  ).toFixed(2)}{' '}
-                  {adjustTarget.unit}
-                </strong>
-              </span>
-              <div className="k-row" style={{ gap: 8 }}>
-                <button type="button" className="k-btn" onClick={() => setAdjustTarget(null)}>Cancel</button>
-                <button type="submit" className="k-btn k-btn-primary" disabled={savingAdjust}>
-                  {savingAdjust ? 'Applying...' : 'Apply Adjustment'}
-                </button>
-              </div>
-            </div>
-          </form>
-        )}
-      </Modal>
-
-      {/* Link / Edit Menu Recipe Modal */}
-      <Modal
-        open={recipeModalOpen}
-        title={recipeForm.id ? 'Edit Menu Recipe' : 'Link Menu Item Recipe'}
-        onClose={() => setRecipeModalOpen(false)}
-      >
-        <form onSubmit={handleSaveRecipe}>
-          <div className="k-field">
-            <label className="k-label">Menu Item</label>
-            <select
-              className="k-select"
-              required
-              value={recipeForm.menuItemId}
-              onChange={(e) => setRecipeForm({ ...recipeForm, menuItemId: e.target.value })}
-            >
-              {menuItems.map((m) => (
-                <option key={m.id} value={m.id}>{m.name} ({m.categoryName || 'Menu'})</option>
-              ))}
-            </select>
-          </div>
-
-          <div style={{ marginBottom: 12 }}>
-            <div className="k-between" style={{ marginBottom: 8 }}>
-              <label className="k-label">Ingredients Deducted Per 1 Qty Sold</label>
-              <button
-                type="button"
-                className="k-btn k-btn-sm"
-                disabled={ingredients.length === 0}
-                onClick={() =>
-                  setRecipeForm((p) => ({
-                    ...p,
-                    lines: [...p.lines, { ingredientId: ingredients[0]?.id ?? '', quantityPerServing: '0.1' }],
-                  }))
-                }
-              >
-                + Add Ingredient Line
-              </button>
-            </div>
-            {ingredients.length === 0 ? (
-              <div className="k-banner k-banner-warning">Add ingredients first before linking recipes.</div>
-            ) : (
-              recipeForm.lines.map((line, idx) => {
-                const ing = ingredients.find((i) => i.id === line.ingredientId);
-                return (
-                  <div key={idx} className="k-row" style={{ marginBottom: 8 }}>
-                    <select
-                      className="k-select"
-                      style={{ flex: 2 }}
-                      value={line.ingredientId}
-                      onChange={(e) => {
-                        const next = [...recipeForm.lines];
-                        next[idx] = { ...line, ingredientId: e.target.value };
-                        setRecipeForm({ ...recipeForm, lines: next });
-                      }}
-                    >
-                      {ingredients.map((i) => (
-                        <option key={i.id} value={i.id}>{i.name} ({i.unit})</option>
-                      ))}
-                    </select>
-                    <input
-                      className="k-input"
-                      style={{ width: 110 }}
-                      type="number"
-                      min="0.001"
-                      step="0.001"
-                      required
-                      value={line.quantityPerServing}
-                      onChange={(e) => {
-                        const next = [...recipeForm.lines];
-                        next[idx] = { ...line, quantityPerServing: e.target.value };
-                        setRecipeForm({ ...recipeForm, lines: next });
-                      }}
-                    />
-                    <span className="k-muted" style={{ width: 32 }}>{ing?.unit ?? ''}</span>
-                    <button
-                      type="button"
-                      className="k-btn k-btn-sm k-btn-danger"
-                      onClick={() =>
-                        setRecipeForm((p) => ({ ...p, lines: p.lines.filter((_, i) => i !== idx) }))
-                      }
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                );
-              })
-            )}
-          </div>
-
-          <div className="k-row" style={{ justifyContent: 'flex-end' }}>
-            <button type="button" className="k-btn" onClick={() => setRecipeModalOpen(false)}>Cancel</button>
-            <button type="submit" className="k-btn k-btn-primary" disabled={savingRecipe || ingredients.length === 0}>
-              {savingRecipe ? 'Saving...' : 'Save Recipe'}
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      <Modal
-        open={transferModalOpen}
-        title="Inter-Branch Stock Transfer"
-        onClose={() => setTransferModalOpen(false)}
-      >
-        <form onSubmit={handleTransferStock}>
-          <div className="k-help">
-            Deduct raw stock from the source branch and automatically credit the matching ingredient ledger at the receiving outlet.
-          </div>
-          <div className="k-field">
-            <label className="k-label">Ingredient to Transfer</label>
-            <select
-              className="k-select"
-              required
-              value={transferForm.ingredientId}
-              onChange={(e) => setTransferForm({ ...transferForm, ingredientId: e.target.value })}
-            >
-              {ingredients.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.name} ({i.currentQuantity.toFixed(1)} {i.unit} available)
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="k-grid k-grid-2">
-            <div className="k-field">
-              <label className="k-label">Destination Branch</label>
-              <select
-                className="k-select"
-                required
-                value={transferForm.targetBranchId}
-                onChange={(e) => setTransferForm({ ...transferForm, targetBranchId: e.target.value })}
-              >
-                {branches
-                  .filter((b) => {
-                    const sel = ingredients.find((i) => i.id === transferForm.ingredientId);
-                    return b.id !== (sel?.branchId || activeBranchId);
-                  })
-                  .map((b) => (
-                    <option key={b.id} value={b.id}>{b.name} ({b.code})</option>
-                  ))}
+              <select className="k-select" value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })}>
+                {UNIT_OPTIONS.map((u) => (
+                  <option key={u} value={u}>{u}</option>
+                ))}
               </select>
             </div>
             <div className="k-field">
-              <label className="k-label">Transfer Quantity</label>
+              <label className="k-label">Total Cost (₹)</label>
               <input
                 className="k-input"
                 type="number"
-                min="0.01"
                 step="0.01"
-                required
-                value={transferForm.quantity}
-                onChange={(e) => setTransferForm({ ...transferForm, quantity: e.target.value })}
+                min="0"
+                placeholder="e.g. 1500"
+                value={form.totalCostRupees}
+                onChange={(e) => setForm({ ...form, totalCostRupees: e.target.value })}
               />
             </div>
           </div>
-          <div className="k-field">
-            <label className="k-label">Transfer Note (optional)</label>
-            <input
-              className="k-input"
-              placeholder="e.g. Evening rush prep stock move"
-              value={transferForm.notes}
-              onChange={(e) => setTransferForm({ ...transferForm, notes: e.target.value })}
-            />
+
+          <div className="k-grid k-grid-2">
+            <div className="k-field">
+              <label className="k-label">Supplier (optional)</label>
+              <input
+                className="k-input"
+                placeholder="e.g. Local Dairy / Market"
+                value={form.supplierName}
+                onChange={(e) => setForm({ ...form, supplierName: e.target.value })}
+              />
+            </div>
+            <div className="k-field">
+              <label className="k-label">Note (optional)</label>
+              <input
+                className="k-input"
+                placeholder="Bill no., quality note..."
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              />
+            </div>
           </div>
+
+          <label className="k-row" style={{ gap: 8, fontSize: 13, marginBottom: 14, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={form.addToExpense}
+              onChange={(e) => setForm({ ...form, addToExpense: e.target.checked })}
+            />
+            Also count this cost in Accounting Expenses
+          </label>
+
           <div className="k-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
-            <button type="button" className="k-btn" onClick={() => setTransferModalOpen(false)}>Cancel</button>
-            <button type="submit" className="k-btn k-btn-primary" disabled={transferring}>
-              {transferring ? 'Transferring...' : 'Confirm Transfer'}
+            <button type="button" className="k-btn" onClick={() => setModalOpen(false)}>Cancel</button>
+            <button type="submit" className="k-btn k-btn-primary" disabled={saving}>
+              {saving ? 'Saving...' : 'Save Entry'}
             </button>
           </div>
         </form>

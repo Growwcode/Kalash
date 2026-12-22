@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Building,
   ClipboardList,
   FileBarChart,
   Flame,
@@ -42,7 +41,6 @@ import type {
   PromoCouponDto,
   PurchaseOrderDto,
   RecipeDto,
-  RefundRecordDto,
   StaffMemberDto,
   StaffShiftLogDto,
   StockMovementDto,
@@ -53,7 +51,6 @@ import type {
   ZReportDto,
 } from '../../core/contracts';
 import { DashboardPage } from './pages/DashboardPage';
-import { BranchesPage } from './pages/BranchesPage';
 import { StaffManagementPage } from './pages/StaffManagementPage';
 import { MenuManagementPage } from './pages/MenuManagementPage';
 import { TablesFloorsPage } from './pages/TablesFloorsPage';
@@ -82,7 +79,6 @@ const ROUTES = [
   'finance',
   'reports',
   'customers',
-  'branches',
   'settings',
   'integrations',
   'audit',
@@ -99,24 +95,22 @@ const NAV: (NavSectionItem & { id: HotelAdminRoute })[] = [
   { id: 'billing', label: 'Billing & Approvals', group: 'Live Operations', icon: <Receipt size={16} /> },
 
   { id: 'menu', label: 'Menu & Pricing', group: 'Menu, Stock & Team', icon: <UtensilsCrossed size={16} /> },
-  { id: 'inventory', label: 'Inventory & Recipes', group: 'Menu, Stock & Team', icon: <Package size={16} /> },
-  { id: 'suppliers', label: 'Suppliers & PO', group: 'Menu, Stock & Team', icon: <Truck size={16} /> },
+  { id: 'inventory', label: 'Stock Register', group: 'Menu, Stock & Team', icon: <Package size={16} /> },
+  { id: 'suppliers', label: 'Suppliers', group: 'Menu, Stock & Team', icon: <Truck size={16} /> },
   { id: 'staff', label: 'Staff & Duty', group: 'Menu, Stock & Team', icon: <Users size={16} /> },
 
   { id: 'finance', label: 'Accounting', group: 'Money, Guests & Setup', icon: <IndianRupee size={16} /> },
   { id: 'reports', label: 'Reports', group: 'Money, Guests & Setup', icon: <FileBarChart size={16} /> },
   { id: 'customers', label: 'Guests & Feedback', group: 'Money, Guests & Setup', icon: <HeartHandshake size={16} /> },
-  { id: 'branches', label: 'Outlets / Branches', group: 'Money, Guests & Setup', icon: <Building size={16} /> },
   { id: 'settings', label: 'Tax & Receipt Setup', group: 'Money, Guests & Setup', icon: <Settings size={16} /> },
   { id: 'integrations', label: 'Sync & API', group: 'Money, Guests & Setup', icon: <Plug size={16} /> },
   { id: 'audit', label: 'Audit Logs', group: 'Money, Guests & Setup', icon: <ScrollText size={16} /> },
 ];
 
 export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode } = {}) {
-  const { api, user, loading, branches, activeBranchId, accessToken, refreshProfile } = useAuth();
+  const { api, user, loading, activeBranchId, accessToken } = useAuth();
   const { pushToast } = useToast();
   const [section, setSection] = usePanelRoute(ROUTES, 'dashboard');
-  const [branchScopeAll, setBranchScopeAll] = useState(false);
 
   const [dashboard, setDashboard] = useState<Record<string, unknown> | null>(null);
   const [settings, setSettings] = useState<HotelSettingsDto | null>(null);
@@ -130,7 +124,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const [stations, setStations] = useState<KitchenStationDto[]>([]);
   const [invoices, setInvoices] = useState<InvoiceDto[]>([]);
   const [payments, setPayments] = useState<PaymentDto[]>([]);
-  const [refunds, setRefunds] = useState<RefundRecordDto[]>([]);
   const [approvals, setApprovals] = useState<ApprovalRequestDto[]>([]);
   const [ingredients, setIngredients] = useState<IngredientDto[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovementDto[]>([]);
@@ -155,11 +148,8 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const [dataLoading, setDataLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const bQuery = activeBranchId && !branchScopeAll ? `?branchId=${encodeURIComponent(activeBranchId)}` : '';
-  const scopedQuery =
-    activeBranchId && !branchScopeAll
-      ? `?branchId=${encodeURIComponent(activeBranchId)}`
-      : '?allBranches=true';
+  const bQuery = activeBranchId ? `?branchId=${encodeURIComponent(activeBranchId)}` : '';
+  const scopedQuery = bQuery;
 
   const loadData = useCallback(async () => {
     if (!user || !activeBranchId) return;
@@ -189,7 +179,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       api.get<RecipeDto[]>('/api/v1/inventory/recipes'),
       api.get<CashShiftDto[]>(`/api/v1/cash-shifts${scopedQuery}`),
       api.get<KitchenTicketDto[]>(`/api/v1/kitchen/tickets${scopedQuery}`),
-      api.get<RefundRecordDto[]>(`/api/v1/refunds${scopedQuery}`),
       api.get<KitchenStationDto[]>(`/api/v1/kitchen/stations?branchId=${encodeURIComponent(activeBranchId)}`),
       api.get<FeedbackDto[]>(`/api/v1/feedback${scopedQuery}`),
       api.get<SyncEventDto[]>('/api/v1/sync/events'),
@@ -236,17 +225,16 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     pick<RecipeDto[]>(20, setRecipes);
     pick<CashShiftDto[]>(21, setCashShifts);
     pick<KitchenTicketDto[]>(22, setTickets);
-    pick<RefundRecordDto[]>(23, setRefunds);
-    pick<KitchenStationDto[]>(24, setStations);
-    pick<FeedbackDto[]>(25, setFeedbacks);
-    pick<SyncEventDto[]>(26, setSyncEvents);
-    pick<WaiterCallDto[]>(27, setWaiterCalls);
-    pick<PromoCouponDto[]>(28, setCoupons);
-    pick<CampaignRecordDto[]>(29, setCampaigns);
-    pick<StaffShiftLogDto[]>(30, setStaffShifts);
-    pick<ZReportDto>(31, setZReport);
-    pick<DayCloseRecordDto[]>(32, setDayCloses);
-    pick<Gstr1SummaryDto>(33, setGstr1);
+    pick<KitchenStationDto[]>(23, setStations);
+    pick<FeedbackDto[]>(24, setFeedbacks);
+    pick<SyncEventDto[]>(25, setSyncEvents);
+    pick<WaiterCallDto[]>(26, setWaiterCalls);
+    pick<PromoCouponDto[]>(27, setCoupons);
+    pick<CampaignRecordDto[]>(28, setCampaigns);
+    pick<StaffShiftLogDto[]>(29, setStaffShifts);
+    pick<ZReportDto>(30, setZReport);
+    pick<DayCloseRecordDto[]>(31, setDayCloses);
+    pick<Gstr1SummaryDto>(32, setGstr1);
 
     if (errors.length > 0) {
       setLoadError(`${errors.length} data feed(s) failed (${errors[0]})`);
@@ -279,7 +267,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const awaitingOrderCount = orders.filter((o) => o.status === 'PENDING_WAITER').length;
   const openWaiterCallCount = waiterCalls.filter((w) => w.status === 'OPEN').length;
   const openFeedbackCount = feedbacks.filter((f) => f.status === 'OPEN').length;
-  const lowStockCount = ingredients.filter((i) => i.lowStock).length;
 
   return (
     <AppShell
@@ -292,24 +279,15 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
             ? pendingApprovalCount
             : n.id === 'orders'
               ? awaitingOrderCount + openWaiterCallCount
-              : n.id === 'inventory'
-                ? lowStockCount
-                : n.id === 'customers'
-                  ? openFeedbackCount
-                  : undefined,
+              : n.id === 'customers'
+                ? openFeedbackCount
+                : undefined,
       }))}
       activeSection={section}
       onSelectSection={(id) => setSection(id as HotelAdminRoute)}
       wsConnected={connected}
-      topbarExtra={
-        <div className="k-row" style={{ gap: 10 }}>
-          {panelSwitcher}
-          <label className="k-row" style={{ fontSize: 12.5, cursor: 'pointer', gap: 6 }}>
-            <input type="checkbox" checked={branchScopeAll} onChange={(e) => setBranchScopeAll(e.target.checked)} />
-            All Branches
-          </label>
-        </div>
-      }
+      showBranchSelector={false}
+      topbarExtra={panelSwitcher}
     >
       {loadError && (
         <div className="k-banner k-banner-warning">
@@ -333,9 +311,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
           staff={staff}
           feedbacks={feedbacks}
           waiterCalls={waiterCalls}
-          branchScopeAll={branchScopeAll}
           approvals={approvals}
-          branches={branches}
           ingredients={ingredients}
           tickets={tickets}
           cashShifts={cashShifts}
@@ -348,23 +324,12 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
           pushToast={pushToast}
         />
       )}
-      {section === 'branches' && (
-        <BranchesPage
-          api={api}
-          branches={branches}
-          refreshProfile={refreshProfile}
-          onReload={loadData}
-          pushToast={pushToast}
-        />
-      )}
       {section === 'staff' && (
         <StaffManagementPage
           api={api}
           staff={staff}
           staffShifts={staffShifts}
-          branches={branches}
           activeBranchId={activeBranchId}
-          settings={settings}
           onReload={loadData}
           pushToast={pushToast}
         />
@@ -412,7 +377,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
           orders={orders}
           invoices={invoices}
           payments={payments}
-          refunds={refunds}
           approvals={approvals}
           onReload={loadData}
           pushToast={pushToast}
@@ -422,7 +386,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
         <InventoryPage
           api={api}
           activeBranchId={activeBranchId}
-          branches={branches}
           ingredients={ingredients}
           movements={stockMovements}
           recipes={recipes}
@@ -446,7 +409,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
         <FinancePage
           api={api}
           activeBranchId={activeBranchId}
-          branchScopeAll={branchScopeAll}
           finance={finance}
           expenses={expenses}
           payments={payments}

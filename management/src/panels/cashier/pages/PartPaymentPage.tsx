@@ -22,7 +22,7 @@ export function PartPaymentPage({
       <div style={{ padding: 20 }}>
         <EmptyState
           title="No invoice selected for split payment"
-          description="Select an open bill from Active Orders or Invoices & Refunds."
+          description="Select an open bill from Active Orders or Bills & Dues."
           action={
             <button type="button" className="pp-btn-red" onClick={onBackToOrder}>
               Back to Tables

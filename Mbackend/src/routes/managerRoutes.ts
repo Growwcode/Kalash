@@ -7,6 +7,19 @@ import { nowIso } from '../common/moneyMath.js';
 import { ROLES } from '../security/permissions.js';
 import { requireTenantPermission, resolveBranchId } from '../security/tenantGuard.js';
 import { recordAudit } from '../services/auditService.js';
+import { recordAndBroadcast } from '../services/outboxService.js';
+
+function normalizeApprovalDto(doc: any) {
+  const dto = toDto(doc);
+  if (!dto) return dto;
+  return {
+    ...dto,
+    type: dto.type ?? (dto.requestType === 'ORDER_CANCEL' ? 'VOID_ORDER' : dto.requestType) ?? 'VOID_ORDER',
+    targetId: dto.targetId ?? dto.referenceId ?? '',
+    targetLabel: dto.targetLabel ?? dto.referenceLabel ?? '',
+    requestedByName: dto.requestedByName ?? dto.requestedBy ?? 'Staff',
+  };
+}
 
 export const managerRouter = Router();
 
@@ -67,7 +80,7 @@ managerRouter.get(
       filter.branchId = resolveBranchId(actor, branchIdParam);
     }
     const list = await col(COLLECTIONS.approvalRequests).find(filter).sort({ createdAt: -1 }).toArray();
-    sendOk(res, toDtoList(list), req);
+    sendOk(res, list.map((doc) => normalizeApprovalDto(doc)), req);
   })
 );
 
@@ -82,6 +95,10 @@ managerRouter.post(
       tenantId: actor.tenantId,
     });
     if (!approval) throw ApiException.notFound('APPROVAL_NOT_FOUND', 'Approval request not found.');
+    if (approval.status !== 'PENDING') {
+      throw ApiException.conflict('APPROVAL_ALREADY_DECIDED', 'This approval request has already been processed.');
+    }
+
     const nextStatus = approve ? 'APPROVED' : 'REJECTED';
     const now = nowIso();
     await col(COLLECTIONS.approvalRequests).updateOne(
@@ -96,9 +113,54 @@ managerRouter.post(
         },
       }
     );
+
+    const approvalType = approval.type ?? (approval.requestType === 'ORDER_CANCEL' ? 'VOID_ORDER' : approval.requestType);
+    const targetOrderId = String(approval.targetId ?? approval.referenceId ?? '');
+
+    if (approve && (approvalType === 'VOID_ORDER' || approvalType === 'ORDER_CANCEL') && targetOrderId) {
+      const order = await col(COLLECTIONS.orders).findOne({ _id: targetOrderId, tenantId: actor.tenantId });
+      if (order && !['PAID', 'CANCELLED'].includes(order.status)) {
+        const cancelReason = note || approval.reason || 'Approved cancellation';
+        await col(COLLECTIONS.orders).updateOne(
+          { _id: order._id },
+          { $set: { status: 'CANCELLED', cancelReason, updatedAt: now }, $inc: { version: 1 } }
+        );
+        await col(COLLECTIONS.kitchenTickets).updateMany(
+          { tenantId: actor.tenantId, orderId: String(order._id) },
+          { $set: { status: 'CANCELLED', updatedAt: now } }
+        );
+        if (order.tableId) {
+          const remaining = await col(COLLECTIONS.orders).countDocuments({
+            tenantId: actor.tenantId,
+            tableId: order.tableId,
+            status: { $nin: ['PAID', 'CANCELLED', 'HOLD', 'DRAFT'] },
+            _id: { $ne: order._id },
+          });
+          if (remaining === 0) {
+            await col(COLLECTIONS.tables).updateOne(
+              { _id: order.tableId, tenantId: actor.tenantId },
+              { $set: { status: 'AVAILABLE', activeOrderId: null, updatedAt: now } }
+            );
+          }
+        }
+        const cancelledOrder = await col(COLLECTIONS.orders).findOne({ _id: order._id });
+        await recordAndBroadcast(
+          actor.tenantId!,
+          order.branchId,
+          'Order',
+          String(order._id),
+          Number(cancelledOrder?.version ?? 1),
+          'OrderCancelled',
+          'orders',
+          toDto(cancelledOrder)!
+        );
+      }
+    }
+
     await recordAudit(actor, actor.tenantId, approval.branchId, `APPROVAL_${nextStatus}`, 'ApprovalRequest', String(approval._id), note);
-    const updated = await col(COLLECTIONS.approvalRequests).findOne({ _id: approval._id });
-    sendOk(res, toDto(updated), req);
+    const updated = normalizeApprovalDto(await col(COLLECTIONS.approvalRequests).findOne({ _id: approval._id }))!;
+    await recordAndBroadcast(actor.tenantId!, approval.branchId, 'ApprovalRequest', String(approval._id), 2, 'ApprovalUpdated', 'orders', updated);
+    sendOk(res, updated, req);
   })
 );
 

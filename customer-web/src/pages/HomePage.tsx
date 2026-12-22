@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Clock, MapPin, QrCode, ShoppingCart, UtensilsCrossed } from 'lucide-react';
+import { Clock, MapPin, QrCode, Receipt, ShoppingCart, UtensilsCrossed } from 'lucide-react';
 import { formatMoneyMinor } from '../core/permissions';
 import type { MenuItemDto } from '../core/contracts';
 
@@ -19,6 +19,7 @@ export function HomePage({
   onOpenCart,
   onOpenItem,
   onCallWaiter,
+  onRequestBill,
 }: {
   restaurantName?: string;
   branchName?: string;
@@ -33,11 +34,15 @@ export function HomePage({
   onOpenCart: () => void;
   onOpenItem?: (item: MenuItemDto) => void;
   onCallWaiter: () => void | Promise<void>;
+  onRequestBill?: () => void | Promise<void>;
 }) {
   const [calling, setCalling] = useState(false);
   const [cooldownLeft, setCooldownLeft] = useState(0);
+  const [requestingBill, setRequestingBill] = useState(false);
+  const [billCooldownLeft, setBillCooldownLeft] = useState(0);
   const brand = restaurantName?.trim() || 'Restaurant';
   const onCooldown = cooldownLeft > 0;
+  const onBillCooldown = billCooldownLeft > 0;
 
   useEffect(() => {
     if (cooldownLeft <= 0) return;
@@ -47,6 +52,14 @@ export function HomePage({
     return () => window.clearTimeout(timer);
   }, [cooldownLeft]);
 
+  useEffect(() => {
+    if (billCooldownLeft <= 0) return;
+    const timer = window.setTimeout(() => {
+      setBillCooldownLeft((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [billCooldownLeft]);
+
   const handleCallWaiter = async () => {
     if (calling || onCooldown) return;
     setCalling(true);
@@ -55,6 +68,17 @@ export function HomePage({
       setCooldownLeft(CALL_WAITER_COOLDOWN_SECONDS);
     } finally {
       setCalling(false);
+    }
+  };
+
+  const handleRequestBill = async () => {
+    if (!onRequestBill || requestingBill || onBillCooldown) return;
+    setRequestingBill(true);
+    try {
+      await onRequestBill();
+      setBillCooldownLeft(CALL_WAITER_COOLDOWN_SECONDS);
+    } finally {
+      setRequestingBill(false);
     }
   };
 
@@ -208,6 +232,31 @@ export function HomePage({
               ? `Waiter notified. You can call again in ${cooldownLeft}s.`
               : 'Tap once — waiter is notified with your table number.'}
         </p>
+        {onRequestBill && seatLabel && (
+          <button
+            type="button"
+            className="k-btn k-btn-primary"
+            style={{
+              marginTop: 14,
+              padding: '10px 20px',
+              borderRadius: 999,
+              fontWeight: 700,
+              fontSize: 14,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+            }}
+            disabled={requestingBill || onBillCooldown}
+            onClick={() => void handleRequestBill()}
+          >
+            <Receipt size={16} />
+            {requestingBill
+              ? 'Requesting Bill…'
+              : onBillCooldown
+                ? `Bill Requested (${billCooldownLeft}s)`
+                : 'Request Bill'}
+          </button>
+        )}
       </div>
 
       {popularItems.length > 0 && (

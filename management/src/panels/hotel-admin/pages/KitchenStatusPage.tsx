@@ -3,7 +3,6 @@ import { ArrowLeft, Flame, PauseCircle, PlayCircle } from 'lucide-react';
 import type { KalasApiClient } from '../../../core/api';
 import { formatElapsedSeconds } from '../../../core/permissions';
 import { EmptyState, StatusBadge } from '../../../core/ui';
-import { KitchenStations3DScene } from '../components/Live3DScenes';
 import type { KitchenStationDto, KitchenTicketDto } from '../../../core/contracts';
 
 function isTicketDelayed(kt: KitchenTicketDto, nowMs: number): boolean {
@@ -195,22 +194,6 @@ export function KitchenStatusPage({
           </button>
         </div>
       </div>
-
-      <KitchenStations3DScene
-        stations={stations}
-        tickets={tickets}
-        nowMs={nowMs}
-        onSelectStation={(code) => {
-          setStationFilter((prev) => (prev === code ? null : code));
-          if (viewMode === 'STATIONS') setViewMode('ACTIVE');
-        }}
-        onSelectOrderKey={(key) => {
-          setViewMode('ACTIVE');
-          setStationFilter(null);
-          setSelectedOrderKey(key);
-          setMobileDetailOpen(true);
-        }}
-      />
 
       {stationFilter && viewMode !== 'STATIONS' && (
         <div className="k-banner k-banner-info" style={{ marginBottom: 12 }}>

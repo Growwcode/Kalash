@@ -53,8 +53,8 @@ export function AuditLogsPage({ auditLogs }: { auditLogs: AuditLogDto[] }) {
   return (
     <>
       <PageHeader
-        title="Audit & Activity Trail"
-        subtitle="Immutable compliance log of all tax, menu, table, staff, stock, and financial updates."
+        title="Audit Logs"
+        subtitle="Activity history for staff, menu, stock, and billing changes"
         actions={
           <button type="button" className="k-btn" onClick={exportCsv} disabled={filtered.length === 0}>
             <Download size={14} /> Export CSV

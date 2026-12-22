@@ -47,11 +47,20 @@ export type WaiterCallDto = {
   seatLabel?: string | null;
   customerName?: string | null;
   customerPhone?: string | null;
-  reason?: string | null;
+  reason?: 'ASSISTANCE' | 'BILL_REQUEST' | string | null;
+  orderId?: string | null;
+  orderNumber?: string | null;
+  totalMinor?: number | null;
   note?: string | null;
-  status: 'OPEN' | 'ACKNOWLEDGED' | 'CLOSED' | string;
+  status: 'OPEN' | 'ACKNOWLEDGED' | 'COMPLETED' | 'CLOSED' | string;
+  acknowledgedBy?: string | null;
   acknowledgedByName?: string | null;
+  acknowledgedByRole?: string | null;
   acknowledgedAt?: string | null;
+  completedBy?: string | null;
+  completedByName?: string | null;
+  completedByRole?: string | null;
+  completedAt?: string | null;
   createdAt: string;
 };
 

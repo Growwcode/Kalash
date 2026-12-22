@@ -16,7 +16,6 @@ import {
 import QRCode from 'qrcode';
 import { ConfirmModal, EmptyState, Modal, PageHeader, StatusBadge } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
-import { FloorTables3DScene } from '../components/Live3DScenes';
 import type { DiningTableDto, FloorSectionDto, ReservationSummaryDto, WaiterCallDto } from '../../../core/contracts';
 
 function customerPortalBase(): string {
@@ -239,7 +238,6 @@ export function TablesFloorsPage({
   activeBranchId,
   sections,
   tables,
-  waiterCalls = [],
   onReload,
   pushToast,
 }: {
@@ -253,7 +251,6 @@ export function TablesFloorsPage({
 }) {
   const [viewTab, setViewTab] = useState<'areas' | 'reservations'>('areas');
   const [selectedAreaId, setSelectedAreaId] = useState<string | null>(null);
-  const [floor3dAreaId, setFloor3dAreaId] = useState<string | null>(null);
   const [inspectedTable, setInspectedTable] = useState<DiningTableDto | null>(null);
 
   const [areaModalOpen, setAreaModalOpen] = useState(false);
@@ -624,15 +621,6 @@ export function TablesFloorsPage({
             }
           />
 
-          <FloorTables3DScene
-            sections={sections}
-            tables={tables}
-            selectedAreaId={selectedSection.id}
-            waiterCalls={waiterCalls}
-            onSelectArea={(id) => setSelectedAreaId(id)}
-            onSelectTable={(t) => setInspectedTable(t)}
-          />
-
           <div className="k-card" style={{ marginBottom: 16, padding: '12px 16px' }}>
             <div className="k-between">
               <div className="k-row" style={{ gap: 16, fontSize: 12.5 }}>
@@ -713,8 +701,8 @@ export function TablesFloorsPage({
       ) : (
         <>
           <PageHeader
-            title="Dining Areas, Tables & Reservations"
-            subtitle={`Select an area to manage tables & printable QRs. (${sections.length} Areas · ${tables.length} Tables · ${totalChairs} Chairs)`}
+            title="Tables & Reservations"
+            subtitle={`${sections.length} areas · ${tables.length} tables · ${totalChairs} seats`}
             actions={
               <>
                 <div className="k-tabs">
@@ -733,18 +721,6 @@ export function TablesFloorsPage({
                 </button>
               </>
             }
-          />
-
-          <FloorTables3DScene
-            sections={sections}
-            tables={tables}
-            selectedAreaId={floor3dAreaId ?? selectedAreaId}
-            waiterCalls={waiterCalls}
-            onSelectArea={(id) => {
-              setFloor3dAreaId(id);
-              if (id) setSelectedAreaId(id);
-            }}
-            onSelectTable={(t) => setInspectedTable(t)}
           />
 
           {sections.length === 0 ? (

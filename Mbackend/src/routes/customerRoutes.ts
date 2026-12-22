@@ -4,9 +4,9 @@ import { env } from '../config/env.js';
 import { asyncHandler } from '../common/asyncHandler.js';
 import { ApiException } from '../common/errors.js';
 import { sendOk } from '../common/response.js';
-import { newId, nowIso } from '../common/moneyMath.js';
+import { applyPercent, newId, nowIso } from '../common/moneyMath.js';
 import { requireTenantPermission } from '../security/tenantGuard.js';
-import { buildOrderItemSnapshot, calculateCouponDiscount, calculateTotals } from '../services/pricingEngine.js';
+import { buildOrderItemSnapshot, calculateTotals } from '../services/pricingEngine.js';
 import { nextSequence } from '../services/sequenceService.js';
 import { recordAndBroadcast } from '../services/outboxService.js';
 import { publicCache } from '../services/cacheService.js';
@@ -216,6 +216,40 @@ customerRouter.get('/public/table-qr/:tableId', asyncHandler(async (req, res) =>
   }, req);
 }));
 
+async function resolveTenantCouponDiscount(
+  tenantId: string,
+  subtotalMinor: number,
+  rawCoupon?: string | null
+): Promise<{ discountMinor: number; couponId: string | null; code: string | null }> {
+  if (!rawCoupon || !rawCoupon.trim()) {
+    return { discountMinor: 0, couponId: null, code: null };
+  }
+  const code = rawCoupon.trim().toUpperCase();
+  const coupon = await col(COLLECTIONS.promoCoupons).findOne({
+    tenantId,
+    code,
+    active: { $ne: false },
+  });
+  if (!coupon) {
+    throw ApiException.badRequest('INVALID_COUPON', 'Coupon code is invalid or expired.');
+  }
+  const minOrderMinor = Number(coupon.minOrderMinor ?? 0);
+  if (subtotalMinor < minOrderMinor) {
+    throw ApiException.badRequest(
+      'COUPON_MIN_NOT_MET',
+      `Minimum order amount of ₹${(minOrderMinor / 100).toFixed(2)} required for ${code}.`
+    );
+  }
+  const dtype = String(coupon.discountType ?? 'PERCENT').toUpperCase();
+  const val = Number(coupon.value ?? 0);
+  const rawDiscount = dtype === 'PERCENT' ? applyPercent(subtotalMinor, Math.min(100, Math.max(0, val))) : Math.max(0, Math.round(val));
+  return {
+    discountMinor: Math.min(subtotalMinor, rawDiscount),
+    couponId: String(coupon._id),
+    code,
+  };
+}
+
 async function quoteCart(body: any) {
   const tenantId = String(body?.tenantId ?? '');
   const branchId = String(body?.branchId ?? '');
@@ -228,14 +262,14 @@ async function quoteCart(body: any) {
     snapshots.push(buildOrderItemSnapshot(item, line, orderType));
   }
   const rawTotals = calculateTotals(snapshots, branch, orderType, 0, 0);
-  const couponDiscount = calculateCouponDiscount(rawTotals.subtotalMinor, body?.couponCode);
-  const totals = calculateTotals(snapshots, branch, orderType, 0, couponDiscount);
-  return { totals, snapshots };
+  const coupon = await resolveTenantCouponDiscount(tenantId, rawTotals.subtotalMinor, body?.couponCode);
+  const totals = calculateTotals(snapshots, branch, orderType, 0, coupon.discountMinor);
+  return { totals, snapshots, coupon };
 }
 
 customerRouter.post('/customer/cart/quote', asyncHandler(async (req, res) => {
-  const { totals } = await quoteCart(req.body);
-  sendOk(res, { ...totals, appliedCoupon: req.body?.couponCode ? String(req.body.couponCode).toUpperCase() : '' }, req);
+  const { totals, coupon } = await quoteCart(req.body);
+  sendOk(res, { ...totals, appliedCoupon: coupon.code ?? '' }, req);
 }));
 
 async function placeCustomerOrder(body: any, customerId: string | null, customerName: string) {
@@ -245,20 +279,36 @@ async function placeCustomerOrder(body: any, customerId: string | null, customer
   if (!tenant || tenant.status === 'SUSPENDED') {
     throw ApiException.forbidden('RESTAURANT_UNAVAILABLE', 'Restaurant is currently unavailable.');
   }
-  const { totals, snapshots } = await quoteCart(body);
+  const rawItems = Array.isArray(body?.items) ? body.items : [];
+  if (rawItems.length === 0) {
+    throw ApiException.badRequest('ITEMS_REQUIRED', 'Please add at least one item to your order.');
+  }
+  const { totals, snapshots, coupon } = await quoteCart({ ...body, items: rawItems });
   const seq = await nextSequence(`ORD:${tenantId}:${branchId}`, async () =>
     col(COLLECTIONS.orders).countDocuments({ tenantId, branchId })
   );
   const now = nowIso();
+  const orderType = String(body?.orderType ?? 'DINE_IN');
   const table = body?.tableId ? await col(COLLECTIONS.tables).findOne({ _id: body.tableId, tenantId }) : null;
+  const chairNumbers: number[] =
+    orderType === 'DINE_IN' && Array.isArray(body?.chairNumbers)
+      ? Array.from(
+          new Set<number>(
+            body.chairNumbers
+              .map((n: unknown) => Math.trunc(Number(n)))
+              .filter((n: number) => Number.isFinite(n) && n > 0)
+          )
+        ).sort((a, b) => a - b)
+      : [];
   const order = {
     _id: newId(),
     tenantId,
     branchId,
     orderNumber: `ORD-${String(seq).padStart(4, '0')}`,
-    orderType: String(body?.orderType ?? 'DINE_IN'),
+    orderType,
     tableId: table ? String(table._id) : null,
     tableNumber: table?.tableNumber ?? body?.tableNumber ?? null,
+    chairNumbers,
     customerId,
     customerName: body?.customerName || customerName || 'Guest',
     customerPhone: body?.customerPhone || '',
@@ -266,7 +316,7 @@ async function placeCustomerOrder(body: any, customerId: string | null, customer
     status: 'PENDING_WAITER',
     items: snapshots,
     totals,
-    appliedCoupon: body?.couponCode ? String(body.couponCode).toUpperCase() : null,
+    appliedCoupon: coupon.code,
     createdBy: customerId ?? 'guest',
     createdByName: body?.customerName || customerName || 'Guest',
     revision: 1,
@@ -276,6 +326,9 @@ async function placeCustomerOrder(body: any, customerId: string | null, customer
     updatedAt: now,
   };
   await col(COLLECTIONS.orders).insertOne(order);
+  if (coupon.couponId) {
+    await col(COLLECTIONS.promoCoupons).updateOne({ _id: coupon.couponId }, { $inc: { usageCount: 1 } });
+  }
   await recordAndBroadcast(tenantId, branchId, 'Order', order._id, 1, 'OrderCreated', 'orders', toDto(order)!);
   return toDto(order);
 }
@@ -390,19 +443,94 @@ customerRouter.post('/customer/tables/book', asyncHandler(async (req, res) => {
 async function createWaiterCall(body: any) {
   const table = await col(COLLECTIONS.tables).findOne({ _id: String(body?.tableId ?? '') });
   if (!table) throw ApiException.notFound('TABLE_NOT_FOUND', 'Table not found.');
+  const reason = String(body?.reason ?? 'ASSISTANCE').toUpperCase() === 'BILL_REQUEST' ? 'BILL_REQUEST' : 'ASSISTANCE';
+  const chairNumbers: number[] = Array.isArray(body?.chairNumbers)
+    ? body.chairNumbers.map((n: unknown) => Number(n)).filter((n: number) => Number.isFinite(n) && n > 0)
+    : [];
+  const seatLabel = chairNumbers.length > 0
+    ? `Table ${table.tableNumber} (${chairNumbers.map((c) => `C${c}`).join(', ')})`
+    : `Table ${table.tableNumber}`;
+  const now = nowIso();
+
+  let orderId: string | null = body?.orderId ? String(body.orderId) : null;
+  let orderNumber: string | null = null;
+  let totalMinor: number | null = null;
+
+  if (reason === 'BILL_REQUEST') {
+    const existing = await col(COLLECTIONS.waiterCalls).findOne({
+      tenantId: table.tenantId,
+      tableId: String(table._id),
+      reason: 'BILL_REQUEST',
+      status: { $in: ['OPEN', 'ACKNOWLEDGED'] },
+      ...(orderId ? { orderId } : {}),
+    });
+    if (existing) return toDto(existing);
+
+    const activeOrders = await col(COLLECTIONS.orders).find({
+      tenantId: table.tenantId,
+      tableId: String(table._id),
+      status: { $nin: ['PAID', 'CANCELLED', 'DRAFT', 'HOLD'] },
+    }).sort({ createdAt: -1 }).toArray();
+
+    const matchedOrder = orderId
+      ? activeOrders.find((o) => String(o._id) === orderId) ?? activeOrders[0]
+      : activeOrders[0];
+
+    if (matchedOrder) {
+      orderId = String(matchedOrder._id);
+      orderNumber = String(matchedOrder.orderNumber ?? '');
+      totalMinor = Number(matchedOrder.totals?.totalMinor ?? 0);
+      await col(COLLECTIONS.orders).updateMany(
+        {
+          tenantId: table.tenantId,
+          _id: { $in: activeOrders.map((o) => o._id) },
+          status: { $nin: ['BILLED', 'PAID', 'CANCELLED'] },
+        },
+        { $set: { status: 'BILL_REQUESTED', updatedAt: now }, $inc: { version: 1 } }
+      );
+    }
+
+    await col(COLLECTIONS.tables).updateOne(
+      { _id: table._id, tenantId: table.tenantId },
+      { $set: { status: 'BILL_REQUESTED', updatedAt: now } }
+    );
+  }
+
   const doc = {
     _id: newId(),
     tenantId: table.tenantId,
     branchId: table.branchId,
     tableId: String(table._id),
     tableNumber: table.tableNumber,
-    note: String(body?.note ?? 'Customer requested assistance'),
+    chairNumbers,
+    seatLabel,
+    customerName: String(body?.customerName ?? 'Guest'),
+    reason,
+    orderId,
+    orderNumber,
+    totalMinor,
+    note: String(
+      body?.note ??
+        (reason === 'BILL_REQUEST'
+          ? `${seatLabel} requested the bill`
+          : `${seatLabel} is calling you`)
+    ),
     status: 'OPEN',
-    createdAt: nowIso(),
+    createdAt: now,
   };
   await col(COLLECTIONS.waiterCalls).insertOne(doc);
-  await recordAndBroadcast(table.tenantId, table.branchId, 'WaiterCall', doc._id, 1, 'WaiterCallCreated', 'orders', toDto(doc)!);
-  return toDto(doc);
+  const dto = toDto(doc)!;
+  await recordAndBroadcast(
+    table.tenantId,
+    table.branchId,
+    'WaiterCall',
+    doc._id,
+    1,
+    reason === 'BILL_REQUEST' ? 'BillRequested' : 'WaiterCallCreated',
+    'orders',
+    dto
+  );
+  return dto;
 }
 
 customerRouter.post('/customer/waiter-calls/guest', asyncHandler(async (req, res) => {

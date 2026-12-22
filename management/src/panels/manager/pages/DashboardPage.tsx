@@ -45,7 +45,6 @@ export function DashboardPage({
   const [quickResolution, setQuickResolution] = useState<Record<string, string>>({});
 
   const pendingApprovals = useMemo(() => approvals.filter((a) => a.status === 'PENDING'), [approvals]);
-  const lowStockItems = useMemo(() => ingredients.filter((i) => i.lowStock), [ingredients]);
   const openIssues = useMemo(() => feedbacks.filter((f) => f.status === 'OPEN'), [feedbacks]);
   const readyOrders = useMemo(() => orders.filter((o) => o.status === 'READY' || o.status === 'BILL_REQUESTED'), [orders]);
   const onDutyCount = useMemo(() => staff.filter((s) => s.onDuty).length, [staff]);
@@ -133,10 +132,10 @@ export function DashboardPage({
           hint={`${staff.filter((s) => s.role === 'WAITER' && s.onDuty).length} Waiters · ${staff.filter((s) => s.role === 'CASHIER' && s.onDuty).length} Cashiers`}
         />
         <StatCard
-          label="Low-Stock Alerts"
-          value={lowStockItems.length}
-          tone={lowStockItems.length > 0 ? 'danger' : 'success'}
-          hint={`${ingredients.length} Total tracked SKUs`}
+          label="Tracked Stock Items"
+          value={ingredients.length}
+          hint="View Stock Register"
+          onClick={() => onNavigate('inventory')}
         />
         <StatCard
           label="Open Guest Issues"
@@ -203,7 +202,7 @@ export function DashboardPage({
             </button>
           </div>
           {pendingApprovals.length === 0 ? (
-            <div className="k-muted">No pending discount, void, or refund requests.</div>
+            <div className="k-muted">No pending order cancellation requests.</div>
           ) : (
             pendingApprovals.map((ap) => (
               <div key={ap.id} className="k-between" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
@@ -261,44 +260,21 @@ export function DashboardPage({
         </div>
       </div>
 
-      {/* Row 4: Low Stock & Open Customer Issues */}
-      <div className="k-grid k-grid-2">
-        <div className="k-card">
-          <div className="k-between" style={{ marginBottom: 12 }}>
-            <h3 className="k-card-title" style={{ margin: 0 }}>Low-Stock Alerts ({lowStockItems.length})</h3>
-            <button type="button" className="k-btn k-btn-sm" onClick={() => onNavigate('purchases')}>
-              Raise PO <ArrowRight size={13} />
-            </button>
-          </div>
-          {lowStockItems.length === 0 ? (
-            <div className="k-muted">All ingredients above reorder threshold.</div>
-          ) : (
-            lowStockItems.map((ing) => (
-              <div key={ing.id} className="k-between" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
-                <div>
-                  <strong>{ing.name}</strong>
-                  <div className="k-muted">Stock: {ing.currentQuantity.toFixed(2)} {ing.unit} · Min: {ing.reorderThreshold} {ing.unit}</div>
-                </div>
-                <StatusBadge status="PAST_DUE" />
-              </div>
-            ))
-          )}
+      {/* Row 4: Open Customer Issues */}
+      <div className="k-card">
+        <div className="k-between" style={{ marginBottom: 12 }}>
+          <h3 className="k-card-title" style={{ margin: 0 }}>Open Customer Issues ({openIssues.length})</h3>
+          <button type="button" className="k-btn k-btn-sm" onClick={() => onNavigate('issues')}>
+            All Feedback <ArrowRight size={13} />
+          </button>
         </div>
-
-        <div className="k-card">
-          <div className="k-between" style={{ marginBottom: 12 }}>
-            <h3 className="k-card-title" style={{ margin: 0 }}>Open Customer Issues ({openIssues.length})</h3>
-            <button type="button" className="k-btn k-btn-sm" onClick={() => onNavigate('issues')}>
-              All Feedback <ArrowRight size={13} />
-            </button>
-          </div>
-          {openIssues.length === 0 ? (
-            <div className="k-muted">No open customer issues.</div>
-          ) : (
-            openIssues.map((f) => (
-              <div key={f.id} style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
-                <div className="k-between">
-                  <strong>{f.customerName} ({f.rating}/5 ★)</strong>
+        {openIssues.length === 0 ? (
+          <div className="k-muted">No open customer issues.</div>
+        ) : (
+          openIssues.map((f) => (
+            <div key={f.id} style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
+              <div className="k-between">
+                <strong>{f.customerName} ({f.rating}/5 ★)</strong>
                   <StatusBadge status="OPEN" />
                 </div>
                 <div className="k-muted" style={{ margin: '4px 0 8px' }}>{f.comment}</div>
@@ -333,7 +309,6 @@ export function DashboardPage({
               </div>
             ))
           )}
-        </div>
       </div>
     </>
   );

@@ -114,6 +114,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       }))}
       activeSection={section}
       onSelectSection={(id) => setSection(id as KitchenRoute)}
+      showBranchSelector={false}
       topbarExtra={panelSwitcher}
     >
       {section === 'queue' && <KitchenQueuePage {...sharedBoardProps} />}

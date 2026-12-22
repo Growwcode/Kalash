@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Lock, LogOut, Menu, Wifi, WifiOff, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock, LogOut, Menu, Wifi, WifiOff, X } from 'lucide-react';
 import { AnimatePresence, motion, useScroll, useSpring } from 'framer-motion';
 import { type NodeTargetMode, useAuth } from './AuthContext';
 import { Modal, useToast } from './components';
@@ -43,6 +43,26 @@ export function AppShell({
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [pwSaving, setPwSaving] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('kalas:management:sidebar-collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('kalas:management:sidebar-collapsed', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const { scrollYProgress } = useScroll();
   const scrollScaleX = useSpring(scrollYProgress, { stiffness: 280, damping: 32, restDelta: 0.001 });
@@ -93,13 +113,28 @@ export function AppShell({
     }
   };
 
-  const renderNavBody = (pillId: string) => (
+  const renderNavBody = (pillId: string, collapsed = false) => (
     <>
-      <div className="k-sidebar-brand k-between">
-        <div>
-          <div className="k-brand-title">{brandTitle}</div>
-          <div className="k-brand-sub">{brandSubtitle}</div>
-        </div>
+      <div className="k-sidebar-brand k-between" style={{ gap: 6 }}>
+        {collapsed ? (
+          <div className="k-brand-mini" title={brandTitle}>
+            {(brandTitle || 'K').trim().charAt(0).toUpperCase()}
+          </div>
+        ) : (
+          <div style={{ minWidth: 0 }}>
+            <div className="k-brand-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{brandTitle}</div>
+            <div className="k-brand-sub">{brandSubtitle}</div>
+          </div>
+        )}
+        <button
+          type="button"
+          className="k-sidebar-collapse-btn"
+          onClick={toggleSidebarCollapsed}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        >
+          {collapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
+        </button>
         <button
           type="button"
           className="k-btn k-btn-sm k-mobile-close"
@@ -112,13 +147,15 @@ export function AppShell({
       <nav className="k-nav" aria-label={brandTitle}>
         {groupedNav.map((grp, gIdx) => (
           <div key={grp.title ?? `g-${gIdx}`} className="k-nav-group">
-            {grp.title && <div className="k-nav-group-label">{grp.title}</div>}
+            {grp.title && !collapsed && <div className="k-nav-group-label">{grp.title}</div>}
             {grp.items.map((item) => {
               const isActive = activeSection === item.id;
               return (
                 <motion.button
                   key={item.id}
                   type="button"
+                  title={collapsed ? item.label : undefined}
+                  aria-label={item.label}
                   className={`k-nav-item ${isActive ? 'active' : ''}`}
                   onClick={() => handleSelect(item.id)}
                   whileTap={{ scale: 0.98 }}
@@ -131,9 +168,12 @@ export function AppShell({
                     />
                   )}
                   {item.icon}
-                  <span>{item.label}</span>
-                  {item.badge !== undefined && Number(item.badge) > 0 && (
+                  {!collapsed && <span>{item.label}</span>}
+                  {!collapsed && item.badge !== undefined && Number(item.badge) > 0 && (
                     <span className="k-nav-badge">{item.badge}</span>
+                  )}
+                  {collapsed && item.badge !== undefined && Number(item.badge) > 0 && (
+                    <span className="k-nav-dot" aria-hidden="true" />
                   )}
                 </motion.button>
               );
@@ -143,27 +183,38 @@ export function AppShell({
       </nav>
       {user && (
         <div className="k-sidebar-user">
-          <div style={{ fontWeight: 600 }}>{user.fullName}</div>
-          <div className="k-muted" style={{ marginTop: 2 }}>{user.activeRole.replace(/_/g, ' ')}</div>
-          <div className="k-row" style={{ gap: 6, marginTop: 10 }}>
+          {!collapsed && (
+            <>
+              <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.fullName}</div>
+              <div className="k-muted" style={{ marginTop: 2 }}>{user.activeRole.replace(/_/g, ' ')}</div>
+            </>
+          )}
+          <div
+            className={collapsed ? 'k-sidebar-user-actions-col' : 'k-row'}
+            style={{ gap: 6, marginTop: collapsed ? 0 : 10 }}
+          >
             <button
               type="button"
+              title="Change Password"
+              aria-label="Change Password"
               onClick={() => {
                 setMobileMenuOpen(false);
                 setPwOpen(true);
               }}
               className="k-btn k-btn-sm"
-              style={{ flex: 1 }}
+              style={collapsed ? { width: '100%', padding: '7px' } : { flex: 1 }}
             >
-              <Lock size={13} /> Password
+              <Lock size={13} /> {!collapsed && 'Password'}
             </button>
             <button
               type="button"
+              title="Sign Out"
+              aria-label="Sign Out"
               onClick={() => void logout()}
               className="k-btn k-btn-sm"
-              style={{ flex: 1 }}
+              style={collapsed ? { width: '100%', padding: '7px', color: 'var(--danger)' } : { flex: 1 }}
             >
-              <LogOut size={13} /> Sign Out
+              <LogOut size={13} /> {!collapsed && 'Sign Out'}
             </button>
           </div>
         </div>
@@ -175,7 +226,9 @@ export function AppShell({
     <div className="k-shell">
       <motion.div className="k-scroll-progress" style={{ scaleX: scrollScaleX }} aria-hidden="true" />
 
-      <aside className="k-sidebar k-desktop-sidebar">{renderNavBody('k-nav-active-pill')}</aside>
+      <aside className={`k-sidebar k-desktop-sidebar${sidebarCollapsed ? ' collapsed' : ''}`}>
+        {renderNavBody('k-nav-active-pill', sidebarCollapsed)}
+      </aside>
 
       <AnimatePresence>
         {mobileMenuOpen && (

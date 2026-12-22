@@ -33,15 +33,32 @@ async function buildDashboard(tenantId: string, branchId: string | null) {
   ]);
 
   const paidOrders = orders.filter((o) => o.status === 'PAID');
-  const activeOrders = orders.filter((o) => !['PAID', 'CANCELLED'].includes(o.status));
+  const validOrders = orders.filter((o) => o.status !== 'CANCELLED' && o.status !== 'DRAFT');
+  const activeOrders = orders.filter((o) => !['PAID', 'CANCELLED', 'DRAFT'].includes(o.status));
+  const grossSalesMinor = validOrders.reduce((s, o) => s + Number(o.totals?.subtotalMinor ?? 0), 0);
+  const discountsMinor = validOrders.reduce((s, o) => s + Number(o.totals?.discountMinor ?? 0), 0);
+  const netSalesMinor = Math.max(0, grossSalesMinor - discountsMinor);
+  const taxCollectedMinor = validOrders.reduce((s, o) => s + Number(o.totals?.taxMinor ?? 0), 0);
   const totalSalesMinor = paidOrders.reduce((s, o) => s + Number(o.totals?.totalMinor ?? 0), 0);
   const totalCollectedMinor = payments
     .filter((p) => p.status === 'CAPTURED')
     .reduce((s, p) => s + Number(p.amountMinor ?? 0), 0);
   const totalExpensesMinor = expenses.reduce((s, e) => s + Number(e.amountMinor ?? 0), 0);
-  const lowStockCount = ingredients.filter((i) => Number(i.currentStock ?? 0) <= Number(i.reorderLevel ?? 0)).length;
+  const lowStockCount = ingredients.filter((i) => Number(i.currentStock ?? i.currentQuantity ?? 0) <= Number(i.reorderLevel ?? i.reorderThreshold ?? 0)).length;
+  const occupiedTablesCount = tables.filter((t) => t.status !== 'AVAILABLE').length;
+  const openKitchenTicketsCount = tickets.filter((t) => !['COMPLETED', 'CANCELLED'].includes(t.status)).length;
 
   return {
+    // Keys expected by Hotel Admin DashboardPage
+    grossSalesMinor,
+    discountsMinor,
+    netSalesMinor,
+    taxCollectedMinor,
+    activeOrders: activeOrders.length,
+    occupiedTables: occupiedTablesCount,
+    totalTables: tables.length,
+    kitchenBacklog: openKitchenTicketsCount,
+    // Existing keys preserved for compatibility
     totalSalesMinor,
     totalCollectedMinor,
     totalExpensesMinor,
@@ -54,9 +71,9 @@ async function buildDashboard(tenantId: string, branchId: string | null) {
     staffCount: staff.filter((s) => s.role !== ROLES.CUSTOMER).length,
     pendingApprovalsCount: approvals.length,
     lowStockCount,
-    occupiedTablesCount: tables.filter((t) => t.status === 'OCCUPIED').length,
+    occupiedTablesCount,
     totalTablesCount: tables.length,
-    openKitchenTicketsCount: tickets.filter((t) => !['COMPLETED', 'CANCELLED'].includes(t.status)).length,
+    openKitchenTicketsCount,
     currency: 'INR',
   };
 }
@@ -126,6 +143,13 @@ businessRouter.get('/branches', asyncHandler(async (req, res) => {
 
 businessRouter.post('/branches', asyncHandler(async (req, res) => {
   const actor = await requireTenantPermission(req, 'branches.manage');
+  const existingCount = await col(COLLECTIONS.branches).countDocuments({ tenantId: actor.tenantId });
+  if (existingCount >= 1) {
+    throw ApiException.forbidden(
+      'SINGLE_BRANCH_PLAN',
+      'Each subscription supports one hotel/outlet. Purchase a separate subscription for another branch.'
+    );
+  }
   const now = nowIso();
   const id = newId();
   const kitchenStations: string[] = Array.isArray(req.body?.kitchenStations) && req.body.kitchenStations.length > 0
@@ -654,31 +678,93 @@ businessRouter.post('/tables/reservations/:reservationId/seat', asyncHandler(asy
 async function financeSummary(tenantId: string, branchId: string | null) {
   const filter: Record<string, any> = { tenantId };
   if (branchId) filter.branchId = branchId;
-  const [orders, payments, refunds, expenses] = await Promise.all([
+  const [orders, invoices, payments, expenses, cashShifts, pos] = await Promise.all([
     col(COLLECTIONS.orders).find(filter).toArray(),
+    col(COLLECTIONS.invoices).find(filter).toArray(),
     col(COLLECTIONS.payments).find(filter).toArray(),
-    col(COLLECTIONS.refunds).find(filter).toArray(),
     col(COLLECTIONS.expenses).find(filter).toArray(),
+    col(COLLECTIONS.cashShifts).find(filter).toArray(),
+    col(COLLECTIONS.purchaseOrders).find(filter).toArray(),
   ]);
+  const validOrders = orders.filter((o) => o.status !== 'CANCELLED' && o.status !== 'DRAFT');
   const paid = orders.filter((o) => o.status === 'PAID');
-  const grossSalesMinor = paid.reduce((s, o) => s + Number(o.totals?.totalMinor ?? 0), 0);
-  const taxMinor = paid.reduce((s, o) => s + Number(o.totals?.taxMinor ?? 0), 0);
-  const discountMinor = paid.reduce((s, o) => s + Number(o.totals?.discountMinor ?? 0), 0);
+  const grossSalesMinor = validOrders.reduce((s, o) => s + Number(o.totals?.subtotalMinor ?? 0), 0);
+  const discountMinor = validOrders.reduce((s, o) => s + Number(o.totals?.discountMinor ?? 0), 0);
+  const netSalesMinor = Math.max(0, grossSalesMinor - discountMinor);
+  const taxMinor = validOrders.reduce((s, o) => s + Number(o.totals?.taxMinor ?? 0), 0);
+  const serviceChargeMinor = validOrders.reduce((s, o) => s + Number(o.totals?.serviceChargeMinor ?? 0), 0);
   const totalExpensesMinor = expenses.reduce((s, e) => s + Number(e.amountMinor ?? 0), 0);
-  const totalRefundsMinor = refunds.reduce((s, r) => s + Number(r.amountMinor ?? 0), 0);
+  const billedTotalMinor = invoices.reduce((s, i) => s + Number(i.totalMinor ?? 0), 0);
+  const pendingInvoiceBalanceMinor = invoices
+    .filter((i) => i.status === 'ISSUED' || i.status === 'PARTIALLY_PAID')
+    .reduce((s, i) => s + Math.max(0, Number(i.balanceMinor ?? (Number(i.totalMinor ?? 0) - Number(i.paidMinor ?? 0)))), 0);
+  const billedOrderIds = new Set(invoices.map((i) => String(i.orderId)));
+  const unbilledOrdersMinor = validOrders
+    .filter((o) => !billedOrderIds.has(String(o._id)))
+    .reduce((s, o) => s + Number(o.totals?.totalMinor ?? 0), 0);
+  const receivedPoSpendMinor = pos
+    .filter((p) => p.status === 'RECEIVED')
+    .reduce((s, p) => s + Number(p.totalMinor ?? p.totalAmountMinor ?? 0), 0);
 
   const byMethod: Record<string, number> = {};
+  let collectedPaymentsMinor = 0;
   for (const p of payments) {
     if (p.status !== 'CAPTURED') continue;
-    byMethod[p.method] = (byMethod[p.method] ?? 0) + Number(p.amountMinor ?? 0);
+    const amt = Number(p.amountMinor ?? 0);
+    collectedPaymentsMinor += amt;
+    byMethod[p.method] = (byMethod[p.method] ?? 0) + amt;
   }
+
+  const expenseCategoryBreakdown: Record<string, number> = {};
+  for (const ex of expenses) {
+    const k = String(ex.category || 'OTHER').toUpperCase();
+    expenseCategoryBreakdown[k] = (expenseCategoryBreakdown[k] ?? 0) + Number(ex.amountMinor ?? 0);
+  }
+
+  const cashShiftSummary = {
+    totalShifts: cashShifts.length,
+    openShifts: cashShifts.filter((s) => s.status === 'OPEN').length,
+    closedShifts: cashShifts.filter((s) => s.status === 'CLOSED').length,
+    openingFloatMinor: cashShifts.reduce((s, x) => s + Number(x.openingFloatMinor ?? 0), 0),
+    cashSalesMinor: cashShifts.reduce((s, x) => s + Number(x.cashSalesMinor ?? 0), 0),
+    cashOutMinor: cashShifts.reduce(
+      (s, x) =>
+        s +
+        (x.movements ?? [])
+          .filter((m: any) => m.type === 'CASH_OUT' || m.type === 'SAFE_DROP')
+          .reduce((a: number, m: any) => a + Number(m.amountMinor ?? 0), 0),
+      0
+    ),
+    expectedCashMinor: cashShifts.reduce((s, x) => s + Number(x.expectedCashMinor ?? 0), 0),
+    countedCashMinor: cashShifts.reduce((s, x) => s + Number(x.countedCashMinor ?? 0), 0),
+    varianceMinor: cashShifts.reduce((s, x) => s + Number(x.varianceMinor ?? 0), 0),
+  };
+
   return {
     grossSalesMinor,
+    // Keys expected by Hotel Admin FinancePage
+    discountsMinor: discountMinor,
+    netSalesMinor,
+    taxCollectedMinor: taxMinor,
+    serviceChargeMinor,
+    billedTotalMinor,
+    pendingInvoiceBalanceMinor,
+    unbilledOrdersMinor,
+    grossCollectedPaymentsMinor: collectedPaymentsMinor,
+    collectedPaymentsMinor,
+    refundsMinor: 0,
+    recordedExpensesMinor: totalExpensesMinor,
+    receivedPoSpendMinor,
+    operatingSurplusMinor: netSalesMinor - totalExpensesMinor,
+    paymentMethodBreakdown: byMethod,
+    expenseCategoryBreakdown,
+    cashShiftSummary,
+    // Existing keys preserved for compatibility
     taxMinor,
     discountMinor,
-    totalRefundsMinor,
+    totalRefundsMinor: 0,
     totalExpensesMinor,
-    netRevenueMinor: grossSalesMinor - totalRefundsMinor - totalExpensesMinor,
+    netRevenueMinor: netSalesMinor - totalExpensesMinor,
     paidOrdersCount: paid.length,
     paymentsByMethod: byMethod,
     currency: 'INR',

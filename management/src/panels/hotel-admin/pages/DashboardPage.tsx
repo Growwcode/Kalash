@@ -1,26 +1,19 @@
 import { useMemo, useState } from 'react';
 import {
-  ArrowRight,
-  CheckCircle2,
-  Circle,
   Clock,
   Flame,
-  Package,
   RefreshCw,
   ShieldAlert,
-  Sparkles,
   Star,
   Users,
   Wallet,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { EmptyState, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
-import { DashboardLiveTwin3DScene } from '../components/Enterprise3DScenes';
 import type { KalasApiClient } from '../../../core/api';
 import { formatElapsedSeconds, formatMoneyMinor } from '../../../core/permissions';
 import type {
   ApprovalRequestDto,
-  BranchDto,
   CashShiftDto,
   DiningTableDto,
   ExpenseDto,
@@ -110,7 +103,6 @@ export function DashboardPage({
   api,
   dashboard,
   finance,
-  settings,
   orders,
   payments,
   expenses,
@@ -119,14 +111,9 @@ export function DashboardPage({
   staff = [],
   feedbacks = [],
   waiterCalls = [],
-  branchScopeAll,
   approvals,
-  branches,
-  ingredients,
   tickets = [],
   cashShifts = [],
-  pos = [],
-  syncStatus = null,
   dataLoading,
   loadError,
   onNavigate,
@@ -145,9 +132,7 @@ export function DashboardPage({
   staff?: StaffMemberDto[];
   feedbacks?: FeedbackDto[];
   waiterCalls?: WaiterCallDto[];
-  branchScopeAll: boolean;
   approvals: ApprovalRequestDto[];
-  branches: BranchDto[];
   ingredients: IngredientDto[];
   tickets?: KitchenTicketDto[];
   cashShifts?: CashShiftDto[];
@@ -160,7 +145,6 @@ export function DashboardPage({
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
   const [dateRange, setDateRange] = useState<RangeKey>('ALL');
-  const [hideChecklist, setHideChecklist] = useState(false);
 
   const scopedOrders = useMemo(
     () => orders.filter((o) => inDateRange(o.createdAt, dateRange)),
@@ -268,9 +252,7 @@ export function DashboardPage({
     ? Number(dashboard.activeOrders ?? 0)
     : orders.filter((o) => !['PAID', 'CANCELLED', 'DRAFT'].includes(o.status)).length;
   const kitchenBacklog = dashboard ? Number(dashboard.kitchenBacklog ?? 0) : 0;
-  const branchCount = dashboard ? Number(dashboard.branchCount ?? branches.length) : branches.length;
   const pendingApprovals = approvals.filter((a) => a.status === 'PENDING');
-  const lowStockItems = ingredients.filter((i) => i.lowStock);
   const openIssues = feedbacks.filter((f) => f.status === 'OPEN');
   const openWaiterCalls = waiterCalls.filter((w) => w.status === 'OPEN');
 
@@ -296,10 +278,6 @@ export function DashboardPage({
   );
 
   const openShifts = useMemo(() => cashShifts.filter((s) => s.status === 'OPEN'), [cashShifts]);
-  const openDrawerCashMinor = useMemo(
-    () => openShifts.reduce((s, sh) => s + (sh.expectedCashMinor || 0), 0),
-    [openShifts]
-  );
 
   const activeStaff = useMemo(() => staff.filter((s) => s.status === 'ACTIVE'), [staff]);
   const onDutyStaff = useMemo(() => activeStaff.filter((s) => s.onDuty), [activeStaff]);
@@ -313,11 +291,6 @@ export function DashboardPage({
     [activeStaff]
   );
 
-  const incomingPos = useMemo(
-    () => pos.filter((p) => p.status === 'REQUESTED' || p.status === 'APPROVED'),
-    [pos]
-  );
-
   const ratingStats = useMemo(() => {
     if (feedbacks.length === 0) return { avg: 0, count: 0 };
     const sum = feedbacks.reduce((s, f) => s + (f.rating || 0), 0);
@@ -329,22 +302,11 @@ export function DashboardPage({
     [validOrders]
   );
 
-  const setupChecklist = useMemo(
-    () => [
-      { label: 'Tax, GSTIN & Receipt', done: Boolean(settings?.businessName && settings?.taxId), route: 'settings' },
-      { label: 'Dining Areas & Tables', done: tables.length > 0, route: 'tables' },
-      { label: 'Menu & Pricing', done: menuItems.length > 0, route: 'menu' },
-      { label: 'Staff Logins', done: staff.length > 1, route: 'staff' },
-    ],
-    [settings, tables.length, menuItems.length, staff.length]
-  );
-  const setupCompleted = setupChecklist.filter((c) => c.done).length;
-
   if (dataLoading && !dashboard && orders.length === 0) {
     return (
       <>
-        <PageHeader title="Business Dashboard" subtitle="Loading outlet analytics and financial metrics..." />
-        <div className="k-card">Fetching live sales, orders, tables, and outlet metrics...</div>
+        <PageHeader title="Dashboard" subtitle="Loading data..." />
+        <div className="k-card">Fetching live sales, orders, and tables...</div>
       </>
     );
   }
@@ -352,23 +314,10 @@ export function DashboardPage({
   return (
     <>
       <PageHeader
-        title="Business Dashboard"
-        subtitle={
-          branchScopeAll
-            ? 'Consolidated live overview across all your outlets'
-            : 'Click any metric card to jump directly into its operations screen'
-        }
+        title="Dashboard"
+        subtitle="Overview"
         actions={
           <div className="k-row">
-            {syncStatus && (
-              <span
-                className={`k-badge ${syncStatus.failedEventsCount > 0 ? 'k-badge-danger' : syncStatus.pendingEventsCount > 0 ? 'k-badge-warning' : 'k-badge-success'}`}
-                title={syncStatus.lastSuccessfulSyncAt ? `Last sync: ${new Date(syncStatus.lastSuccessfulSyncAt).toLocaleTimeString()}` : 'Sync state'}
-              >
-                {syncStatus.nodeMode === 'CLOUD' ? 'Cloud Live' : 'Local Edge'}
-                {syncStatus.pendingEventsCount > 0 ? ` · ${syncStatus.pendingEventsCount} queued` : ''}
-              </span>
-            )}
             {(['TODAY', '7D', '30D', 'ALL'] as RangeKey[]).map((key) => (
               <button
                 key={key}
@@ -389,63 +338,24 @@ export function DashboardPage({
 
       {loadError && !dashboard && orders.length === 0 && (
         <EmptyState
-          title="Unable to load live dashboard metrics"
+          title="Unable to load dashboard data"
           description={loadError}
           action={
             <button type="button" className="k-btn k-btn-primary" onClick={() => void onReload()}>
-              Retry Loading
+              Retry
             </button>
           }
         />
       )}
 
-      {/* Quick Guided Setup Checklist */}
-      {!hideChecklist && (
-        <div className="k-card" style={{ marginBottom: 16, background: 'linear-gradient(135deg, #fff 0%, #fff8f6 100%)' }}>
-          <div className="k-between" style={{ marginBottom: 10 }}>
-            <div className="k-row" style={{ gap: 8 }}>
-              <Sparkles size={16} color="var(--primary)" />
-              <strong>Hotel Setup Progress ({setupCompleted} / {setupChecklist.length} Ready)</strong>
-            </div>
-            <button type="button" className="k-btn k-btn-sm" onClick={() => setHideChecklist(true)}>
-              Hide
-            </button>
-          </div>
-          <div className="k-grid k-grid-4" style={{ gap: 10 }}>
-            {setupChecklist.map((step) => (
-              <button
-                key={step.route}
-                type="button"
-                className="k-btn"
-                style={{
-                  justifyContent: 'space-between',
-                  padding: '10px 12px',
-                  background: step.done ? '#ecfdf5' : '#fff',
-                  borderColor: step.done ? '#a7f3d0' : 'var(--border)',
-                  color: step.done ? '#065f46' : 'var(--text)',
-                }}
-                onClick={() => onNavigate?.(step.route)}
-              >
-                <span className="k-row" style={{ gap: 7 }}>
-                  {step.done ? <CheckCircle2 size={15} /> : <Circle size={15} />}
-                  <span>{step.label}</span>
-                </span>
-                <ArrowRight size={13} />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Live Attention Banner if Waiter Calls, Late KOTs, or Guest Issues need attention */}
       {(openWaiterCalls.length > 0 || openIssues.length > 0 || lateTickets.length > 0) && (
         <div className="k-banner k-banner-warning">
           <span>
             <strong>Needs Attention:</strong>{' '}
             {[
-              openWaiterCalls.length > 0 ? `${openWaiterCalls.length} active waiter call(s)` : '',
-              lateTickets.length > 0 ? `${lateTickets.length} overdue kitchen KOT(s)` : '',
-              openIssues.length > 0 ? `${openIssues.length} open guest issue(s)` : '',
+              openWaiterCalls.length > 0 ? `${openWaiterCalls.length} waiter call(s)` : '',
+              lateTickets.length > 0 ? `${lateTickets.length} overdue KOT(s)` : '',
+              openIssues.length > 0 ? `${openIssues.length} open feedback` : '',
             ]
               .filter(Boolean)
               .join(' · ')}
@@ -453,52 +363,24 @@ export function DashboardPage({
           <div className="k-row" style={{ gap: 8 }}>
             {openWaiterCalls.length > 0 && (
               <button type="button" className="k-btn k-btn-sm k-btn-primary" onClick={() => onNavigate?.('orders')}>
-                View Calls
+                Calls
               </button>
             )}
             {lateTickets.length > 0 && (
               <button type="button" className="k-btn k-btn-sm k-btn-danger" onClick={() => onNavigate?.('kitchen')}>
-                Kitchen Queue
+                Kitchen
               </button>
             )}
             {openIssues.length > 0 && (
               <button type="button" className="k-btn k-btn-sm" onClick={() => onNavigate?.('customers')}>
-                View Feedback
+                Feedback
               </button>
             )}
           </div>
         </div>
       )}
 
-      {/* 3D Live Hotel Command Twin */}
-      <DashboardLiveTwin3DScene
-        grossSalesMinor={metrics.gross}
-        collectedMinor={metrics.collected}
-        expenseMinor={metrics.expenseTotal}
-        occupiedTables={occupiedTables}
-        totalTables={totalTables}
-        activeOrdersCount={activeOrdersCount}
-        kitchenBacklog={kitchenBacklog}
-        lateKotCount={lateTickets.length}
-        lowStockCount={lowStockItems.length}
-        incomingPoCount={incomingPos.length}
-        pendingApprovalsCount={pendingApprovals.length}
-        openWaiterCallsCount={openWaiterCalls.length}
-        openShiftCount={openShifts.length}
-        openDrawerCashMinor={openDrawerCashMinor}
-        onDutyStaffCount={onDutyStaff.length}
-        totalActiveStaffCount={activeStaff.length}
-        avgRating={ratingStats.avg}
-        feedbackCount={ratingStats.count}
-        branches={branches}
-        orders={orders}
-        approvals={approvals}
-        ingredients={ingredients}
-        tables={tables}
-        onNavigate={onNavigate}
-      />
-
-      {/* Clickable Top KPI Grid */}
+      {/* Top KPI Grid */}
       <div className="k-grid k-grid-4" style={{ marginBottom: 18 }}>
         <StatCard
           label="Total Sales (Gross)"
@@ -507,7 +389,7 @@ export function DashboardPage({
           onClick={() => onNavigate?.('reports')}
         />
         <StatCard
-          label="Net Sales & Operating Surplus"
+          label="Net Sales"
           value={formatMoneyMinor(metrics.net)}
           tone="success"
           hint={`Collected ${formatMoneyMinor(metrics.collected)} · Margin ${formatMoneyMinor(operatingSurplusMinor)}`}
@@ -539,19 +421,6 @@ export function DashboardPage({
           value={`${occupiedTables} / ${totalTables}`}
           hint="Live floor table utilization"
           onClick={() => onNavigate?.('tables')}
-        />
-        <StatCard
-          label="Authorized Outlets"
-          value={branchCount}
-          hint="View branches & hours"
-          onClick={() => onNavigate?.('branches')}
-        />
-        <StatCard
-          label="Low-Stock Alerts"
-          value={lowStockItems.length}
-          tone={lowStockItems.length > 0 ? 'danger' : 'success'}
-          hint={lowStockItems.length > 0 ? 'Click to restock or raise PO' : 'Inventory healthy'}
-          onClick={() => onNavigate?.('inventory')}
         />
       </div>
 
@@ -771,180 +640,100 @@ export function DashboardPage({
         </div>
       </div>
 
-      {/* Low-Stock Watch & Guest Satisfaction / Leakage Guard */}
-      <div className="k-grid k-grid-2" style={{ marginBottom: 18 }}>
-        <div className="k-card">
-          <div className="k-between" style={{ marginBottom: 12 }}>
-            <div>
-              <h3 className="k-card-title" style={{ margin: 0 }}>
-                <span className="k-row" style={{ gap: 6 }}>
-                  <Package size={15} color={lowStockItems.length > 0 ? '#d92b2b' : '#059669'} />
-                  Low-Stock Action Watch ({lowStockItems.length})
-                </span>
-              </h3>
-              <div className="k-muted">
-                {incomingPos.length > 0
-                  ? `${incomingPos.length} Purchase Order(s) requested / arriving`
-                  : 'Ingredients below minimum reorder threshold'}
-              </div>
-            </div>
-            <div className="k-row" style={{ gap: 6 }}>
-              {incomingPos.length > 0 && (
-                <button type="button" className="k-btn k-btn-sm" onClick={() => onNavigate?.('suppliers')}>
-                  PO Dock →
-                </button>
-              )}
-              <button type="button" className="k-btn k-btn-sm" onClick={() => onNavigate?.('inventory')}>
-                Inventory →
-              </button>
-            </div>
-          </div>
-          {lowStockItems.length === 0 ? (
-            <div style={{ color: '#059669', fontSize: 13, fontWeight: 600 }}>
-              All {ingredients.length} pantry ingredients are above reorder levels.
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {lowStockItems.slice(0, 4).map((ing) => {
-                const ratio = Math.min(100, Math.max(8, Math.round((ing.currentQuantity / Math.max(0.1, ing.reorderThreshold)) * 100)));
-                return (
-                  <div key={ing.id}>
-                    <div className="k-between" style={{ fontSize: 12.5, marginBottom: 4 }}>
-                      <strong>{ing.name}</strong>
-                      <span style={{ color: '#d92b2b', fontWeight: 700 }}>
-                        {ing.currentQuantity.toFixed(1)} / {ing.reorderThreshold} {ing.unit}
-                      </span>
-                    </div>
-                    <div style={{ height: 7, background: 'var(--surface-muted)', borderRadius: 999, overflow: 'hidden' }}>
-                      <div style={{ width: `${ratio}%`, height: '100%', background: '#d92b2b', borderRadius: 999 }} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        <div className="k-card">
-          <div className="k-between" style={{ marginBottom: 12 }}>
-            <div>
-              <h3 className="k-card-title" style={{ margin: 0 }}>
-                <span className="k-row" style={{ gap: 6 }}>
-                  <Star size={15} color="#f59e0b" fill="#f59e0b" />
-                  Guest Rating &amp; Leakage Guard
-                </span>
-              </h3>
-              <div className="k-muted">
-                {ratingStats.count > 0
-                  ? `${ratingStats.avg.toFixed(1)} ★ average across ${ratingStats.count} review(s)`
-                  : 'Customer ratings & discount/void watch'}
-              </div>
-            </div>
-            <button type="button" className="k-btn k-btn-sm" onClick={() => onNavigate?.('customers')}>
-              Feedback →
-            </button>
-          </div>
-          {feedbacks.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
-              {feedbacks.slice(0, 2).map((fb) => (
-                <div key={fb.id} style={{ padding: '7px 10px', borderRadius: 8, background: 'var(--surface-muted)', fontSize: 12 }}>
-                  <div className="k-between">
-                    <strong>{fb.customerName || 'Guest'} · {fb.rating} ★</strong>
-                    <StatusBadge status={fb.status} />
-                  </div>
-                  <div className="k-muted" style={{ marginTop: 2 }}>{fb.comment || 'No comment'}</div>
-                </div>
-              ))}
-            </div>
-          )}
-          <div style={{ paddingTop: 10, borderTop: '1px solid var(--border)' }} className="k-between">
-            <span className="k-row" style={{ gap: 6, fontSize: 12.5 }}>
-              <ShieldAlert size={14} color={cancelledOrders.length > 0 ? '#d92b2b' : '#6b7280'} />
-              <span>
-                <strong>Discounts:</strong> {discountedOrders.length} ({formatMoneyMinor(metrics.discounts)}) ·{' '}
-                <strong>Voided:</strong> {cancelledOrders.length} ({formatMoneyMinor(metrics.cancelledValue)})
+      {/* Guest Satisfaction & Leakage Guard */}
+      <div className="k-card" style={{ marginBottom: 18 }}>
+        <div className="k-between" style={{ marginBottom: 12 }}>
+          <div>
+            <h3 className="k-card-title" style={{ margin: 0 }}>
+              <span className="k-row" style={{ gap: 6 }}>
+                <Star size={15} color="#f59e0b" fill="#f59e0b" />
+                Guest Rating &amp; Leakage Guard
               </span>
-            </span>
+            </h3>
+            <div className="k-muted">
+              {ratingStats.count > 0
+                ? `${ratingStats.avg.toFixed(1)} ★ average across ${ratingStats.count} review(s)`
+                : 'Customer ratings & discount/void watch'}
+            </div>
           </div>
+          <button type="button" className="k-btn k-btn-sm" onClick={() => onNavigate?.('customers')}>
+            Feedback →
+          </button>
+        </div>
+        {feedbacks.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+            {feedbacks.slice(0, 2).map((fb) => (
+              <div key={fb.id} style={{ padding: '7px 10px', borderRadius: 8, background: 'var(--surface-muted)', fontSize: 12 }}>
+                <div className="k-between">
+                  <strong>{fb.customerName || 'Guest'} · {fb.rating} ★</strong>
+                  <StatusBadge status={fb.status} />
+                </div>
+                <div className="k-muted" style={{ marginTop: 2 }}>{fb.comment || 'No comment'}</div>
+              </div>
+            ))}
+          </div>
+        )}
+        <div style={{ paddingTop: 10, borderTop: '1px solid var(--border)' }} className="k-between">
+          <span className="k-row" style={{ gap: 6, fontSize: 12.5 }}>
+            <ShieldAlert size={14} color={cancelledOrders.length > 0 ? '#d92b2b' : '#6b7280'} />
+            <span>
+              <strong>Discounts:</strong> {discountedOrders.length} ({formatMoneyMinor(metrics.discounts)}) ·{' '}
+              <strong>Voided:</strong> {cancelledOrders.length} ({formatMoneyMinor(metrics.cancelledValue)})
+            </span>
+          </span>
         </div>
       </div>
 
-      {/* Pending Approvals + Outlet Roster */}
-      <div className="k-grid k-grid-2" style={{ marginBottom: 18 }}>
-        <div className="k-card">
-          <div className="k-between" style={{ marginBottom: 10 }}>
-            <h3 className="k-card-title" style={{ margin: 0 }}>Pending Owner Approvals ({pendingApprovals.length})</h3>
-            <button type="button" className="k-btn k-btn-sm" onClick={() => onNavigate?.('billing')}>
-              Open Billing →
-            </button>
-          </div>
-          {pendingApprovals.length === 0 ? (
-            <div className="k-muted">No pending approvals.</div>
-          ) : (
-            pendingApprovals.map((ap) => (
-              <div key={ap.id} style={{ padding: 10, borderBottom: '1px solid var(--border)' }} className="k-between">
-                <div>
-                  <strong>{ap.targetLabel}</strong>
-                  <div className="k-muted">{ap.reason} · By {ap.requestedByName}</div>
-                </div>
-                <div className="k-row">
-                  <button
-                    type="button"
-                    className="k-btn k-btn-sm k-btn-success"
-                    onClick={async () => {
-                      await api.post(`/api/v1/approvals/${ap.id}/decision`, { approve: true, note: 'Approved by Owner' });
-                      pushToast('Approved', 'success');
-                      await onReload();
-                    }}
-                  >
-                    Approve
-                  </button>
-                  <button
-                    type="button"
-                    className="k-btn k-btn-sm k-btn-danger"
-                    onClick={async () => {
-                      await api.post(`/api/v1/approvals/${ap.id}/decision`, { approve: false, note: 'Declined by Owner' });
-                      pushToast('Rejected', 'info');
-                      await onReload();
-                    }}
-                  >
-                    Reject
-                  </button>
-                </div>
+      {/* Pending Approvals */}
+      <div className="k-card" style={{ marginBottom: 18 }}>
+        <div className="k-between" style={{ marginBottom: 10 }}>
+          <h3 className="k-card-title" style={{ margin: 0 }}>Pending Owner Approvals ({pendingApprovals.length})</h3>
+          <button type="button" className="k-btn k-btn-sm" onClick={() => onNavigate?.('billing')}>
+            Open Billing →
+          </button>
+        </div>
+        {pendingApprovals.length === 0 ? (
+          <div className="k-muted">No pending approvals.</div>
+        ) : (
+          pendingApprovals.map((ap) => (
+            <div key={ap.id} style={{ padding: 10, borderBottom: '1px solid var(--border)' }} className="k-between">
+              <div>
+                <strong>{ap.targetLabel}</strong>
+                <div className="k-muted">{ap.reason} · By {ap.requestedByName}</div>
               </div>
-            ))
-          )}
-        </div>
-
-        <div className="k-card">
-          <div className="k-between" style={{ marginBottom: 10 }}>
-            <h3 className="k-card-title" style={{ margin: 0 }}>Outlet Roster</h3>
-            <button type="button" className="k-btn k-btn-sm" onClick={() => onNavigate?.('branches')}>
-              Manage →
-            </button>
-          </div>
-          <div className="k-table-wrap">
-            <table className="k-table">
-              <thead><tr><th>Branch</th><th>Code</th><th>Online</th><th>Status</th></tr></thead>
-              <tbody>
-                {branches.map((b) => (
-                  <tr key={b.id}>
-                    <td><strong>{b.name}</strong><div className="k-muted">{b.address}</div></td>
-                    <td className="k-mono">{b.code}</td>
-                    <td><StatusBadge status={b.onlineOrderingEnabled ? 'ACTIVE' : 'PAUSED'} /></td>
-                    <td><StatusBadge status={b.status} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+              <div className="k-row">
+                <button
+                  type="button"
+                  className="k-btn k-btn-sm k-btn-success"
+                  onClick={async () => {
+                    await api.post(`/api/v1/approvals/${ap.id}/decision`, { approve: true, note: 'Approved by Owner' });
+                    pushToast('Approved', 'success');
+                    await onReload();
+                  }}
+                >
+                  Approve
+                </button>
+                <button
+                  type="button"
+                  className="k-btn k-btn-sm k-btn-danger"
+                  onClick={async () => {
+                    await api.post(`/api/v1/approvals/${ap.id}/decision`, { approve: false, note: 'Declined by Owner' });
+                    pushToast('Rejected', 'info');
+                    await onReload();
+                  }}
+                >
+                  Reject
+                </button>
+              </div>
+            </div>
+          ))
+        )}
       </div>
 
       {/* Recent Orders Feed */}
       <div className="k-card">
         <div className="k-between" style={{ marginBottom: 12 }}>
-          <h3 className="k-card-title" style={{ margin: 0 }}>Recent Outlet Orders</h3>
+          <h3 className="k-card-title" style={{ margin: 0 }}>Recent Orders</h3>
           <button type="button" className="k-btn k-btn-sm" onClick={() => onNavigate?.('orders')}>
             View All Orders →
           </button>

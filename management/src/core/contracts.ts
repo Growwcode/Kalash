@@ -788,11 +788,23 @@ export interface WaiterCallDto {
   branchId: string;
   tableId: string;
   tableNumber: string;
+  seatLabel?: string;
+  customerName?: string;
+  reason?: 'ASSISTANCE' | 'BILL_REQUEST' | string;
+  orderId?: string | null;
+  orderNumber?: string | null;
+  totalMinor?: number | null;
   note?: string;
-  status: 'OPEN' | 'ACKNOWLEDGED';
+  status: 'OPEN' | 'ACKNOWLEDGED' | 'COMPLETED';
   createdAt: string;
   acknowledgedBy?: string;
+  acknowledgedByName?: string;
+  acknowledgedByRole?: string;
   acknowledgedAt?: string;
+  completedBy?: string;
+  completedByName?: string;
+  completedByRole?: string;
+  completedAt?: string;
 }
 
 export interface PromoCouponDto {

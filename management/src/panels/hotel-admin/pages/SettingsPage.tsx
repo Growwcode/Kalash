@@ -24,8 +24,8 @@ export function SettingsPage({
     return (
       <>
         <PageHeader
-          title="Business, Tax & Receipt Settings"
-          subtitle="Configure your hotel identity, GST percentages, receipt footer, and manager approval limits."
+          title="Tax & Receipt Settings"
+          subtitle="Business details, GST, receipt footer, and limits"
         />
         <EmptyState
           title="Settings not loaded"
@@ -42,7 +42,6 @@ export function SettingsPage({
 
   const taxPercent = (settings.defaultTaxRateBps ?? 500) / 100;
   const servicePercent = (settings.serviceChargeBps ?? 0) / 100;
-  const maxRefundRupees = (settings.maxManagerRefundMinor ?? 0) / 100;
   const printerRoutes: PrinterRouteConfigDto[] = settings.printerRoutes ?? [];
   const aggregators: AggregatorConfigDto = settings.aggregators ?? {
     swiggyEnabled: false,
@@ -79,8 +78,8 @@ export function SettingsPage({
   return (
     <>
       <PageHeader
-        title="Business, Tax & Receipt Settings"
-        subtitle="Use simple percentages (%) and Rupee (₹) limits. Every change is automatically recorded in Audit Logs."
+        title="Tax & Receipt Settings"
+        subtitle="Business details, GST, receipt footer, and limits"
       />
 
       <div className="k-grid k-grid-2" style={{ alignItems: 'start' }}>
@@ -186,45 +185,7 @@ export function SettingsPage({
           </div>
 
           <h3 className="k-card-title" style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-            2. Manager Approval Limits
-          </h3>
-          <div className="k-help">
-            Discounts or refunds above these limits automatically pause and come to you in <strong>Orders &amp; Billing → Approvals</strong>.
-          </div>
-          <div className="k-grid k-grid-2">
-            <div className="k-field">
-              <label className="k-label">Max Manager Discount (%)</label>
-              <input
-                className="k-input"
-                type="number"
-                min={0}
-                max={100}
-                value={settings.maxManagerDiscountPercent ?? 20}
-                onChange={(e) =>
-                  onSettingsChange({ ...settings, maxManagerDiscountPercent: Math.max(0, Number(e.target.value) || 0) })
-                }
-              />
-            </div>
-            <div className="k-field">
-              <label className="k-label">Max Manager Refund (₹)</label>
-              <input
-                className="k-input"
-                type="number"
-                min={0}
-                step="10"
-                value={maxRefundRupees}
-                onChange={(e) =>
-                  onSettingsChange({
-                    ...settings,
-                    maxManagerRefundMinor: Math.max(0, Math.round((Number(e.target.value) || 0) * 100)),
-                  })
-                }
-              />
-            </div>
-          </div>
-
-          <h3 className="k-card-title" style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-            3. Printed Bill Header &amp; Footer
+            2. Printed Bill Header &amp; Footer
           </h3>
           <div className="k-field">
             <label className="k-label">Receipt Header Line</label>
@@ -247,7 +208,7 @@ export function SettingsPage({
 
           <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
             <div className="k-between" style={{ marginBottom: 8 }}>
-              <h3 className="k-card-title" style={{ margin: 0 }}>4. Kitchen &amp; Billing Thermal Printers</h3>
+              <h3 className="k-card-title" style={{ margin: 0 }}>3. Kitchen &amp; Billing Thermal Printers</h3>
               <button
                 type="button"
                 className="k-btn k-btn-sm"
@@ -342,7 +303,7 @@ export function SettingsPage({
           </div>
 
           <div style={{ marginTop: 14, marginBottom: 14, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-            <h3 className="k-card-title">5. Delivery Aggregators (Swiggy / Zomato / ONDC)</h3>
+            <h3 className="k-card-title">4. Delivery Aggregators (Swiggy / Zomato / ONDC)</h3>
             <div className="k-row" style={{ gap: 16, marginBottom: 10 }}>
               <label className="k-row" style={{ gap: 6, cursor: 'pointer', fontSize: 13 }}>
                 <input

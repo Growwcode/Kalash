@@ -73,7 +73,85 @@ async function createKotTicketsForLines(order: any, lines: any[], actor: TenantP
       toDto(ticket)!
     );
   }
+  if (created.length > 0) {
+    const sentIds = Array.from(byStation.values()).flat().map((l) => l.lineId).filter(Boolean);
+    if (sentIds.length > 0) {
+      await col(COLLECTIONS.orders).updateOne(
+        { _id: order._id, tenantId: order.tenantId },
+        { $set: { 'items.$[el].kotSentAt': now } },
+        { arrayFilters: [{ 'el.lineId': { $in: sentIds } }] }
+      );
+    }
+  }
   return created;
+}
+
+function normalizeChairNumbers(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(raw.map((n) => Math.trunc(Number(n))).filter((n) => Number.isFinite(n) && n > 0))
+  ).sort((a, b) => a - b);
+}
+
+function chairSetsEqual(a: unknown, b: unknown): boolean {
+  const ca = normalizeChairNumbers(a);
+  const cb = normalizeChairNumbers(b);
+  if (ca.length !== cb.length) return false;
+  return ca.every((val, idx) => val === cb[idx]);
+}
+
+async function syncOpenInvoiceForOrder(
+  order: any,
+  totals: Record<string, any>,
+  items: any[],
+  actor: TenantPrincipal,
+  reason: string
+) {
+  const invoice = await col(COLLECTIONS.invoices).findOne({
+    tenantId: order.tenantId,
+    orderId: String(order._id),
+    status: { $in: ['ISSUED', 'PARTIALLY_PAID'] },
+  });
+  if (!invoice) return null;
+
+  const paidMinor = Number(invoice.paidMinor ?? 0);
+  const totalMinor = Number(totals.totalMinor ?? 0);
+  const balanceMinor = Math.max(0, totalMinor - paidMinor);
+  const nextStatus = balanceMinor === 0 && paidMinor > 0 ? 'PAID' : paidMinor > 0 ? 'PARTIALLY_PAID' : 'ISSUED';
+  const now = nowIso();
+
+  await col(COLLECTIONS.invoices).updateOne(
+    { _id: invoice._id },
+    {
+      $set: {
+        items,
+        subtotalMinor: Number(totals.subtotalMinor ?? 0),
+        discountMinor: Number(totals.discountMinor ?? 0),
+        serviceChargeMinor: Number(totals.serviceChargeMinor ?? 0),
+        taxMinor: Number(totals.taxMinor ?? 0),
+        totalMinor,
+        balanceMinor,
+        status: nextStatus,
+        revisedAt: now,
+        revisedBy: actor.fullName,
+        updatedAt: now,
+      },
+      $inc: { revision: 1 },
+    }
+  );
+  const updatedInv = await col(COLLECTIONS.invoices).findOne({ _id: invoice._id });
+  await recordAudit(actor, actor.tenantId, order.branchId, 'INVOICE_REVISED', 'Invoice', String(invoice._id), reason);
+  await recordAndBroadcast(
+    actor.tenantId!,
+    order.branchId,
+    'Invoice',
+    String(invoice._id),
+    Number(updatedInv?.revision ?? 1),
+    'InvoiceUpdated',
+    'orders',
+    toDto(updatedInv)!
+  );
+  return updatedInv;
 }
 
 async function freeTableIfNoActiveOrders(tenantId: string, tableId?: string | null, excludeOrderId?: string) {
@@ -229,23 +307,37 @@ orderRouter.put('/orders/:orderId', asyncHandler(async (req, res) => {
   const actor = await requireAnyTenantPermission(req, 'orders.create', 'orders.add_items', 'orders.update_status');
   const order = await col(COLLECTIONS.orders).findOne({ _id: req.params.orderId, tenantId: actor.tenantId });
   if (!order) throw ApiException.notFound('ORDER_NOT_FOUND', 'Order not found.');
+  if (['PAID', 'CANCELLED'].includes(order.status)) {
+    throw ApiException.conflict('ORDER_CLOSED', 'Paid or cancelled orders cannot be edited.');
+  }
+  if (req.body?.status && ['PAID', 'CANCELLED'].includes(String(req.body.status))) {
+    throw ApiException.forbidden(
+      'STATUS_TRANSITION_BLOCKED',
+      'Orders cannot be marked PAID or CANCELLED directly via edit. Use payment settlement or cancellation approval.'
+    );
+  }
   const branch = await col(COLLECTIONS.branches).findOne({ _id: order.branchId, tenantId: actor.tenantId });
   const orderType = String(req.body?.orderType ?? order.orderType);
   const items = Array.isArray(req.body?.items)
     ? await buildSnapshots(actor.tenantId!, req.body.items, orderType)
     : order.items || [];
-  const totals = calculateTotals(items, branch, orderType, Number(req.body?.discountPercent ?? 0), Number(req.body?.extraDiscountMinor ?? 0));
+  const discountPct =
+    req.body?.discountPercent !== undefined ? Number(req.body.discountPercent) : Number(order.discountPercentApplied ?? 0);
+  const totals = calculateTotals(items, branch, orderType, discountPct, Number(req.body?.extraDiscountMinor ?? 0));
   const now = nowIso();
   const patch: Record<string, any> = {
     orderType,
     items,
     totals,
+    discountPercentApplied: discountPct,
     updatedAt: now,
   };
   for (const k of ['tableId', 'tableNumber', 'chairNumbers', 'customerName', 'customerPhone', 'deliveryAddress', 'paxCount', 'orderNote', 'assignedWaiterId', 'assignedWaiterName', 'discountReason', 'complimentary', 'status']) {
     if (req.body?.[k] !== undefined) patch[k] = req.body[k];
   }
   await col(COLLECTIONS.orders).updateOne({ _id: order._id }, { $set: patch, $inc: { revision: 1, version: 1 } });
+  await syncOpenInvoiceForOrder(order, totals, items, actor, `Order ${order.orderNumber} updated`);
+  await recordAudit(actor, actor.tenantId, order.branchId, 'ORDER_UPDATED', 'Order', String(order._id), `Updated ${order.orderNumber}`);
   const updated = await col(COLLECTIONS.orders).findOne({ _id: order._id });
   await recordAndBroadcast(actor.tenantId, order.branchId, 'Order', String(order._id), Number(updated?.version ?? 1), 'OrderUpdated', 'orders', toDto(updated)!);
   sendOk(res, toDto(updated), req);
@@ -256,7 +348,11 @@ orderRouter.delete('/orders/:orderId/hold', asyncHandler(async (req, res) => {
   const actor = await requireAnyTenantPermission(req, 'orders.discard', 'orders.create');
   const order = await col(COLLECTIONS.orders).findOne({ _id: req.params.orderId, tenantId: actor.tenantId });
   if (!order) throw ApiException.notFound('ORDER_NOT_FOUND', 'Order not found.');
+  if (!['HOLD', 'DRAFT'].includes(order.status)) {
+    throw ApiException.conflict('NOT_A_HOLD_ORDER', 'Only HOLD or DRAFT orders can be deleted directly.');
+  }
   await col(COLLECTIONS.orders).deleteOne({ _id: order._id });
+  await recordAudit(actor, actor.tenantId, order.branchId, 'HOLD_ORDER_DELETED', 'Order', String(order._id), `Deleted ${order.orderNumber}`);
   sendOk(res, { deleted: true, id: req.params.orderId }, req);
 }));
 
@@ -265,6 +361,21 @@ orderRouter.post('/orders/:orderId/discard', asyncHandler(async (req, res) => {
   const actor = await requireAnyTenantPermission(req, 'orders.discard', 'orders.update_status', 'orders.create');
   const order = await col(COLLECTIONS.orders).findOne({ _id: req.params.orderId, tenantId: actor.tenantId });
   if (!order) throw ApiException.notFound('ORDER_NOT_FOUND', 'Order not found.');
+  if (['PAID', 'CANCELLED'].includes(order.status)) {
+    throw ApiException.conflict('ORDER_CLOSED', 'Paid or cancelled orders cannot be discarded.');
+  }
+  if (actor.role === ROLES.WAITER && !['PENDING_WAITER', 'DRAFT', 'HOLD'].includes(order.status)) {
+    throw ApiException.forbidden(
+      'CANCEL_APPROVAL_REQUIRED',
+      'Order is already sent to kitchen. Submit a cancellation request for Manager/Owner approval.'
+    );
+  }
+  if (actor.role === ROLES.CASHIER && order.status === 'BILLED') {
+    throw ApiException.forbidden(
+      'CANCEL_APPROVAL_REQUIRED',
+      'Billed orders require Manager/Owner approval to cancel.'
+    );
+  }
   const now = nowIso();
   const reason = String(req.body?.reason ?? 'Discarded');
   await col(COLLECTIONS.orders).updateOne(
@@ -287,6 +398,21 @@ orderRouter.post('/orders/:orderId/items/:lineId/cancel', asyncHandler(async (re
   const actor = await requireAnyTenantPermission(req, 'orders.discard', 'orders.update_status', 'orders.request_cancel');
   const order = await col(COLLECTIONS.orders).findOne({ _id: req.params.orderId, tenantId: actor.tenantId });
   if (!order) throw ApiException.notFound('ORDER_NOT_FOUND', 'Order not found.');
+  if (['PAID', 'CANCELLED'].includes(order.status)) {
+    throw ApiException.conflict('ORDER_CLOSED', 'Paid or cancelled orders cannot be modified.');
+  }
+  if (actor.role === ROLES.WAITER && !['PENDING_WAITER', 'DRAFT', 'HOLD'].includes(order.status)) {
+    throw ApiException.forbidden(
+      'CANCEL_APPROVAL_REQUIRED',
+      'Items cannot be silently removed after sending to kitchen. Request Manager/Owner approval.'
+    );
+  }
+  if (actor.role === ROLES.CASHIER && order.status === 'BILLED') {
+    throw ApiException.forbidden(
+      'CANCEL_APPROVAL_REQUIRED',
+      'Items on a billed order require Manager/Owner approval to cancel.'
+    );
+  }
   const cancelQty = req.body?.quantity ? Number(req.body.quantity) : null;
   const items: any[] = [];
   for (const line of order.items || []) {
@@ -302,7 +428,8 @@ orderRouter.post('/orders/:orderId/items/:lineId/cancel', asyncHandler(async (re
   }
   const activeLines = items.filter((l) => l.kitchenStatus !== 'CANCELLED');
   const branch = await col(COLLECTIONS.branches).findOne({ _id: order.branchId, tenantId: actor.tenantId });
-  const totals = calculateTotals(items, branch, order.orderType, 0, 0);
+  const discountPct = Number(order.discountPercentApplied ?? 0);
+  const totals = calculateTotals(items, branch, order.orderType, discountPct, 0);
   const nextStatus = activeLines.length === 0 ? 'CANCELLED' : order.status;
   const now = nowIso();
   await col(COLLECTIONS.orders).updateOne(
@@ -315,18 +442,134 @@ orderRouter.post('/orders/:orderId/items/:lineId/cancel', asyncHandler(async (re
       { $set: { status: 'CANCELLED', updatedAt: now } }
     );
     await freeTableIfNoActiveOrders(actor.tenantId!, order.tableId, String(order._id));
+  } else {
+    await syncOpenInvoiceForOrder(order, totals, items, actor, `Item cancelled on ${order.orderNumber}`);
   }
+  await recordAudit(
+    actor,
+    actor.tenantId,
+    order.branchId,
+    'ORDER_ITEM_CANCELLED',
+    'Order',
+    String(order._id),
+    `Line ${req.params.lineId} cancelled${req.body?.reason ? `: ${String(req.body.reason)}` : ''}`
+  );
   const updated = await col(COLLECTIONS.orders).findOne({ _id: order._id });
   await recordAndBroadcast(actor.tenantId, order.branchId, 'Order', String(order._id), Number(updated?.version ?? 1), 'OrderUpdated', 'orders', toDto(updated)!);
   sendOk(res, toDto(updated), req);
 }));
 
-// Confirm / Accept to kitchen
+// Confirm / Accept to kitchen (auto-merges repeat dine-in rounds into the same active table/chair order)
 orderRouter.post(['/orders/:orderId/confirm', '/orders/:orderId/accept-to-kitchen'], asyncHandler(async (req, res) => {
   const actor = await requireAnyTenantPermission(req, 'orders.create', 'orders.update_status', 'tables.assign');
   const order = await col(COLLECTIONS.orders).findOne({ _id: req.params.orderId, tenantId: actor.tenantId });
   if (!order) throw ApiException.notFound('ORDER_NOT_FOUND', 'Order not found.');
+  if (['PAID', 'CANCELLED'].includes(order.status)) {
+    throw ApiException.conflict('ORDER_CLOSED', 'Paid or cancelled orders cannot be confirmed.');
+  }
+  // Idempotent guard: do not re-create KOTs if already confirmed
+  if (!['PENDING_WAITER', 'DRAFT', 'HOLD'].includes(order.status)) {
+    sendOk(res, toDto(order), req);
+    return;
+  }
+
   const now = nowIso();
+  const branch = await col(COLLECTIONS.branches).findOne({ _id: order.branchId, tenantId: actor.tenantId });
+
+  // Zero-fraud auto-merge: if customer placed another round on the same table & matching chairs while an active unpaid order exists
+  if (order.status === 'PENDING_WAITER' && order.orderType === 'DINE_IN' && order.tableId) {
+    const candidates = await col(COLLECTIONS.orders).find({
+      tenantId: actor.tenantId,
+      branchId: order.branchId,
+      tableId: order.tableId,
+      orderType: 'DINE_IN',
+      _id: { $ne: order._id },
+      status: { $in: ['CONFIRMED', 'IN_KITCHEN', 'READY', 'SERVED', 'BILL_REQUESTED', 'BILLED'] },
+    }).sort({ createdAt: 1 }).toArray();
+
+    const target = candidates.find((c) => chairSetsEqual(c.chairNumbers, order.chairNumbers));
+    if (target) {
+      const newLines = (order.items || []).map((l: any) => ({ ...l, kitchenStatus: 'PENDING' }));
+      const mergedItems = [...(target.items || []), ...newLines];
+      const discountPct = Number(target.discountPercentApplied ?? 0);
+      const totals = target.complimentary
+        ? {
+            subtotalMinor: calculateTotals(mergedItems, branch, target.orderType, 0, 0).subtotalMinor,
+            discountMinor: calculateTotals(mergedItems, branch, target.orderType, 0, 0).subtotalMinor,
+            serviceChargeMinor: 0,
+            deliveryFeeMinor: 0,
+            taxMinor: 0,
+            totalMinor: 0,
+            currency: 'INR',
+          }
+        : calculateTotals(mergedItems, branch, target.orderType, discountPct, 0);
+      const nextRevision = Number(target.revision ?? 1) + 1;
+      const mergedOrderNote = [target.orderNote, order.orderNote].filter(Boolean).join(' | ');
+
+      await col(COLLECTIONS.orders).updateOne(
+        { _id: target._id },
+        {
+          $set: {
+            items: mergedItems,
+            totals,
+            status: 'IN_KITCHEN',
+            orderNote: mergedOrderNote,
+            revision: nextRevision,
+            updatedAt: now,
+          },
+          $inc: { version: 1 },
+        }
+      );
+
+      // Re-sync any open unpaid invoice so cashier cannot charge a stale printed bill
+      await syncOpenInvoiceForOrder(
+        target,
+        totals,
+        mergedItems,
+        actor,
+        `Auto-merged ${order.orderNumber} (${newLines.length} item(s)) into ${target.orderNumber}`
+      );
+
+      // Send ONLY the newly added items to kitchen under target order number
+      const kots = await createKotTicketsForLines({ ...target, revision: nextRevision }, newLines, actor);
+      if (kots.length > 0) {
+        await col(COLLECTIONS.orders).updateOne({ _id: target._id }, { $inc: { kotCount: kots.length } });
+      }
+
+      await col(COLLECTIONS.tables).updateOne(
+        { _id: order.tableId, tenantId: actor.tenantId },
+        { $set: { status: 'OCCUPIED', activeOrderId: String(target._id), updatedAt: now } }
+      );
+
+      // Remove the temporary pending shell so dashboards/bills stay clean with 1 running order
+      await col(COLLECTIONS.orders).deleteOne({ _id: order._id });
+
+      await recordAudit(
+        actor,
+        actor.tenantId,
+        order.branchId,
+        'ORDER_MERGED',
+        'Order',
+        String(target._id),
+        `Confirmed & merged ${order.orderNumber} (${newLines.length} new item(s)) into ${target.orderNumber}`
+      );
+
+      const updatedTarget = await col(COLLECTIONS.orders).findOne({ _id: target._id });
+      await recordAndBroadcast(
+        actor.tenantId,
+        order.branchId,
+        'Order',
+        String(target._id),
+        Number(updatedTarget?.version ?? 1),
+        'OrderItemsAdded',
+        'orders',
+        toDto(updatedTarget)!
+      );
+      sendOk(res, toDto(updatedTarget), req);
+      return;
+    }
+  }
+
   await col(COLLECTIONS.orders).updateOne(
     { _id: order._id },
     { $set: { status: 'IN_KITCHEN', updatedAt: now }, $inc: { version: 1 } }
@@ -341,6 +584,15 @@ orderRouter.post(['/orders/:orderId/confirm', '/orders/:orderId/accept-to-kitche
       { $set: { status: 'OCCUPIED', activeOrderId: String(order._id), updatedAt: now } }
     );
   }
+  await recordAudit(
+    actor,
+    actor.tenantId,
+    order.branchId,
+    'ORDER_CONFIRMED',
+    'Order',
+    String(order._id),
+    `Order ${order.orderNumber} confirmed to kitchen (${(order.items || []).length} item(s))`
+  );
   const updated = await col(COLLECTIONS.orders).findOne({ _id: order._id });
   await recordAndBroadcast(actor.tenantId, order.branchId, 'Order', String(order._id), Number(updated?.version ?? 1), 'OrderConfirmed', 'orders', toDto(updated)!);
   sendOk(res, toDto(updated), req);
@@ -351,33 +603,66 @@ orderRouter.post('/orders/:orderId/items', asyncHandler(async (req, res) => {
   const actor = await requireAnyTenantPermission(req, 'orders.add_items', 'orders.create');
   const order = await col(COLLECTIONS.orders).findOne({ _id: req.params.orderId, tenantId: actor.tenantId });
   if (!order) throw ApiException.notFound('ORDER_NOT_FOUND', 'Order not found.');
+  if (['PAID', 'CANCELLED'].includes(order.status)) {
+    throw ApiException.conflict('ORDER_CLOSED', 'This order is already paid or closed. Start a new order.');
+  }
   const newLines = await buildSnapshots(actor.tenantId!, req.body?.items || [req.body], order.orderType);
   const items = [...(order.items || []), ...newLines];
   const branch = await col(COLLECTIONS.branches).findOne({ _id: order.branchId, tenantId: actor.tenantId });
-  const totals = calculateTotals(items, branch, order.orderType, Number(req.body?.discountPercent ?? 0), 0);
+  const discountPct =
+    req.body?.discountPercent !== undefined ? Number(req.body.discountPercent) : Number(order.discountPercentApplied ?? 0);
+  const totals = calculateTotals(items, branch, order.orderType, discountPct, 0);
+  const nextRevision = Number(order.revision ?? 1) + 1;
   const now = nowIso();
   await col(COLLECTIONS.orders).updateOne(
     { _id: order._id },
-    { $set: { items, totals, status: 'IN_KITCHEN', updatedAt: now }, $inc: { revision: 1, version: 1 } }
+    { $set: { items, totals, status: 'IN_KITCHEN', revision: nextRevision, updatedAt: now }, $inc: { version: 1 } }
+  );
+  await syncOpenInvoiceForOrder(
+    order,
+    totals,
+    items,
+    actor,
+    `Added ${newLines.length} item(s) to ${order.orderNumber}`
   );
   if (req.body?.sendToKitchen !== false) {
-    const kots = await createKotTicketsForLines(order, newLines, actor);
+    const kots = await createKotTicketsForLines({ ...order, revision: nextRevision }, newLines, actor);
     if (kots.length > 0) await col(COLLECTIONS.orders).updateOne({ _id: order._id }, { $inc: { kotCount: kots.length } });
   }
+  await recordAudit(
+    actor,
+    actor.tenantId,
+    order.branchId,
+    'ORDER_ITEMS_ADDED',
+    'Order',
+    String(order._id),
+    `Added ${newLines.length} item(s) to ${order.orderNumber}`
+  );
   const updated = await col(COLLECTIONS.orders).findOne({ _id: order._id });
   await recordAndBroadcast(actor.tenantId, order.branchId, 'Order', String(order._id), Number(updated?.version ?? 1), 'OrderItemsAdded', 'orders', toDto(updated)!);
   sendOk(res, toDto(updated), req);
 }));
 
-// Trigger KOT
+// Trigger KOT (only unsent lines unless force=true to prevent duplicate kitchen tickets)
 orderRouter.post('/orders/:orderId/kot', asyncHandler(async (req, res) => {
   const actor = await requireAnyTenantPermission(req, 'orders.create', 'orders.add_items', 'orders.update_status');
   const order = await col(COLLECTIONS.orders).findOne({ _id: req.params.orderId, tenantId: actor.tenantId });
   if (!order) throw ApiException.notFound('ORDER_NOT_FOUND', 'Order not found.');
-  const kots = await createKotTicketsForLines(order, order.items || [], actor);
+  if (['PAID', 'CANCELLED'].includes(order.status)) {
+    throw ApiException.conflict('ORDER_CLOSED', 'Paid or cancelled orders cannot send kitchen tickets.');
+  }
+  const force = req.body?.force === true;
+  const allItems: any[] = order.items || [];
+  const pendingLines = force ? allItems : allItems.filter((l) => !l.kotSentAt && l.kitchenStatus !== 'CANCELLED');
+  if (pendingLines.length === 0) {
+    sendOk(res, { order: toDto(order), tickets: [] }, req);
+    return;
+  }
+  const kots = await createKotTicketsForLines(order, pendingLines, actor);
+  const now = nowIso();
   await col(COLLECTIONS.orders).updateOne(
     { _id: order._id },
-    { $set: { status: 'IN_KITCHEN', updatedAt: nowIso() }, $inc: { kotCount: kots.length, version: 1 } }
+    { $set: { status: 'IN_KITCHEN', updatedAt: now }, $inc: { kotCount: kots.length, version: 1 } }
   );
   sendOk(res, { order: toDto(await col(COLLECTIONS.orders).findOne({ _id: order._id })), tickets: toDtoList(kots) }, req);
 }));
@@ -388,19 +673,44 @@ orderRouter.post('/orders/:orderId/move-items', asyncHandler(async (req, res) =>
   const src = await col(COLLECTIONS.orders).findOne({ _id: req.params.orderId, tenantId: actor.tenantId });
   const dst = await col(COLLECTIONS.orders).findOne({ _id: String(req.body?.targetOrderId ?? ''), tenantId: actor.tenantId });
   if (!src || !dst) throw ApiException.notFound('ORDER_NOT_FOUND', 'Source or target order not found.');
+  if (['PAID', 'CANCELLED'].includes(src.status) || ['PAID', 'CANCELLED'].includes(dst.status)) {
+    throw ApiException.conflict('ORDER_CLOSED', 'Items cannot be moved to or from a paid/cancelled order.');
+  }
   const lineIds = new Set<string>(req.body?.lineIds || []);
   const moved = (src.items || []).filter((l: any) => lineIds.has(l.lineId));
+  if (moved.length === 0) {
+    throw ApiException.badRequest('NO_ITEMS_SELECTED', 'Select at least one valid item to move.');
+  }
   const kept = (src.items || []).filter((l: any) => !lineIds.has(l.lineId));
   const branch = await col(COLLECTIONS.branches).findOne({ _id: src.branchId, tenantId: actor.tenantId });
   const now = nowIso();
+  const srcTotals = calculateTotals(kept, branch, src.orderType, Number(src.discountPercentApplied ?? 0), 0);
+  const dstItems = [...(dst.items || []), ...moved];
+  const dstTotals = calculateTotals(dstItems, branch, dst.orderType, Number(dst.discountPercentApplied ?? 0), 0);
+  const srcNextStatus = kept.filter((l: any) => l.kitchenStatus !== 'CANCELLED').length === 0 ? 'CANCELLED' : src.status;
+
   await col(COLLECTIONS.orders).updateOne(
     { _id: src._id },
-    { $set: { items: kept, totals: calculateTotals(kept, branch, src.orderType), updatedAt: now }, $inc: { version: 1 } }
+    { $set: { items: kept, totals: srcTotals, status: srcNextStatus, updatedAt: now }, $inc: { revision: 1, version: 1 } }
   );
-  const dstItems = [...(dst.items || []), ...moved];
   await col(COLLECTIONS.orders).updateOne(
     { _id: dst._id },
-    { $set: { items: dstItems, totals: calculateTotals(dstItems, branch, dst.orderType), updatedAt: now }, $inc: { version: 1 } }
+    { $set: { items: dstItems, totals: dstTotals, updatedAt: now }, $inc: { revision: 1, version: 1 } }
+  );
+  if (srcNextStatus === 'CANCELLED') {
+    await freeTableIfNoActiveOrders(actor.tenantId!, src.tableId, String(src._id));
+  } else {
+    await syncOpenInvoiceForOrder(src, srcTotals, kept, actor, `Moved ${moved.length} item(s) out of ${src.orderNumber}`);
+  }
+  await syncOpenInvoiceForOrder(dst, dstTotals, dstItems, actor, `Moved ${moved.length} item(s) into ${dst.orderNumber}`);
+  await recordAudit(
+    actor,
+    actor.tenantId,
+    src.branchId,
+    'ORDER_ITEMS_MOVED',
+    'Order',
+    String(src._id),
+    `Moved ${moved.length} item(s) from ${src.orderNumber} to ${dst.orderNumber}`
   );
   sendOk(res, { movedCount: moved.length }, req);
 }));
@@ -462,7 +772,26 @@ orderRouter.patch('/orders/:orderId/status', asyncHandler(async (req, res) => {
   const actor = await requireAnyTenantPermission(req, 'orders.update_status', 'orders.create', 'orders.request_bill');
   const order = await col(COLLECTIONS.orders).findOne({ _id: req.params.orderId, tenantId: actor.tenantId });
   if (!order) throw ApiException.notFound('ORDER_NOT_FOUND', 'Order not found.');
+  if (['PAID', 'CANCELLED'].includes(order.status)) {
+    throw ApiException.conflict('ORDER_CLOSED', 'Paid or cancelled orders cannot change status.');
+  }
   const status = String(req.body?.status ?? order.status);
+  if (status === 'PAID') {
+    const paidInv = await col(COLLECTIONS.invoices).findOne({
+      tenantId: actor.tenantId,
+      orderId: String(order._id),
+      status: 'PAID',
+    });
+    if (!paidInv) {
+      throw ApiException.forbidden('PAYMENT_REQUIRED', 'Orders can only be marked PAID after payment settlement.');
+    }
+  }
+  if (status === 'CANCELLED' && actor.role === ROLES.WAITER && !['PENDING_WAITER', 'DRAFT', 'HOLD'].includes(order.status)) {
+    throw ApiException.forbidden(
+      'CANCEL_APPROVAL_REQUIRED',
+      'Waiters cannot directly cancel kitchen orders. Submit a cancellation request for Manager/Owner approval.'
+    );
+  }
   const now = nowIso();
   await col(COLLECTIONS.orders).updateOne(
     { _id: order._id },
@@ -471,14 +800,18 @@ orderRouter.patch('/orders/:orderId/status', asyncHandler(async (req, res) => {
   if (status === 'PAID' || status === 'CANCELLED') {
     await freeTableIfNoActiveOrders(actor.tenantId!, order.tableId, String(order._id));
   }
+  await recordAudit(actor, actor.tenantId, order.branchId, 'ORDER_STATUS_UPDATED', 'Order', String(order._id), `${order.status} -> ${status}`);
   const updated = await col(COLLECTIONS.orders).findOne({ _id: order._id });
   await recordAndBroadcast(actor.tenantId, order.branchId, 'Order', String(order._id), Number(updated?.version ?? 1), 'OrderStatusUpdated', 'orders', toDto(updated)!);
   sendOk(res, toDto(updated), req);
 }));
 
-// Bill request
+// Bill request (customers raise via /customer/waiter-calls with reason: 'BILL_REQUEST'; waiters cannot initiate)
 orderRouter.post('/orders/:orderId/bill-requests', asyncHandler(async (req, res) => {
   const actor = await requireAnyTenantPermission(req, 'orders.request_bill', 'orders.update_status', 'billing.create');
+  if (actor.role === ROLES.WAITER) {
+    throw ApiException.forbidden('WAITER_CANNOT_REQUEST_BILL', 'Only customers can raise a bill request.');
+  }
   const order = await col(COLLECTIONS.orders).findOne({ _id: req.params.orderId, tenantId: actor.tenantId });
   if (!order) throw ApiException.notFound('ORDER_NOT_FOUND', 'Order not found.');
   const now = nowIso();
@@ -502,22 +835,41 @@ orderRouter.post('/orders/:orderId/cancel-requests', asyncHandler(async (req, re
   const actor = await requireAnyTenantPermission(req, 'orders.request_cancel', 'orders.discard');
   const order = await col(COLLECTIONS.orders).findOne({ _id: req.params.orderId, tenantId: actor.tenantId });
   if (!order) throw ApiException.notFound('ORDER_NOT_FOUND', 'Order not found.');
+  if (['PAID', 'CANCELLED'].includes(order.status)) {
+    throw ApiException.badRequest('ORDER_CLOSED', 'Paid or cancelled orders cannot be cancelled.');
+  }
+
+  const existing = await col(COLLECTIONS.approvalRequests).findOne({
+    tenantId: actor.tenantId,
+    targetId: String(order._id),
+    type: { $in: ['VOID_ORDER', 'ORDER_CANCEL'] },
+    status: 'PENDING',
+  });
+  if (existing) {
+    sendOk(res, toDto(existing), req);
+    return;
+  }
+
+  const now = nowIso();
   const doc = {
     _id: newId(),
     tenantId: actor.tenantId,
     branchId: order.branchId,
-    requestType: 'ORDER_CANCEL',
-    referenceId: String(order._id),
-    referenceLabel: order.orderNumber,
+    type: 'VOID_ORDER',
+    targetId: String(order._id),
+    targetLabel: order.orderNumber,
     amountMinor: Number(order.totals?.totalMinor ?? 0),
     reason: String(req.body?.reason ?? 'Cancellation requested'),
-    requestedBy: actor.fullName,
+    requestedBy: actor.userId,
+    requestedByName: actor.fullName,
     status: 'PENDING',
-    createdAt: nowIso(),
-    updatedAt: nowIso(),
+    createdAt: now,
+    updatedAt: now,
   };
   await col(COLLECTIONS.approvalRequests).insertOne(doc);
-  sendOk(res, toDto(doc), req);
+  const dto = toDto(doc)!;
+  await recordAndBroadcast(actor.tenantId!, order.branchId, 'ApprovalRequest', doc._id, 1, 'ApprovalRequested', 'orders', dto);
+  sendOk(res, dto, req);
 }));
 
 // Transfer table
@@ -561,13 +913,47 @@ orderRouter.get('/waiter/calls', asyncHandler(async (req, res) => {
 }));
 
 orderRouter.post('/waiter/calls/:callId/ack', asyncHandler(async (req, res) => {
-  const actor = await requireAnyTenantPermission(req, 'tables.read_assigned', 'orders.read_branch', 'orders.update_status');
+  const actor = await requireAnyTenantPermission(req, 'tables.read_assigned', 'orders.read_branch', 'orders.update_status', 'billing.create');
   const call = await col(COLLECTIONS.waiterCalls).findOne({ _id: req.params.callId, tenantId: actor.tenantId });
   if (!call) throw ApiException.notFound('CALL_NOT_FOUND', 'Waiter call not found.');
   const now = nowIso();
   await col(COLLECTIONS.waiterCalls).updateOne(
     { _id: call._id },
-    { $set: { status: 'ACKNOWLEDGED', acknowledgedBy: actor.fullName, acknowledgedAt: now } }
+    {
+      $set: {
+        status: 'ACKNOWLEDGED',
+        acknowledgedBy: actor.fullName,
+        acknowledgedByName: actor.fullName,
+        acknowledgedByRole: actor.role,
+        acknowledgedAt: now,
+      },
+    }
   );
-  sendOk(res, toDto(await col(COLLECTIONS.waiterCalls).findOne({ _id: call._id })), req);
+  const updated = toDto(await col(COLLECTIONS.waiterCalls).findOne({ _id: call._id }))!;
+  await recordAndBroadcast(actor.tenantId!, call.branchId, 'WaiterCall', String(call._id), 2, 'WaiterCallUpdated', 'orders', updated);
+  sendOk(res, updated, req);
+}));
+
+orderRouter.post('/waiter/calls/:callId/complete', asyncHandler(async (req, res) => {
+  const actor = await requireAnyTenantPermission(req, 'tables.read_assigned', 'orders.read_branch', 'orders.update_status', 'billing.create');
+  const call = await col(COLLECTIONS.waiterCalls).findOne({ _id: req.params.callId, tenantId: actor.tenantId });
+  if (!call) throw ApiException.notFound('CALL_NOT_FOUND', 'Waiter call not found.');
+  const now = nowIso();
+  const patch: Record<string, any> = {
+    status: 'COMPLETED',
+    completedBy: actor.fullName,
+    completedByName: actor.fullName,
+    completedByRole: actor.role,
+    completedAt: now,
+  };
+  if (!call.acknowledgedBy) {
+    patch.acknowledgedBy = actor.fullName;
+    patch.acknowledgedByName = actor.fullName;
+    patch.acknowledgedByRole = actor.role;
+    patch.acknowledgedAt = now;
+  }
+  await col(COLLECTIONS.waiterCalls).updateOne({ _id: call._id }, { $set: patch });
+  const updated = toDto(await col(COLLECTIONS.waiterCalls).findOne({ _id: call._id }))!;
+  await recordAndBroadcast(actor.tenantId!, call.branchId, 'WaiterCall', String(call._id), 3, 'WaiterCallUpdated', 'orders', updated);
+  sendOk(res, updated, req);
 }));

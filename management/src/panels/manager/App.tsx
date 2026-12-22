@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  AlertTriangle,
   CheckCircle2,
   ClipboardList,
   Clock,
@@ -10,7 +9,6 @@ import {
   MessageSquareWarning,
   Package,
   ScrollText,
-  ShoppingCart,
   Users,
 } from 'lucide-react';
 import { AppShell, LoginView, useAuth, usePanelRoute, useRealtimeBranch, useToast } from '../../core/ui';
@@ -25,20 +23,14 @@ import type {
   IngredientDto,
   KitchenTicketDto,
   OrderDto,
-  PurchaseOrderDto,
-  RecipeDto,
   StaffMemberDto,
-  StockMovementDto,
-  SupplierDto,
 } from '../../core/contracts';
 import { DashboardPage } from './pages/DashboardPage';
 import { LiveOrdersPage } from './pages/LiveOrdersPage';
 import { TablesFloorPage } from './pages/TablesFloorPage';
 import { StaffShiftsPage } from './pages/StaffShiftsPage';
 import { KitchenStatusPage } from './pages/KitchenStatusPage';
-import { InventoryPage } from './pages/InventoryPage';
-import { StockRequestsPage } from './pages/StockRequestsPage';
-import { PurchaseRequestsPage } from './pages/PurchaseRequestsPage';
+import { InventoryPage as StockRegisterPage } from '../hotel-admin/pages/InventoryPage';
 import { ApprovalsPage } from './pages/ApprovalsPage';
 import { CustomerIssuesPage } from './pages/CustomerIssuesPage';
 import { ShiftReportsPage } from './pages/ShiftReportsPage';
@@ -51,8 +43,6 @@ const ROUTES = [
   'staff',
   'kitchen',
   'inventory',
-  'stock-requests',
-  'purchases',
   'approvals',
   'issues',
   'shifts',
@@ -67,10 +57,8 @@ const NAV: { id: ManagerRoute; label: string; icon: React.ReactNode }[] = [
   { id: 'tables', label: 'Tables & Areas', icon: <Grid size={16} /> },
   { id: 'staff', label: 'Staff & Shifts', icon: <Users size={16} /> },
   { id: 'kitchen', label: 'Kitchen Status', icon: <Flame size={16} /> },
-  { id: 'inventory', label: 'Inventory', icon: <Package size={16} /> },
-  { id: 'stock-requests', label: 'Stock Adjustments', icon: <AlertTriangle size={16} /> },
-  { id: 'purchases', label: 'Purchase Requests', icon: <ShoppingCart size={16} /> },
-  { id: 'approvals', label: 'Discounts & Approvals', icon: <CheckCircle2 size={16} /> },
+  { id: 'inventory', label: 'Stock Register', icon: <Package size={16} /> },
+  { id: 'approvals', label: 'Order Approvals', icon: <CheckCircle2 size={16} /> },
   { id: 'issues', label: 'Customer Issues', icon: <MessageSquareWarning size={16} /> },
   { id: 'shifts', label: 'Shift Reports', icon: <Clock size={16} /> },
   { id: 'activity', label: 'Activity Log', icon: <ScrollText size={16} /> },
@@ -89,10 +77,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const [staff, setStaff] = useState<StaffMemberDto[]>([]);
   const [tickets, setTickets] = useState<KitchenTicketDto[]>([]);
   const [ingredients, setIngredients] = useState<IngredientDto[]>([]);
-  const [stockMovements, setStockMovements] = useState<StockMovementDto[]>([]);
-  const [recipes, setRecipes] = useState<RecipeDto[]>([]);
-  const [suppliers, setSuppliers] = useState<SupplierDto[]>([]);
-  const [pos, setPos] = useState<PurchaseOrderDto[]>([]);
   const [approvals, setApprovals] = useState<ApprovalRequestDto[]>([]);
   const [feedbacks, setFeedbacks] = useState<FeedbackDto[]>([]);
   const [shifts, setShifts] = useState<CashShiftDto[]>([]);
@@ -112,14 +96,10 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       api.get<StaffMemberDto[]>(`/api/v1/staff?branchId=${activeBranchId}`),
       api.get<KitchenTicketDto[]>(`/api/v1/kitchen/tickets?branchId=${activeBranchId}`),
       api.get<IngredientDto[]>(`/api/v1/inventory/summary?branchId=${activeBranchId}`),
-      api.get<SupplierDto[]>('/api/v1/suppliers'),
-      api.get<PurchaseOrderDto[]>(`/api/v1/purchases?branchId=${activeBranchId}`),
       api.get<ApprovalRequestDto[]>(`/api/v1/approvals?branchId=${activeBranchId}`),
       api.get<FeedbackDto[]>(`/api/v1/feedback?branchId=${activeBranchId}`),
       api.get<CashShiftDto[]>(`/api/v1/cash-shifts?branchId=${activeBranchId}`),
       api.get<AuditLogDto[]>(`/api/v1/business/audit-logs?branchId=${activeBranchId}`),
-      api.get<StockMovementDto[]>(`/api/v1/inventory/movements?branchId=${activeBranchId}`),
-      api.get<RecipeDto[]>('/api/v1/inventory/recipes'),
       api.get<ExpenseDto[]>(`/api/v1/expenses?branchId=${activeBranchId}`),
       api.get<FloorSectionDto[]>(`/api/v1/tables/sections?branchId=${activeBranchId}`),
       api.get<OrderDto[]>(`/api/v1/orders?branchId=${activeBranchId}`),
@@ -141,17 +121,13 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     pick<StaffMemberDto[]>(3, setStaff);
     pick<KitchenTicketDto[]>(4, setTickets);
     pick<IngredientDto[]>(5, setIngredients);
-    pick<SupplierDto[]>(6, setSuppliers);
-    pick<PurchaseOrderDto[]>(7, setPos);
-    pick<ApprovalRequestDto[]>(8, setApprovals);
-    pick<FeedbackDto[]>(9, setFeedbacks);
-    pick<CashShiftDto[]>(10, setShifts);
-    pick<AuditLogDto[]>(11, setAudits);
-    pick<StockMovementDto[]>(12, setStockMovements);
-    pick<RecipeDto[]>(13, setRecipes);
-    pick<ExpenseDto[]>(14, setExpenses);
-    pick<FloorSectionDto[]>(15, setSections);
-    pick<OrderDto[]>(16, setAllOrders);
+    pick<ApprovalRequestDto[]>(6, setApprovals);
+    pick<FeedbackDto[]>(7, setFeedbacks);
+    pick<CashShiftDto[]>(8, setShifts);
+    pick<AuditLogDto[]>(9, setAudits);
+    pick<ExpenseDto[]>(10, setExpenses);
+    pick<FloorSectionDto[]>(11, setSections);
+    pick<OrderDto[]>(12, setAllOrders);
 
     if (errors.length > 0) {
       setLoadError(`${errors.length} endpoint(s) failed (${errors[0]})`);
@@ -193,6 +169,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       activeSection={section}
       onSelectSection={(id) => setSection(id as ManagerRoute)}
       wsConnected={connected}
+      showBranchSelector={false}
       topbarExtra={panelSwitcher}
     >
       {loadError && (
@@ -244,25 +221,11 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       {section === 'staff' && <StaffShiftsPage api={api} staff={staff} onReload={loadData} pushToast={pushToast} />}
       {section === 'kitchen' && <KitchenStatusPage api={api} tickets={tickets} onReload={loadData} pushToast={pushToast} />}
       {section === 'inventory' && (
-        <InventoryPage ingredients={ingredients} movements={stockMovements} recipes={recipes} />
-      )}
-      {section === 'stock-requests' && (
-        <StockRequestsPage
+        <StockRegisterPage
           api={api}
           activeBranchId={activeBranchId}
           ingredients={ingredients}
-          movements={stockMovements}
-          onReload={loadData}
-          pushToast={pushToast}
-        />
-      )}
-      {section === 'purchases' && (
-        <PurchaseRequestsPage
-          api={api}
-          activeBranchId={activeBranchId}
-          suppliers={suppliers}
-          ingredients={ingredients}
-          pos={pos}
+          canDelete={false}
           onReload={loadData}
           pushToast={pushToast}
         />

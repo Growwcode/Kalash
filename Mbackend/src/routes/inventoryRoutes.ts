@@ -341,6 +341,235 @@ inventoryRouter.get(
   })
 );
 
+inventoryRouter.get(
+  '/inventory/purchase-summary',
+  asyncHandler(async (req, res) => {
+    const actor = await requireAnyTenantPermission(req, 'inventory.read', 'inventory.manage', 'purchases.request');
+    const branchId = resolveBranchId(actor, req.query.branchId ? String(req.query.branchId) : null);
+    const period = String(req.query.period ?? 'MONTH').toUpperCase();
+    const now = new Date();
+    let sinceIso: string | null = null;
+    if (period === 'WEEK') {
+      sinceIso = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    } else if (period === 'MONTH') {
+      sinceIso = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+    } else if (period === 'YEAR') {
+      sinceIso = new Date(now.getFullYear(), 0, 1).toISOString();
+    }
+
+    const filter: Record<string, any> = {
+      tenantId: actor.tenantId,
+      branchId,
+      movementType: { $in: ['RECEIPT', 'PURCHASE', 'OPENING_STOCK'] },
+    };
+    const docs = await col(COLLECTIONS.stockMovements).find(filter).sort({ purchasedAt: -1, createdAt: -1 }).toArray();
+    const scoped = sinceIso
+      ? docs.filter((d) => String(d.purchasedAt || d.createdAt || '') >= sinceIso!)
+      : docs;
+
+    const itemMap = new Map<
+      string,
+      {
+        ingredientId: string;
+        name: string;
+        unit: string;
+        totalQuantity: number;
+        totalCostMinor: number;
+        entryCount: number;
+        lastPurchasedAt: string;
+        lastSupplierName: string;
+      }
+    >();
+
+    let totalSpendMinor = 0;
+    const entries = scoped.map((d) => {
+      const qty = Math.max(0, Number(d.deltaQuantity ?? d.quantity ?? 0));
+      const totalCostMinor = Math.max(0, Number(d.totalCostMinor ?? 0));
+      const unitCostMinor = Number(d.unitCostMinor ?? (qty > 0 ? Math.round(totalCostMinor / qty) : 0));
+      const dateStr = String(d.purchasedAt || d.createdAt);
+      const name = String(d.ingredientName || 'Item');
+      const unit = String(d.unit || 'kg');
+      const key = `${name.trim().toLowerCase()}__${unit.trim().toLowerCase()}`;
+
+      totalSpendMinor += totalCostMinor;
+      const cur = itemMap.get(key) ?? {
+        ingredientId: String(d.ingredientId || ''),
+        name,
+        unit,
+        totalQuantity: 0,
+        totalCostMinor: 0,
+        entryCount: 0,
+        lastPurchasedAt: dateStr,
+        lastSupplierName: '',
+      };
+      cur.totalQuantity += qty;
+      cur.totalCostMinor += totalCostMinor;
+      cur.entryCount += 1;
+      if (dateStr >= cur.lastPurchasedAt) {
+        cur.lastPurchasedAt = dateStr;
+        if (d.supplierName) cur.lastSupplierName = String(d.supplierName);
+      }
+      itemMap.set(key, cur);
+
+      return {
+        id: String(d._id),
+        ingredientId: String(d.ingredientId || ''),
+        itemName: name,
+        quantity: qty,
+        unit,
+        unitCostMinor,
+        totalCostMinor,
+        supplierName: String(d.supplierName || ''),
+        notes: String(d.reason || d.notes || ''),
+        purchasedAt: dateStr,
+        recordedBy: String(d.recordedBy || ''),
+      };
+    });
+
+    const items = Array.from(itemMap.values()).sort((a, b) => b.totalCostMinor - a.totalCostMinor || b.totalQuantity - a.totalQuantity);
+    sendOk(res, { period, totalSpendMinor, entryCount: entries.length, totalItems: items.length, items, entries }, req);
+  })
+);
+
+inventoryRouter.post(
+  '/inventory/stock-entries',
+  asyncHandler(async (req, res) => {
+    const actor = await requireAnyTenantPermission(req, 'inventory.manage', 'purchases.request', 'inventory.adjust_limited');
+    const branchId = resolveBranchId(actor, req.body?.branchId ? String(req.body.branchId) : (req.query.branchId ? String(req.query.branchId) : null));
+    const itemName = String(req.body?.itemName ?? '').trim();
+    const quantity = Number(req.body?.quantity ?? 0);
+    const unit = String(req.body?.unit ?? 'kg').trim() || 'kg';
+    const totalCostMinor = Math.max(0, Math.round(Number(req.body?.totalCostMinor ?? 0)));
+    const supplierName = String(req.body?.supplierName ?? '').trim();
+    const notes = String(req.body?.notes ?? '').trim();
+    const purchasedAt = req.body?.purchasedAt ? new Date(String(req.body.purchasedAt)).toISOString() : nowIso();
+    const addToExpense = req.body?.addToExpense !== false;
+
+    if (!itemName) throw ApiException.badRequest('NAME_REQUIRED', 'Item name is required.');
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw ApiException.badRequest('INVALID_QTY', 'Quantity must be greater than 0.');
+    }
+
+    const unitCostMinor =
+      req.body?.unitCostMinor !== undefined
+        ? Math.max(0, Math.round(Number(req.body.unitCostMinor)))
+        : Math.round(totalCostMinor / quantity);
+    const now = nowIso();
+
+    let ing = req.body?.ingredientId
+      ? await col(COLLECTIONS.ingredients).findOne({ _id: String(req.body.ingredientId), tenantId: actor.tenantId })
+      : null;
+    if (!ing) {
+      const allIngs = await col(COLLECTIONS.ingredients).find({ tenantId: actor.tenantId, branchId }).toArray();
+      ing = allIngs.find((x) => String(x.name || '').trim().toLowerCase() === itemName.toLowerCase()) ?? null;
+    }
+
+    if (ing) {
+      await col(COLLECTIONS.ingredients).updateOne(
+        { _id: ing._id },
+        {
+          $set: {
+            unit,
+            unitCostMinor: unitCostMinor > 0 ? unitCostMinor : Number(ing.unitCostMinor ?? 0),
+            currentStock: Number(ing.currentStock ?? 0) + quantity,
+            updatedAt: now,
+          },
+        }
+      );
+    } else {
+      ing = {
+        _id: newId(),
+        tenantId: actor.tenantId,
+        branchId,
+        sku: `STK-${Date.now().toString().slice(-5)}`,
+        name: itemName,
+        category: 'STOCK',
+        unit,
+        currentStock: quantity,
+        reorderLevel: 0,
+        unitCostMinor,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await col(COLLECTIONS.ingredients).insertOne(ing);
+    }
+
+    const entryId = newId();
+    let expenseId: string | null = null;
+    if (addToExpense && totalCostMinor > 0) {
+      expenseId = newId();
+      await col(COLLECTIONS.expenses).insertOne({
+        _id: expenseId,
+        tenantId: actor.tenantId,
+        branchId,
+        category: 'SUPPLIES',
+        description: `Stock Purchase: ${quantity} ${unit} ${ing.name}${supplierName ? ` (${supplierName})` : ''}`,
+        amountMinor: totalCostMinor,
+        currency: 'INR',
+        referenceId: entryId,
+        incurredAt: purchasedAt,
+        recordedBy: actor.fullName,
+        createdAt: now,
+      });
+    }
+
+    const movement = {
+      _id: entryId,
+      tenantId: actor.tenantId,
+      branchId,
+      ingredientId: String(ing._id),
+      ingredientName: ing.name,
+      movementType: 'PURCHASE',
+      deltaQuantity: quantity,
+      quantity,
+      unit,
+      unitCostMinor,
+      totalCostMinor,
+      supplierName,
+      expenseId,
+      reason: notes || `Stock purchased${supplierName ? ` from ${supplierName}` : ''}`,
+      notes,
+      purchasedAt,
+      recordedBy: actor.fullName,
+      createdAt: now,
+    };
+    await col(COLLECTIONS.stockMovements).insertOne(movement);
+    await recordAudit(
+      actor,
+      actor.tenantId,
+      branchId,
+      'STOCK_ENTRY_ADDED',
+      'StockMovement',
+      entryId,
+      `${quantity} ${unit} ${ing.name} · ₹${(totalCostMinor / 100).toFixed(2)}`
+    );
+    sendOk(res, toDto(movement), req);
+  })
+);
+
+inventoryRouter.delete(
+  '/inventory/stock-entries/:entryId',
+  asyncHandler(async (req, res) => {
+    const actor = await requireTenantPermission(req, 'inventory.manage');
+    const entry = await col(COLLECTIONS.stockMovements).findOne({
+      _id: req.params.entryId,
+      tenantId: actor.tenantId,
+    });
+    if (!entry) throw ApiException.notFound('ENTRY_NOT_FOUND', 'Stock entry not found.');
+    if (entry.expenseId) {
+      await col(COLLECTIONS.expenses).deleteOne({ _id: entry.expenseId, tenantId: actor.tenantId });
+    }
+    const ing = await col(COLLECTIONS.ingredients).findOne({ _id: entry.ingredientId, tenantId: actor.tenantId });
+    if (ing) {
+      const nextStock = Math.max(0, Number(ing.currentStock ?? 0) - Number(entry.deltaQuantity ?? 0));
+      await col(COLLECTIONS.ingredients).updateOne({ _id: ing._id }, { $set: { currentStock: nextStock, updatedAt: nowIso() } });
+    }
+    await col(COLLECTIONS.stockMovements).deleteOne({ _id: entry._id });
+    await recordAudit(actor, actor.tenantId, entry.branchId, 'STOCK_ENTRY_DELETED', 'StockMovement', String(entry._id), entry.ingredientName);
+    sendOk(res, { deleted: true, id: req.params.entryId }, req);
+  })
+);
+
 inventoryRouter.post(
   '/purchases/requests',
   asyncHandler(async (req, res) => {

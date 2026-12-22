@@ -264,8 +264,8 @@ export function CustomersCrmPage({
   return (
     <>
       <PageHeader
-        title="Guests, Offers & Feedback"
-        subtitle="Manage repeat diners, promo coupons & Happy Hours, launch opted-in guest campaigns, and resolve feedback."
+        title="Guests & Offers"
+        subtitle="Customer profiles, coupons, campaigns, and feedback"
         actions={
           <>
             <button

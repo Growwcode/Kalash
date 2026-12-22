@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react';
-import { BellRing, Check, Eye, Search, Trash2 } from 'lucide-react';
+import { BellRing, Check, Eye, Receipt, Search, Trash2 } from 'lucide-react';
 import { ConfirmModal, EmptyState, Modal, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
 import { formatMoneyMinor } from '../../../core/permissions';
-import { OrderPipeline3DScene } from '../components/Live3DScenes';
 import type { OrderDto, WaiterCallDto } from '../../../core/contracts';
 
 export function OrdersFeedPage({
@@ -28,7 +27,17 @@ export function OrdersFeedPage({
   const [discardReason, setDiscardReason] = useState('Cancelled by Owner');
   const [discarding, setDiscarding] = useState(false);
 
-  const openCalls = useMemo(() => waiterCalls.filter((c) => c.status === 'OPEN'), [waiterCalls]);
+  const openCalls = useMemo(
+    () => waiterCalls.filter((c) => c.status === 'OPEN' && c.reason !== 'BILL_REQUEST'),
+    [waiterCalls]
+  );
+  const billRequestRecords = useMemo(
+    () =>
+      waiterCalls
+        .filter((c) => c.reason === 'BILL_REQUEST')
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
+    [waiterCalls]
+  );
 
   const sorted = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -75,39 +84,8 @@ export function OrdersFeedPage({
   return (
     <>
       <PageHeader
-        title="Live Order Feed & Waiter Calls"
-        subtitle="Review incoming guest/table orders, send pending orders to kitchen, inspect items, or acknowledge table calls."
-      />
-
-      <OrderPipeline3DScene
-        orders={orders}
-        waiterCalls={waiterCalls}
-        busyId={busyId}
-        onInspectOrder={(o) => setDetailOrder(o)}
-        onConfirmOrder={async (o) => {
-          setBusyId(o.id);
-          try {
-            await api.post(`/api/v1/orders/${o.id}/accept-to-kitchen`);
-            pushToast(`Order ${o.orderNumber} sent to kitchen`, 'success');
-            await onReload();
-          } catch (err) {
-            pushToast(err instanceof Error ? err.message : 'Unable to confirm order', 'error');
-          } finally {
-            setBusyId(null);
-          }
-        }}
-        onAckCall={async (call) => {
-          setBusyId(call.id);
-          try {
-            await api.post(`/api/v1/waiter/calls/${call.id}/ack`);
-            pushToast(`Acknowledged Table ${call.tableNumber}`, 'success');
-            await onReload();
-          } catch (err) {
-            pushToast(err instanceof Error ? err.message : 'Unable to acknowledge call', 'error');
-          } finally {
-            setBusyId(null);
-          }
-        }}
+        title="Orders"
+        subtitle="Live orders and table waiter calls"
       />
 
       {openCalls.length > 0 && (
@@ -163,6 +141,77 @@ export function OrdersFeedPage({
         <StatCard label="Active Orders" value={activeCount} tone="info" onClick={() => setStatusFilter('ACTIVE')} />
         <StatCard label="Open Table Calls" value={openCalls.length} tone={openCalls.length > 0 ? 'danger' : 'success'} />
       </div>
+
+      {billRequestRecords.length > 0 && (
+        <div className="k-card" style={{ marginBottom: 16 }}>
+          <div className="k-between" style={{ marginBottom: 10 }}>
+            <div className="k-row" style={{ gap: 8 }}>
+              <Receipt size={16} color="var(--primary)" />
+              <h3 className="k-card-title" style={{ margin: 0 }}>
+                Customer Bill Requests ({billRequestRecords.length})
+              </h3>
+            </div>
+            <span className="k-muted" style={{ fontSize: 12 }}>
+              {billRequestRecords.filter((r) => r.status !== 'COMPLETED').length} active
+            </span>
+          </div>
+          <div className="k-table-wrap">
+            <table className="k-table">
+              <thead>
+                <tr>
+                  <th>Table</th>
+                  <th>Order #</th>
+                  <th>Amount</th>
+                  <th>Requested At</th>
+                  <th>Status</th>
+                  <th>Accepted By</th>
+                  <th>Delivered By</th>
+                </tr>
+              </thead>
+              <tbody>
+                {billRequestRecords.slice(0, 15).map((req) => (
+                  <tr key={req.id}>
+                    <td><strong>{req.seatLabel || `Table ${req.tableNumber}`}</strong></td>
+                    <td className="k-mono">{req.orderNumber || '-'}</td>
+                    <td>{req.totalMinor != null ? formatMoneyMinor(req.totalMinor) : '-'}</td>
+                    <td className="k-muted">{new Date(req.createdAt).toLocaleString()}</td>
+                    <td>
+                      <StatusBadge
+                        status={req.status === 'COMPLETED' ? 'PAID' : req.status === 'ACKNOWLEDGED' ? 'ACTIVE' : 'PENDING'}
+                        label={req.status === 'COMPLETED' ? 'DELIVERED' : req.status === 'ACKNOWLEDGED' ? 'ACCEPTED' : 'REQUESTED'}
+                      />
+                    </td>
+                    <td>
+                      {req.acknowledgedBy || req.acknowledgedByName ? (
+                        <>
+                          <strong>{req.acknowledgedBy || req.acknowledgedByName}</strong>
+                          {req.acknowledgedByRole ? (
+                            <div className="k-muted" style={{ fontSize: 11 }}>{req.acknowledgedByRole.replace(/_/g, ' ')}</div>
+                          ) : null}
+                        </>
+                      ) : (
+                        <span className="k-muted">-</span>
+                      )}
+                    </td>
+                    <td>
+                      {req.completedBy || req.completedByName ? (
+                        <>
+                          <strong>{req.completedBy || req.completedByName}</strong>
+                          {req.completedAt ? (
+                            <div className="k-muted" style={{ fontSize: 11 }}>{new Date(req.completedAt).toLocaleTimeString()}</div>
+                          ) : null}
+                        </>
+                      ) : (
+                        <span className="k-muted">-</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       <div className="k-card" style={{ marginBottom: 14 }}>
         <div className="k-row" style={{ gap: 8 }}>

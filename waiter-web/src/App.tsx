@@ -124,12 +124,17 @@ export default function App() {
     branchId: activeBranchId || null,
     topics: ['orders', 'kitchen'],
     onEvent: (msg) => {
-      if (msg.eventType === 'WaiterCalled') {
+      if (msg.eventType === 'WaiterCalled' || msg.eventType === 'WaiterCallCreated') {
         const seat = String(msg.payload.seatLabel ?? (msg.payload.tableNumber ? `Table ${msg.payload.tableNumber}` : 'A table'));
         const text = `${seat} is calling you`;
         setNotifications((prev) => [{ id: msg.eventId, text, time: msg.occurredAt, kind: 'call' }, ...prev.slice(0, 20)]);
         pushToast(text, 'info');
         setSection('notifications');
+      } else if (msg.eventType === 'BillRequested') {
+        const seat = String(msg.payload.seatLabel ?? (msg.payload.tableNumber ? `Table ${msg.payload.tableNumber}` : 'A table'));
+        const text = `${seat} requested the bill`;
+        setNotifications((prev) => [{ id: msg.eventId, text, time: msg.occurredAt, kind: 'call' }, ...prev.slice(0, 20)]);
+        pushToast(text, 'info');
       } else if (msg.eventType === 'OrderCreated' && String(msg.payload.status ?? '') === 'PENDING_WAITER') {
         const table = msg.payload.tableNumber ? ` · Table ${String(msg.payload.tableNumber)}` : '';
         const text = `New customer order ${String(msg.payload.orderNumber ?? '')}${table} — confirm to send kitchen`;
@@ -224,9 +229,10 @@ export default function App() {
   };
 
   const myTables = tables.filter((t) => !t.assignedWaiterId || t.assignedWaiterId === user.id || user.activeRole !== 'WAITER');
-  const pendingBillsCount = orders.filter((o) => !['PAID', 'CANCELLED', 'DRAFT', 'HOLD'].includes(o.status)).length;
+  const openBillRequestsCount = waiterCalls.filter((c) => c.reason === 'BILL_REQUEST' && c.status !== 'COMPLETED' && c.status !== 'CLOSED').length;
   const pendingCustomerOrders = orders.filter((o) => o.status === 'PENDING_WAITER');
-  const alertCount = waiterCalls.length + pendingCustomerOrders.length;
+  const openWaiterCallsCount = waiterCalls.filter((c) => c.status !== 'COMPLETED' && c.status !== 'CLOSED').length;
+  const alertCount = openWaiterCallsCount + pendingCustomerOrders.length;
 
   const q = searchQuery.trim().toLowerCase();
   const filterTable = (t: DiningTableDto) =>
@@ -288,7 +294,7 @@ export default function App() {
         ...n,
         badge:
           n.id === 'bill-req'
-            ? pendingBillsCount || undefined
+            ? openBillRequestsCount || undefined
             : n.id === 'active'
               ? pendingCustomerOrders.length || undefined
               : n.id === 'profile'
@@ -361,7 +367,7 @@ export default function App() {
         <KitchenStatusPage api={api} orders={filteredOrders} tables={tables} onAddItems={handleAddItems} onReload={loadData} pushToast={pushToast} />
       )}
       {section === 'bill-req' && (
-        <BillRequestPage api={api} orders={filteredOrders} tables={tables} onAddItems={handleAddItems} onReload={loadData} pushToast={pushToast} />
+        <BillRequestPage api={api} waiterCalls={filteredCalls} orders={orders} onReload={loadData} pushToast={pushToast} />
       )}
       {section === 'notifications' && (
         <NotificationsPage

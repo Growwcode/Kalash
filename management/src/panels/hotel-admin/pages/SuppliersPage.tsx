@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Check, Edit3, PackageCheck, Plus, Search, Trash2, Truck, X } from 'lucide-react';
 import { ConfirmModal, EmptyState, Modal, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
-import { SupplyChainDock3DScene } from '../components/Enterprise3DScenes';
 import type { KalasApiClient } from '../../../core/api';
 import { formatMoneyMinor } from '../../../core/permissions';
 import type { IngredientDto, PurchaseOrderDto, SupplierDto } from '../../../core/contracts';
@@ -220,15 +219,15 @@ export function SuppliersPage({
   return (
     <>
       <PageHeader
-        title="Suppliers & Purchase Orders"
-        subtitle="Create purchase orders, approve manager stock requests, and receive deliveries directly into stock and accounting."
+        title="Suppliers & PO"
+        subtitle="Vendors, purchase orders, and deliveries"
         actions={
           <>
             <button type="button" className="k-btn" onClick={openNewSupplierModal}>
-              <Truck size={15} /> + Add Supplier
+              <Truck size={15} /> Add Supplier
             </button>
             <button type="button" className="k-btn k-btn-primary" onClick={openNewPoModal}>
-              <Plus size={15} /> New Purchase Order
+              <Plus size={15} /> New PO
             </button>
           </>
         }
@@ -240,14 +239,6 @@ export function SuppliersPage({
         <StatCard label="Received PO Spend" value={formatMoneyMinor(receivedSpendMinor)} tone="success" hint="Synced to Inventory & Expenses" onClick={() => setStatusFilter('RECEIVED')} />
         <StatCard label="Suppliers" value={suppliers.length} hint="Approved vendor directory" />
       </div>
-
-      <SupplyChainDock3DScene
-        pos={pos}
-        suppliers={suppliers}
-        busyId={busyId}
-        onApprovePo={(po) => void handleApprovePo(po)}
-        onReceivePo={(po) => void handleReceivePo(po)}
-      />
 
       <div className="k-card" style={{ marginBottom: 14 }}>
         <div style={{ position: 'relative', maxWidth: 340 }}>
@@ -281,7 +272,7 @@ export function SuppliersPage({
           </div>
 
           {filteredPos.length === 0 ? (
-            <EmptyState title="No purchase orders" description="Create a new PO or approve branch manager requests." />
+            <EmptyState title="No purchase orders" description="Create a new PO or approve manager requests." />
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {filteredPos.map((po) => (

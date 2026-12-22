@@ -229,19 +229,6 @@ export function WaiterOrdersBoard({
                             <ArrowRightLeft size={12} /> Transfer
                           </button>
                         )}
-                        {!['BILL_REQUESTED', 'BILLED', 'PAID', 'CANCELLED', 'DRAFT'].includes(o.status) && (
-                          <button
-                            type="button"
-                            className="k-btn k-btn-sm k-btn-primary"
-                            onClick={async () => {
-                              await api.post(`/api/v1/orders/${o.id}/bill-requests`);
-                              pushToast('Bill requested from Cashier', 'success');
-                              await onReload();
-                            }}
-                          >
-                            Bill
-                          </button>
-                        )}
                         {!['PAID', 'CANCELLED'].includes(o.status) && (
                           <button
                             type="button"

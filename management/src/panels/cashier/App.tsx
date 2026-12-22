@@ -50,6 +50,7 @@ import type {
   PosCheckoutResultDto,
   StaffMemberDto,
   SyncStatusDto,
+  WaiterCallDto,
 } from '../../core/contracts';
 import {
   PrintReceiptModal,
@@ -156,7 +157,7 @@ function loadActivePosContext(branchId: string): ActivePosContext | null {
 }
 
 export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode } = {}) {
-  const { api, user, loading, branches, activeBranchId, setActiveBranchId, accessToken, logout } = useAuth();
+  const { api, user, loading, branches, activeBranchId, accessToken, logout } = useAuth();
   const { pushToast } = useToast();
   const offline = useOfflineQueue('kalas:cashier:outbox', api);
 
@@ -281,6 +282,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const [payments, setPayments] = useState<PaymentDto[]>([]);
   const [shifts, setShifts] = useState<CashShiftDto[]>([]);
   const [tickets, setTickets] = useState<KitchenTicketDto[]>([]);
+  const [waiterCalls, setWaiterCalls] = useState<WaiterCallDto[]>([]);
   const [kotLoadError, setKotLoadError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatusDto | null>(null);
   const [staffList, setStaffList] = useState<StaffMemberDto[]>([]);
@@ -360,7 +362,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     }
     liveFetchInFlightRef.current = true;
     try {
-      const [tbls, ords, invs, pays, shs, sync, kts] = await Promise.all([
+      const [tbls, ords, invs, pays, shs, sync, kts, calls] = await Promise.all([
         api.get<DiningTableDto[]>(`/api/v1/tables?branchId=${activeBranchId}`),
         api.get<OrderDto[]>(`/api/v1/orders?branchId=${activeBranchId}`),
         api.get<InvoiceDto[]>(`/api/v1/bills?branchId=${activeBranchId}`),
@@ -376,6 +378,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
             setKotLoadError(err instanceof Error ? err.message : 'Unable to load kitchen tickets');
             return [] as KitchenTicketDto[];
           }),
+        api.get<WaiterCallDto[]>(`/api/v1/waiter/calls?branchId=${activeBranchId}`).catch(() => [] as WaiterCallDto[]),
       ]);
       setTables(tbls);
       setOrders(ords);
@@ -384,6 +387,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       setShifts(shs);
       setSyncStatus(sync);
       setTickets(kts);
+      setWaiterCalls(calls);
 
       const curEditing = editingOrderRef.current;
       const pendingRestoreId = pendingRestoreOrderIdRef.current;
@@ -511,7 +515,13 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     accessToken,
     branchId: activeBranchId || null,
     topics: ['orders', 'kitchen'],
-    onEvent: () => scheduleLiveRefresh(300),
+    onEvent: (msg) => {
+      if (msg.eventType === 'BillRequested') {
+        const seat = String(msg.payload?.seatLabel ?? (msg.payload?.tableNumber ? `Table ${msg.payload.tableNumber}` : 'A table'));
+        pushToast(`Bill requested by ${seat}`, 'info');
+      }
+      scheduleLiveRefresh(300);
+    },
   });
 
   const derivedWaiters = useMemo(() => {
@@ -1250,14 +1260,17 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
 
   const holdOrders = orders.filter((o) => o.status === 'HOLD' || o.status === 'DRAFT');
   const activeOrdersList = orders.filter((o) => !['PAID', 'CANCELLED'].includes(o.status));
+  const openBillReqCount = waiterCalls.filter(
+    (c) => c.reason === 'BILL_REQUEST' && c.status !== 'COMPLETED'
+  ).length;
 
-  const navItems: Array<{ id: PosScreenView; label: string; icon: React.ReactNode }> = [
+  const navItems: Array<{ id: PosScreenView; label: string; icon: React.ReactNode; badge?: number }> = [
     { id: 'tables', label: 'Table View', icon: <LayoutGrid size={18} /> },
     { id: 'billing', label: 'Order & Billing', icon: <ReceiptIndianRupee size={18} /> },
-    { id: 'active', label: 'Active & Hold Orders', icon: <ClipboardList size={18} /> },
+    { id: 'active', label: 'Active & Hold Orders', icon: <ClipboardList size={18} />, badge: openBillReqCount || undefined },
     { id: 'kots', label: 'Live Kitchen KOTs', icon: <Flame size={18} /> },
     { id: 'menu', label: 'Menu Management', icon: <BookOpen size={18} /> },
-    { id: 'reprints', label: 'Bills, Dues & Refunds', icon: <FileText size={18} /> },
+    { id: 'reprints', label: 'Bills & Dues', icon: <FileText size={18} /> },
     { id: 'day-summary', label: 'Day Summary (Z-Report)', icon: <BarChart3 size={18} /> },
     { id: 'drawer', label: 'Cash Drawer', icon: <Banknote size={18} /> },
     { id: 'shift', label: 'Shift Open / Close', icon: <Clock size={18} /> },
@@ -1330,23 +1343,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
           )}
         </div>
 
-        {showFullNav && branches.length > 1 && (
-          <div style={{ padding: '8px 10px', borderBottom: '1px solid #e5e7eb' }}>
-            <select
-              className="k-select"
-              style={{ fontSize: 12.5, padding: '5px 8px' }}
-              value={activeBranchId}
-              onChange={(e) => setActiveBranchId(e.target.value)}
-            >
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.code})
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
         <nav className="pp-sidebar-nav">
           {navItems.map((item) => (
             <button
@@ -1363,7 +1359,10 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
               }}
             >
               {item.icon}
-              {showFullNav && <span>{item.label}</span>}
+              {showFullNav && <span style={{ flex: 1, textAlign: 'left' }}>{item.label}</span>}
+              {showFullNav && item.badge ? (
+                <span className="k-badge k-badge-warning" style={{ fontSize: 10.5, padding: '1px 6px' }}>{item.badge}</span>
+              ) : null}
             </button>
           ))}
         </nav>
@@ -1750,6 +1749,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
           activeOrdersList={activeOrdersList}
           invoices={invoices}
           tables={tables}
+          waiterCalls={waiterCalls}
           onOpenOrder={(o) => loadOrderIntoBilling(o)}
           onOpenSplitPayment={(inv) => {
             setSelectedInvoice(inv);

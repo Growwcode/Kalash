@@ -58,8 +58,8 @@ export function ApprovalsPage({
   return (
     <>
       <PageHeader
-        title="Discounts, Voids & Refund Approvals"
-        subtitle="Review cashier/waiter escalation requests. High-value approvals above manager thresholds escalate to Owner."
+        title="Order Cancellation Approvals"
+        subtitle="Review waiter cancellation requests. Approving cancels the order, its kitchen tickets, and frees the table."
       />
 
       <div className="k-grid k-grid-3" style={{ marginBottom: 16 }}>
@@ -95,7 +95,7 @@ export function ApprovalsPage({
         </div>
 
         {filtered.length === 0 ? (
-          <EmptyState title="No approval requests" description="Escalated discount, void order, and refund requests appear here." />
+          <EmptyState title="No approval requests" description="Order cancellation requests from waiters appear here." />
         ) : (
           <div className="k-table-wrap">
             <table className="k-table">
