@@ -83,7 +83,7 @@ export function DashboardPage({
     <>
       <PageHeader
         title="Operations Dashboard"
-        subtitle="Branch floor occupancy, service queue, kitchen SLAs, staff on duty, stock alerts, and approvals."
+        subtitle="Floor occupancy, kitchen workload, staff on duty, and order approvals."
         actions={
           <button type="button" className="k-btn" onClick={() => void onReload()}>
             <RefreshCw size={15} /> Refresh
@@ -102,7 +102,7 @@ export function DashboardPage({
         <StatCard
           label="Tables Occupied"
           value={`${Number(dashboard?.occupiedTables ?? 0)} / ${Number(dashboard?.totalTables ?? 0)}`}
-          hint="Live branch floor status"
+          hint="Live floor status"
         />
         <StatCard
           label="Kitchen Backlog"
@@ -121,7 +121,7 @@ export function DashboardPage({
       {/* Row 2: Shift & Financial Snapshot */}
       <div className="k-grid k-grid-4" style={{ marginBottom: 16 }}>
         <StatCard
-          label="Branch Net Sales"
+          label="Net Sales"
           value={formatMoneyMinor(Number(dashboard?.netSalesMinor ?? 0))}
           tone="success"
           hint={`GST ${formatMoneyMinor(Number(dashboard?.taxCollectedMinor ?? 0))}`}

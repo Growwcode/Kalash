@@ -65,7 +65,6 @@ export function FinancePage({
   const collectedPaymentsMinor = Number(finance?.collectedPaymentsMinor ?? 0);
   const refundsMinor = Number(finance?.refundsMinor ?? 0);
   const recordedExpensesMinor = Number(finance?.recordedExpensesMinor ?? 0);
-  const receivedPoSpendMinor = Number(finance?.receivedPoSpendMinor ?? 0);
   const operatingSurplusMinor = Number(
     finance?.operatingSurplusMinor ?? netSalesMinor - refundsMinor - recordedExpensesMinor
   );
@@ -256,7 +255,7 @@ export function FinancePage({
             <StatCard
               label="Recorded Expenses"
               value={formatMoneyMinor(recordedExpensesMinor, currency)}
-              hint={`Includes ${formatMoneyMinor(receivedPoSpendMinor, currency)} PO Receipts`}
+              hint="Manual expenses & stock purchases"
               tone="danger"
             />
             <StatCard
@@ -409,7 +408,7 @@ export function FinancePage({
         <div className="k-between" style={{ marginBottom: 12 }}>
           <div>
             <h3 className="k-card-title" style={{ margin: 0 }}>Expenses Ledger ({filteredExpenses.length})</h3>
-            <div className="k-muted">Manual expenses and auto-linked Purchase Order goods receipts</div>
+            <div className="k-muted">Manual expenses and stock purchase entries</div>
           </div>
           <div className="k-row" style={{ gap: 8 }}>
             <select

@@ -50,9 +50,25 @@ function escapeHtml(raw: string | number | null | undefined): string {
     .replace(/'/g, '&#39;');
 }
 
-export function downloadEBill(inv: InvoiceDto, branchName: string): void {
+export interface ReceiptSettingsMeta {
+  businessName?: string;
+  legalName?: string;
+  gstin?: string;
+  receiptHeader?: string;
+  receiptFooter?: string;
+  defaultTaxRateBps?: number;
+  serviceChargeBps?: number;
+}
+
+export function downloadEBill(inv: InvoiceDto, branchName: string, receiptSettings?: ReceiptSettingsMeta | null): void {
+  const title = receiptSettings?.businessName || branchName;
+  const gstPct = ((receiptSettings?.defaultTaxRateBps ?? 0) / 100).toFixed(1).replace(/\.0$/, '');
+  const svcPct = ((receiptSettings?.serviceChargeBps ?? 0) / 100).toFixed(1).replace(/\.0$/, '');
   const lines = [
-    `${branchName.toUpperCase()} — ELECTRONIC BILL`,
+    `${title.toUpperCase()} — TAX INVOICE`,
+    ...(receiptSettings?.legalName ? [receiptSettings.legalName] : []),
+    ...(receiptSettings?.gstin ? [`GSTIN: ${receiptSettings.gstin}`] : []),
+    ...(receiptSettings?.receiptHeader ? [receiptSettings.receiptHeader] : []),
     `Bill No: ${inv.invoiceNumber}`,
     `Order No: ${inv.orderNumber} | ${formatOrderTypeLabel(inv.orderType, inv.tableNumber)}`,
     `Date: ${new Date(inv.issuedAt).toLocaleString()}`,
@@ -64,12 +80,15 @@ export function downloadEBill(inv: InvoiceDto, branchName: string): void {
     ),
     '----------------------------------------',
     `Subtotal: ${formatMoneyMinor(inv.subtotalMinor, inv.currency)}`,
-    `Discount: -${formatMoneyMinor(inv.discountMinor, inv.currency)}`,
-    `Service:  ${formatMoneyMinor(inv.serviceChargeMinor, inv.currency)}`,
-    `Tax/GST:  ${formatMoneyMinor(inv.taxMinor, inv.currency)}`,
+    ...(inv.discountMinor > 0 ? [`Discount: -${formatMoneyMinor(inv.discountMinor, inv.currency)}`] : []),
+    ...(inv.serviceChargeMinor > 0
+      ? [`Service${Number(svcPct) > 0 ? ` (${svcPct}%)` : ''}:  ${formatMoneyMinor(inv.serviceChargeMinor, inv.currency)}`]
+      : []),
+    `Tax/GST${Number(gstPct) > 0 ? ` (${gstPct}%)` : ''}:  ${formatMoneyMinor(inv.taxMinor, inv.currency)}`,
     `TOTAL:    ${formatMoneyMinor(inv.totalMinor, inv.currency)}`,
     `PAID:     ${formatMoneyMinor(inv.paidMinor, inv.currency)}`,
     `STATUS:   ${inv.status}`,
+    ...(receiptSettings?.receiptFooter ? ['----------------------------------------', receiptSettings.receiptFooter] : []),
   ];
   const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -80,7 +99,11 @@ export function downloadEBill(inv: InvoiceDto, branchName: string): void {
   URL.revokeObjectURL(url);
 }
 
-function buildPrintableReceiptHtml(target: PrintPreviewTarget, branchName: string): string {
+function buildPrintableReceiptHtml(
+  target: PrintPreviewTarget,
+  branchName: string,
+  receiptSettings?: ReceiptSettingsMeta | null
+): string {
   const styles = `
     * { box-sizing: border-box; }
     @page { margin: 6mm; }
@@ -143,10 +166,25 @@ function buildPrintableReceiptHtml(target: PrintPreviewTarget, branchName: strin
       })
       .join('');
 
+    const title = receiptSettings?.businessName || branchName;
+    const gstPct = inv.subtotalMinor > 0 && inv.taxMinor > 0
+      ? ((inv.taxMinor * 100) / Math.max(1, inv.subtotalMinor - inv.discountMinor)).toFixed(1).replace(/\.0$/, '')
+      : receiptSettings?.defaultTaxRateBps
+        ? (receiptSettings.defaultTaxRateBps / 100).toFixed(1).replace(/\.0$/, '')
+        : '';
+    const svcPct = inv.subtotalMinor > 0 && inv.serviceChargeMinor > 0
+      ? ((inv.serviceChargeMinor * 100) / Math.max(1, inv.subtotalMinor - inv.discountMinor)).toFixed(1).replace(/\.0$/, '')
+      : receiptSettings?.serviceChargeBps
+        ? (receiptSettings.serviceChargeBps / 100).toFixed(1).replace(/\.0$/, '')
+        : '';
+
     return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(inv.invoiceNumber)}</title><style>${styles}</style></head><body>
       <div class="paper">
         <div class="head">
-          <div class="brand">${escapeHtml(branchName)}</div>
+          <div class="brand">${escapeHtml(title)}</div>
+          ${receiptSettings?.legalName ? `<div style="font-size:10.5px;color:#4b5563">${escapeHtml(receiptSettings.legalName)}</div>` : ''}
+          ${receiptSettings?.gstin ? `<div style="font-size:10px;color:#4b5563">GSTIN: ${escapeHtml(receiptSettings.gstin)}</div>` : ''}
+          ${receiptSettings?.receiptHeader ? `<div style="font-size:10px;color:#6b7280">${escapeHtml(receiptSettings.receiptHeader)}</div>` : ''}
           <div class="doc">Tax Invoice</div>
           ${inv.reprintCount > 0 ? `<div class="reprint">DUPLICATE COPY · REPRINT #${inv.reprintCount}</div>` : ''}
         </div>
@@ -161,14 +199,14 @@ function buildPrintableReceiptHtml(target: PrintPreviewTarget, branchName: strin
         <div class="totals">
           <div class="trow"><span>Subtotal</span><span>${escapeHtml(formatMoneyMinor(inv.subtotalMinor, inv.currency))}</span></div>
           ${inv.discountMinor > 0 ? `<div class="trow"><span>Discount</span><span>-${escapeHtml(formatMoneyMinor(inv.discountMinor, inv.currency))}</span></div>` : ''}
-          ${inv.serviceChargeMinor > 0 ? `<div class="trow"><span>Service Charge</span><span>${escapeHtml(formatMoneyMinor(inv.serviceChargeMinor, inv.currency))}</span></div>` : ''}
-          <div class="trow"><span>Tax / GST</span><span>${escapeHtml(formatMoneyMinor(inv.taxMinor, inv.currency))}</span></div>
+          ${inv.serviceChargeMinor > 0 ? `<div class="trow"><span>Service Charge${svcPct ? ` (${svcPct}%)` : ''}</span><span>${escapeHtml(formatMoneyMinor(inv.serviceChargeMinor, inv.currency))}</span></div>` : ''}
+          <div class="trow"><span>GST / Tax${gstPct ? ` (${gstPct}%)` : ''}</span><span>${escapeHtml(formatMoneyMinor(inv.taxMinor, inv.currency))}</span></div>
           <div class="grand"><span>GRAND TOTAL</span><span>${escapeHtml(formatMoneyMinor(inv.totalMinor, inv.currency))}</span></div>
           <div class="trow" style="margin-top:4px"><span>Status (${escapeHtml(inv.status)})</span><span>Paid: ${escapeHtml(formatMoneyMinor(inv.paidMinor, inv.currency))}</span></div>
           ${balanceMinor > 0 ? `<div class="trow"><span>Balance Due</span><span>${escapeHtml(formatMoneyMinor(balanceMinor, inv.currency))}</span></div>` : ''}
         </div>
         <div class="foot">
-          <div>Thank you for dining with us!</div>
+          <div>${escapeHtml(receiptSettings?.receiptFooter || 'Thank you for dining with us!')}</div>
           ${inv.issuedBy ? `<div>Billed by ${escapeHtml(inv.issuedBy)}</div>` : ''}
         </div>
       </div>
@@ -211,8 +249,12 @@ function buildPrintableReceiptHtml(target: PrintPreviewTarget, branchName: strin
   </body></html>`;
 }
 
-export function printReceiptDirectly(target: PrintPreviewTarget, branchName: string): void {
-  const html = buildPrintableReceiptHtml(target, branchName);
+export function printReceiptDirectly(
+  target: PrintPreviewTarget,
+  branchName: string,
+  receiptSettings?: ReceiptSettingsMeta | null
+): void {
+  const html = buildPrintableReceiptHtml(target, branchName, receiptSettings);
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';
   iframe.style.right = '0';
@@ -247,10 +289,12 @@ export function printReceiptDirectly(target: PrintPreviewTarget, branchName: str
 export function PrintReceiptModal({
   target,
   branchName,
+  receiptSettings,
   onClose,
 }: {
   target: PrintPreviewTarget | null;
   branchName: string;
+  receiptSettings?: ReceiptSettingsMeta | null;
   onClose: () => void;
 }) {
   if (!target) return null;
@@ -271,7 +315,16 @@ export function PrintReceiptModal({
               return (
                 <>
                   <div className="pp-receipt-head">
-                    <div className="pp-receipt-brand">{branchName}</div>
+                    <div className="pp-receipt-brand">{receiptSettings?.businessName || branchName}</div>
+                    {receiptSettings?.legalName && (
+                      <div className="k-muted" style={{ fontSize: 11 }}>{receiptSettings.legalName}</div>
+                    )}
+                    {receiptSettings?.gstin && (
+                      <div className="k-muted" style={{ fontSize: 10.5 }}>GSTIN: {receiptSettings.gstin}</div>
+                    )}
+                    {receiptSettings?.receiptHeader && (
+                      <div className="k-muted" style={{ fontSize: 10.5 }}>{receiptSettings.receiptHeader}</div>
+                    )}
                     <div className="pp-receipt-doc-label">Tax Invoice</div>
                     {inv.reprintCount > 0 && (
                       <div className="pp-receipt-reprint">
@@ -354,12 +407,24 @@ export function PrintReceiptModal({
                     )}
                     {inv.serviceChargeMinor > 0 && (
                       <div className="pp-receipt-total-row">
-                        <span>Service Charge</span>
+                        <span>
+                          Service Charge
+                          {inv.subtotalMinor - inv.discountMinor > 0
+                            ? ` (${((inv.serviceChargeMinor * 100) / Math.max(1, inv.subtotalMinor - inv.discountMinor)).toFixed(1).replace(/\.0$/, '')}%)`
+                            : ''}
+                        </span>
                         <span>{formatMoneyMinor(inv.serviceChargeMinor, inv.currency)}</span>
                       </div>
                     )}
                     <div className="pp-receipt-total-row">
-                      <span>Tax / GST</span>
+                      <span>
+                        GST / Tax
+                        {inv.subtotalMinor - inv.discountMinor > 0 && inv.taxMinor > 0
+                          ? ` (${((inv.taxMinor * 100) / Math.max(1, inv.subtotalMinor - inv.discountMinor)).toFixed(1).replace(/\.0$/, '')}%)`
+                          : receiptSettings?.defaultTaxRateBps
+                            ? ` (${(receiptSettings.defaultTaxRateBps / 100).toFixed(1).replace(/\.0$/, '')}%)`
+                            : ''}
+                      </span>
                       <span>{formatMoneyMinor(inv.taxMinor, inv.currency)}</span>
                     </div>
 
@@ -406,7 +471,7 @@ export function PrintReceiptModal({
                   </div>
 
                   <div className="pp-receipt-foot">
-                    <div>Thank you for dining with us!</div>
+                    <div>{receiptSettings?.receiptFooter || 'Thank you for dining with us!'}</div>
                     {inv.issuedBy && <div style={{ marginTop: 2 }}>Billed by {inv.issuedBy}</div>}
                   </div>
                 </>

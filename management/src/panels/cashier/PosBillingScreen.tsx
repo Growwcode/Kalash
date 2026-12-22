@@ -56,6 +56,7 @@ export interface PosOrderMetaState {
   itsPaid: boolean;
   loyaltyApplied: boolean;
   sendFeedbackSms: boolean;
+  serviceChargeApplied: boolean;
 }
 
 export function PosBillingScreen({
@@ -69,6 +70,8 @@ export function PosBillingScreen({
   editingOrder,
   cart,
   meta,
+  defaultTaxRateBps = 500,
+  serviceChargeBps = 0,
   onSelectOrderType,
   onOpenTableView,
   onPickItem,
@@ -76,6 +79,7 @@ export function PosBillingScreen({
   onRemoveLine,
   onUpdateMeta,
   onSubmitAction,
+  onSubmitSplitCheckout,
   onRemoveKotItem,
   onRepeatSavedLine,
   onStartNewOrder,
@@ -90,6 +94,8 @@ export function PosBillingScreen({
   editingOrder: OrderDto | null;
   cart: PosCartLine[];
   meta: PosOrderMetaState;
+  defaultTaxRateBps?: number;
+  serviceChargeBps?: number;
   onSelectOrderType: (ot: OrderType) => void;
   onOpenTableView: () => void;
   onPickItem: (item: MenuItemDto) => void;
@@ -99,6 +105,10 @@ export function PosBillingScreen({
   onRemoveLine: (lineId: string) => void;
   onUpdateMeta: (patch: Partial<PosOrderMetaState>) => void;
   onSubmitAction: (action: PosSubmitAction) => Promise<void>;
+  onSubmitSplitCheckout?: (
+    tenders: Array<{ method: 'CASH' | 'UPI' | 'CARD' | 'DUE' | 'OTHER'; amountMinor: number }>,
+    printAfter: boolean
+  ) => Promise<void>;
   onRemoveKotItem?: (orderId: string, lineId: string, quantity?: number) => Promise<void>;
   onRepeatSavedLine?: (snap: OrderItemSnapshotDto) => void;
   onStartNewOrder?: () => void;
@@ -113,6 +123,15 @@ export function PosBillingScreen({
   const [noteModal, setNoteModal] = useState(false);
   const [waiterModal, setWaiterModal] = useState(false);
   const [discountModal, setDiscountModal] = useState(false);
+  const [splitModalOpen, setSplitModalOpen] = useState(false);
+  const [splitSaving, setSplitSaving] = useState(false);
+  const [splitAmounts, setSplitAmounts] = useState<Record<'CASH' | 'UPI' | 'CARD' | 'DUE' | 'OTHER', string>>({
+    CASH: '',
+    UPI: '',
+    CARD: '',
+    DUE: '',
+    OTHER: '',
+  });
   const [removingLineId, setRemovingLineId] = useState<string | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -210,18 +229,103 @@ export function PosBillingScreen({
     return item.basePriceMinor;
   };
 
-  const cartEstimateMinor = useMemo(() => {
-    if (meta.complimentary) return 0;
-    const draftMinor = cart.reduce((sum, l) => sum + l.unitPriceMinor * l.quantity, 0);
-    if (editingOrder && cart.length === 0 && meta.discountPercent === 0) {
-      return editingOrder.totals.totalMinor;
+  const cartSummary = useMemo(() => {
+    if (meta.complimentary) {
+      return { subtotalMinor: 0, discountMinor: 0, serviceChargeMinor: 0, taxMinor: 0, totalMinor: 0, taxPct: defaultTaxRateBps / 100, svcPct: serviceChargeBps / 100 };
     }
-    const existingMinor = editingOrder ? editingOrder.totals.subtotalMinor : 0;
-    const gross = existingMinor + draftMinor;
-    if (gross === 0) return 0;
-    const discountPctMinor = Math.round((gross * Math.max(0, meta.discountPercent)) / 100);
-    return Math.max(0, gross - discountPctMinor);
-  }, [cart, editingOrder, meta.complimentary, meta.discountPercent]);
+    const existingLines = (editingOrder?.items ?? []).filter((l) => String(l.kitchenStatus) !== 'CANCELLED');
+    const draftLines = cart.map((l) => ({
+      gross: l.unitPriceMinor * l.quantity,
+      taxBps: (l.menuItem.taxRateBps ?? 0) > 0
+        ? Number(l.menuItem.taxRateBps)
+        : defaultTaxRateBps,
+    }));
+    const savedLines = existingLines.map((l) => {
+      const itemTax = (l as { taxRateBps?: number }).taxRateBps ?? menuItems.find((m) => m.id === l.menuItemId)?.taxRateBps ?? 0;
+      return {
+        gross: (l.unitPriceMinor + l.modifierTotalMinor) * l.quantity,
+        taxBps: Number(itemTax) > 0 ? Number(itemTax) : defaultTaxRateBps,
+      };
+    });
+    const allLines = [...savedLines, ...draftLines];
+    const subtotalMinor = allLines.reduce((s, l) => s + l.gross, 0);
+    if (subtotalMinor === 0) {
+      return { subtotalMinor: 0, discountMinor: 0, serviceChargeMinor: 0, taxMinor: 0, totalMinor: 0, taxPct: defaultTaxRateBps / 100, svcPct: serviceChargeBps / 100 };
+    }
+    if (editingOrder && cart.length === 0 && meta.discountPercent === 0 && meta.serviceChargeApplied === ((editingOrder as { serviceChargeApplied?: boolean }).serviceChargeApplied !== false)) {
+      const sub = editingOrder.totals.subtotalMinor;
+      const disc = editingOrder.totals.discountMinor;
+      const net = Math.max(1, sub - disc);
+      return {
+        subtotalMinor: sub,
+        discountMinor: disc,
+        serviceChargeMinor: editingOrder.totals.serviceChargeMinor,
+        taxMinor: editingOrder.totals.taxMinor,
+        totalMinor: editingOrder.totals.totalMinor,
+        taxPct: editingOrder.totals.taxMinor > 0 ? Number(((editingOrder.totals.taxMinor * 100) / net).toFixed(1)) : defaultTaxRateBps / 100,
+        svcPct: editingOrder.totals.serviceChargeMinor > 0 ? Number(((editingOrder.totals.serviceChargeMinor * 100) / net).toFixed(1)) : serviceChargeBps / 100,
+      };
+    }
+    const discountMinor = Math.round((subtotalMinor * Math.max(0, Math.min(100, meta.discountPercent))) / 100);
+    const discountedSubtotal = Math.max(0, subtotalMinor - discountMinor);
+    let taxMinor = 0;
+    for (const l of allLines) {
+      const lineNet = Math.round((l.gross * discountedSubtotal) / subtotalMinor);
+      taxMinor += Math.round((lineNet * l.taxBps) / 10000);
+    }
+    const serviceChargeMinor =
+      orderType === 'DINE_IN' && serviceChargeBps > 0 && meta.serviceChargeApplied
+        ? Math.round((discountedSubtotal * serviceChargeBps) / 10000)
+        : 0;
+    const deliveryFeeMinor = orderType === 'DELIVERY' ? 4000 : 0;
+    const totalMinor = discountedSubtotal + serviceChargeMinor + deliveryFeeMinor + taxMinor;
+    return {
+      subtotalMinor,
+      discountMinor,
+      serviceChargeMinor,
+      taxMinor,
+      totalMinor,
+      taxPct: discountedSubtotal > 0 ? Number(((taxMinor * 100) / discountedSubtotal).toFixed(1)) : defaultTaxRateBps / 100,
+      svcPct: serviceChargeBps / 100,
+    };
+  }, [cart, defaultTaxRateBps, editingOrder, menuItems, meta.complimentary, meta.discountPercent, meta.serviceChargeApplied, orderType, serviceChargeBps]);
+  const cartEstimateMinor = cartSummary.totalMinor;
+
+  const openSplitModal = () => {
+    setSplitAmounts({ CASH: '', UPI: '', CARD: '', DUE: '', OTHER: '' });
+    onUpdateMeta({ payMode: 'PART', itsPaid: false });
+    setSplitModalOpen(true);
+  };
+
+  const splitEnteredMinor = (['CASH', 'UPI', 'CARD', 'DUE', 'OTHER'] as const).reduce(
+    (sum, m) => sum + Math.max(0, Math.round((Number(splitAmounts[m]) || 0) * 100)),
+    0
+  );
+  const splitRemainingMinor = Math.max(0, cartEstimateMinor - splitEnteredMinor);
+  const splitOverEntered = splitEnteredMinor > cartEstimateMinor;
+
+  const submitSplitFromModal = async (printAfter: boolean) => {
+    if (!onSubmitSplitCheckout) {
+      setSplitModalOpen(false);
+      await triggerAction('SAVE_PRINT');
+      return;
+    }
+    const tenders = (['CASH', 'UPI', 'CARD', 'DUE', 'OTHER'] as const)
+      .map((method) => ({
+        method,
+        amountMinor: Math.max(0, Math.round((Number(splitAmounts[method]) || 0) * 100)),
+      }))
+      .filter((t) => t.amountMinor > 0);
+    if (tenders.length === 0 || splitOverEntered) return;
+    setSplitSaving(true);
+    try {
+      await onSubmitSplitCheckout(tenders, printAfter);
+      setSplitModalOpen(false);
+      setSplitAmounts({ CASH: '', UPI: '', CARD: '', DUE: '', OTHER: '' });
+    } finally {
+      setSplitSaving(false);
+    }
+  };
 
   const triggerAction = async (action: PosSubmitAction) => {
     setSubmittingAction(action);
@@ -1299,17 +1403,17 @@ export function PosBillingScreen({
           )}
         </div>
 
-        {/* Settlement Footer matching Screenshot 2 & 3 */}
+        {/* Settlement Footer */}
         <div className="pp-settlement-footer">
-          <div className="k-between">
-            <div className="k-row" style={{ gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'nowrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
               <button
                 ref={(el) => {
                   rightCtrlRefs.current['footer-discount'] = el;
                 }}
                 type="button"
                 className={`pp-btn-red${focusZone === 'CART' && focusedCartCtrlId === 'footer-discount' ? ' kbd-active' : ''}`}
-                style={{ padding: '4px 9px', fontSize: 11.5 }}
+                style={{ padding: '4px 9px', fontSize: 11.5, whiteSpace: 'nowrap' }}
                 onClick={() => setDiscountModal(true)}
               >
                 {meta.discountPercent > 0 ? `Disc ${meta.discountPercent}%` : 'Discount / Split'}
@@ -1329,12 +1433,39 @@ export function PosBillingScreen({
                 Complimentary
               </label>
             </div>
-            <div style={{ fontSize: 15, fontWeight: 800 }}>
+            <div style={{ fontSize: 15, fontWeight: 800, whiteSpace: 'nowrap', flexShrink: 0 }}>
               Total <span style={{ color: '#fbbf24', marginLeft: 4 }}>{formatMoneyMinor(cartEstimateMinor)}</span>
             </div>
           </div>
 
-          <div className="k-row" style={{ justifyContent: 'space-between', fontSize: 12, borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: 6 }}>
+          {cartSummary.subtotalMinor > 0 && !meta.complimentary && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                fontSize: 11,
+                color: 'rgba(255,255,255,0.82)',
+                background: 'rgba(255,255,255,0.06)',
+                borderRadius: 5,
+                padding: '4px 8px',
+                fontVariantNumeric: 'tabular-nums',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span>Sub: <strong>{formatMoneyMinor(cartSummary.subtotalMinor)}</strong></span>
+              {cartSummary.discountMinor > 0 && (
+                <span style={{ color: '#86efac' }}>Disc: <strong>-{formatMoneyMinor(cartSummary.discountMinor)}</strong></span>
+              )}
+              {cartSummary.serviceChargeMinor > 0 && (
+                <span>Svc ({cartSummary.svcPct}%): <strong>{formatMoneyMinor(cartSummary.serviceChargeMinor)}</strong></span>
+              )}
+              <span>GST ({cartSummary.taxPct}%): <strong>{formatMoneyMinor(cartSummary.taxMinor)}</strong></span>
+            </div>
+          )}
+
+          <div className="pp-pay-modes-row">
             {(['CASH', 'UPI', 'CARD', 'DUE', 'OTHER', 'PART'] as PosSettlementPayMode[]).map((mode) => {
               const payCtrlId = `pay-${mode}`;
               return (
@@ -1344,12 +1475,23 @@ export function PosBillingScreen({
                   rightCtrlRefs.current[payCtrlId] = el;
                 }}
                 className={`pp-footer-toggle${focusZone === 'CART' && focusedCartCtrlId === payCtrlId ? ' kbd-active' : ''}`}
+                title={mode === 'PART' ? 'Split payment across multiple methods (e.g. Cash + UPI)' : undefined}
               >
                 <input
                   type="radio"
                   name="posPayMode"
                   checked={meta.payMode === mode}
-                  onChange={() => onUpdateMeta({ payMode: mode })}
+                  onChange={() => {
+                    if (mode === 'PART') {
+                      if (canPrintOrEbill) {
+                        openSplitModal();
+                      } else {
+                        onUpdateMeta({ payMode: 'PART', itsPaid: false });
+                      }
+                    } else {
+                      onUpdateMeta({ payMode: mode });
+                    }
+                  }}
                 />
                 {mode === 'CASH'
                   ? 'Cash'
@@ -1367,23 +1509,34 @@ export function PosBillingScreen({
             })}
           </div>
 
-          <div className="k-row" style={{ justifyContent: 'space-between', fontSize: 11.5 }}>
+          <div className="pp-footer-checks-row">
             <label
               ref={(el) => {
                 rightCtrlRefs.current['chk-paid'] = el;
               }}
               className={`pp-footer-toggle${focusZone === 'CART' && focusedCartCtrlId === 'chk-paid' ? ' kbd-active' : ''}`}
-              style={{ gap: 5 }}
             >
               <input type="checkbox" checked={meta.itsPaid} onChange={(e) => onUpdateMeta({ itsPaid: e.target.checked })} />
               It&apos;s Paid
             </label>
+            {orderType === 'DINE_IN' && serviceChargeBps > 0 && (
+              <label
+                className="pp-footer-toggle"
+                title="Uncheck if customer requests no service charge"
+              >
+                <input
+                  type="checkbox"
+                  checked={meta.serviceChargeApplied}
+                  onChange={(e) => onUpdateMeta({ serviceChargeApplied: e.target.checked })}
+                />
+                Svc ({(serviceChargeBps / 100).toFixed(1).replace(/\.0$/, '')}%)
+              </label>
+            )}
             <label
               ref={(el) => {
                 rightCtrlRefs.current['chk-loyalty'] = el;
               }}
               className={`pp-footer-toggle${focusZone === 'CART' && focusedCartCtrlId === 'chk-loyalty' ? ' kbd-active' : ''}`}
-              style={{ gap: 5 }}
             >
               <input type="checkbox" checked={meta.loyaltyApplied} onChange={(e) => onUpdateMeta({ loyaltyApplied: e.target.checked })} />
               Loyalty
@@ -1393,10 +1546,9 @@ export function PosBillingScreen({
                 rightCtrlRefs.current['chk-sms'] = el;
               }}
               className={`pp-footer-toggle${focusZone === 'CART' && focusedCartCtrlId === 'chk-sms' ? ' kbd-active' : ''}`}
-              style={{ gap: 5 }}
             >
               <input type="checkbox" checked={meta.sendFeedbackSms} onChange={(e) => onUpdateMeta({ sendFeedbackSms: e.target.checked })} />
-              Send Feedback SMS
+              SMS
             </label>
           </div>
 
@@ -1425,7 +1577,7 @@ export function PosBillingScreen({
               title="Paid & Print Receipt (F9 or Ctrl+Enter)"
               onClick={() => void triggerAction('SAVE_PRINT')}
             >
-              {submittingAction === 'SAVE_PRINT' ? 'Printing...' : 'Paid & Print (F9)'}
+              {submittingAction === 'SAVE_PRINT' ? 'Printing...' : 'Print (F9)'}
             </button>
             <button
               ref={(el) => {
@@ -1438,7 +1590,7 @@ export function PosBillingScreen({
               title="Save & Download eBill (F10)"
               onClick={() => void triggerAction('SAVE_EBILL')}
             >
-              {submittingAction === 'SAVE_EBILL' ? 'Saving...' : 'Save & eBill (F10)'}
+              {submittingAction === 'SAVE_EBILL' ? 'Saving...' : 'eBill (F10)'}
             </button>
             <button
               ref={(el) => {
@@ -1575,13 +1727,115 @@ export function PosBillingScreen({
             type="button"
             className="pp-btn-dark"
             onClick={() => {
-              onUpdateMeta({ payMode: 'PART' });
               setDiscountModal(false);
+              if (canPrintOrEbill) {
+                openSplitModal();
+              } else {
+                onUpdateMeta({ payMode: 'PART', itsPaid: false });
+              }
             }}
           >
             Use Part / Split Payment
           </button>
           <button type="button" className="pp-btn-red" onClick={() => setDiscountModal(false)}>Apply</button>
+        </div>
+      </Modal>
+
+      <Modal
+        open={splitModalOpen}
+        title="Split / Part Payment"
+        onClose={() => {
+          if (!splitSaving) setSplitModalOpen(false);
+        }}
+        maxWidth={420}
+      >
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, 1fr)',
+            gap: 8,
+            background: '#f3f4f6',
+            borderRadius: 8,
+            padding: '10px 12px',
+            marginBottom: 14,
+            textAlign: 'center',
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
+          <div>
+            <div style={{ fontSize: 11, color: '#6b7280' }}>Bill Total</div>
+            <div style={{ fontWeight: 800, fontSize: 14 }}>{formatMoneyMinor(cartEstimateMinor)}</div>
+          </div>
+          <div>
+            <div style={{ fontSize: 11, color: '#6b7280' }}>Entered</div>
+            <div style={{ fontWeight: 800, fontSize: 14, color: splitOverEntered ? '#dc2626' : '#111827' }}>
+              {formatMoneyMinor(splitEnteredMinor)}
+            </div>
+          </div>
+          <div>
+            <div style={{ fontSize: 11, color: '#6b7280' }}>Remaining</div>
+            <div style={{ fontWeight: 800, fontSize: 14, color: splitOverEntered ? '#dc2626' : splitRemainingMinor === 0 ? '#059669' : '#d97706' }}>
+              {splitOverEntered ? 'Too high' : formatMoneyMinor(splitRemainingMinor)}
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginBottom: 16 }}>
+          {([
+            { id: 'CASH', label: 'Cash' },
+            { id: 'UPI', label: 'UPI' },
+            { id: 'CARD', label: 'Card' },
+            { id: 'DUE', label: 'Due (Credit)' },
+            { id: 'OTHER', label: 'Other' },
+          ] as const).map((m) => (
+            <div key={m.id} style={{ display: 'grid', gridTemplateColumns: '110px 1fr auto', alignItems: 'center', gap: 8 }}>
+              <label style={{ fontWeight: 700, fontSize: 13 }}>{m.label}</label>
+              <input
+                className="k-input"
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="₹ 0.00"
+                value={splitAmounts[m.id]}
+                onChange={(e) => setSplitAmounts((prev) => ({ ...prev, [m.id]: e.target.value }))}
+              />
+              <button
+                type="button"
+                className="pp-btn-outline"
+                style={{ padding: '6px 9px', fontSize: 11.5 }}
+                disabled={splitRemainingMinor <= 0}
+                onClick={() => {
+                  const cur = Math.max(0, Math.round((Number(splitAmounts[m.id]) || 0) * 100));
+                  const next = cur + splitRemainingMinor;
+                  setSplitAmounts((prev) => ({ ...prev, [m.id]: (next / 100).toFixed(2) }));
+                }}
+              >
+                Fill
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <div className="k-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+          <button type="button" className="pp-btn-outline" disabled={splitSaving} onClick={() => setSplitModalOpen(false)}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="pp-btn-dark"
+            disabled={splitSaving || splitEnteredMinor <= 0 || splitOverEntered}
+            onClick={() => void submitSplitFromModal(false)}
+          >
+            {splitSaving ? 'Saving...' : 'Save Split'}
+          </button>
+          <button
+            type="button"
+            className="pp-btn-red"
+            disabled={splitSaving || splitEnteredMinor <= 0 || splitOverEntered}
+            onClick={() => void submitSplitFromModal(true)}
+          >
+            {splitSaving ? 'Saving...' : 'Save & Print'}
+          </button>
         </div>
       </Modal>
     </div>

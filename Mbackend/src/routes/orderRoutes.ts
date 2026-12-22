@@ -192,9 +192,11 @@ orderRouter.post('/orders', asyncHandler(async (req, res) => {
     const discountPercent = Number(req.body?.discountPercent ?? 0);
     const extraDiscountMinor = Number(req.body?.extraDiscountMinor ?? 0);
     const complimentary = Boolean(req.body?.complimentary);
+    const serviceChargeApplied = req.body?.serviceChargeApplied !== false;
+    const effBranch = !serviceChargeApplied && branch ? { ...branch, serviceChargeBps: 0 } : branch;
     const totals = complimentary
-      ? { ...calculateTotals(items, branch, orderType, 100, 0), discountMinor: calculateTotals(items, branch, orderType, 0, 0).subtotalMinor }
-      : calculateTotals(items, branch, orderType, discountPercent, extraDiscountMinor);
+      ? { ...calculateTotals(items, effBranch, orderType, 100, 0), discountMinor: calculateTotals(items, effBranch, orderType, 0, 0).subtotalMinor }
+      : calculateTotals(items, effBranch, orderType, discountPercent, extraDiscountMinor);
 
     const status = req.body?.status
       ? String(req.body.status)
@@ -265,6 +267,7 @@ orderRouter.post('/orders', asyncHandler(async (req, res) => {
       paxCount: Number(req.body?.paxCount ?? 2),
       orderNote: req.body?.orderNote ?? req.body?.notes ?? '',
       complimentary,
+      serviceChargeApplied,
       discountReason: req.body?.discountReason ?? '',
       appliedCoupon: req.body?.appliedCoupon ?? null,
       loyaltyApplied: Boolean(req.body?.loyaltyApplied),

@@ -39,6 +39,7 @@ import type {
   CashShiftDto,
   DiningTableDto,
   FloorSectionDto,
+  HotelSettingsDto,
   InvoiceDto,
   KitchenTicketDto,
   MenuCategoryDto,
@@ -108,6 +109,7 @@ function defaultOrderMeta(): PosOrderMetaState {
     itsPaid: true,
     loyaltyApplied: true,
     sendFeedbackSms: true,
+    serviceChargeApplied: true,
   };
 }
 
@@ -286,6 +288,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const [kotLoadError, setKotLoadError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatusDto | null>(null);
   const [staffList, setStaffList] = useState<StaffMemberDto[]>([]);
+  const [hotelSettings, setHotelSettings] = useState<HotelSettingsDto | null>(null);
 
   const [modalItem, setModalItem] = useState<MenuItemDto | null>(null);
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceDto | null>(null);
@@ -338,14 +341,16 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const loadStaticCatalog = useCallback(async () => {
     if (!user || !activeBranchId) return;
     try {
-      const [cats, items, secs] = await Promise.all([
+      const [cats, items, secs, hSettings] = await Promise.all([
         api.get<MenuCategoryDto[]>('/api/v1/menu/categories'),
         api.get<MenuItemDto[]>('/api/v1/menu/items'),
         api.get<FloorSectionDto[]>(`/api/v1/tables/sections?branchId=${activeBranchId}`),
+        api.get<HotelSettingsDto>('/api/v1/business/settings').catch(() => null),
       ]);
       setCategories(cats);
       setMenuItems(items);
       setSections(secs);
+      if (hSettings) setHotelSettings(hSettings);
       if (user.permissions.includes('staff.read_branch') || user.permissions.includes('tables.assign')) {
         api.get<StaffMemberDto[]>(`/api/v1/staff?branchId=${activeBranchId}`).then(setStaffList).catch(() => {});
       }
@@ -921,6 +926,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       complimentary: Boolean(ord.complimentary),
       loyaltyApplied: ord.loyaltyApplied ?? true,
       sendFeedbackSms: ord.sendFeedbackSms ?? true,
+      serviceChargeApplied: (ord as { serviceChargeApplied?: boolean }).serviceChargeApplied !== false,
     };
 
     if (isEditableHold) {
@@ -1028,6 +1034,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     complimentary: meta.complimentary,
     loyaltyApplied: meta.loyaltyApplied,
     sendFeedbackSms: meta.sendFeedbackSms,
+    serviceChargeApplied: meta.serviceChargeApplied,
     discountPercent: meta.discountPercent,
     discountReason: meta.discountReason || null,
     sourceDeviceId: 'cashier-web-pos',
@@ -1162,6 +1169,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
         complimentary: meta.complimentary,
         loyaltyApplied: meta.loyaltyApplied,
         sendFeedbackSms: meta.sendFeedbackSms,
+        serviceChargeApplied: meta.serviceChargeApplied,
         payMode: meta.payMode,
         itsPaid: isPartMode ? false : meta.itsPaid,
       };
@@ -1212,10 +1220,10 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       pushToast(`Bill ${latestInv.invoiceNumber} saved (${latestInv.status})`, 'success');
 
       if (action === 'SAVE_PRINT') {
-        printReceiptDirectly({ kind: 'INVOICE', invoice: latestInv }, activeBranch?.name ?? 'Kalas Hospitality');
+        printReceiptDirectly({ kind: 'INVOICE', invoice: latestInv }, activeBranch?.name ?? 'Kalas Hospitality', hotelSettings);
         resetOrderDraft('DINE_IN', '');
       } else if (action === 'SAVE_EBILL') {
-        downloadEBill(latestInv, activeBranch?.name ?? 'Kalas Hospitality');
+        downloadEBill(latestInv, activeBranch?.name ?? 'Kalas Hospitality', hotelSettings);
         pushToast(`eBill downloaded for ${latestInv.invoiceNumber}`, 'info');
         if (latestInv.status === 'PAID') {
           resetOrderDraft('DINE_IN', '');
@@ -1651,6 +1659,8 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
           editingOrder={editingOrder}
           cart={cart}
           meta={meta}
+          defaultTaxRateBps={hotelSettings?.defaultTaxRateBps ?? activeBranch?.taxRateBps ?? 500}
+          serviceChargeBps={hotelSettings?.serviceChargeBps ?? activeBranch?.serviceChargeBps ?? 0}
           onSelectOrderType={(ot) => {
             if (ot === orderType) return;
             if (!editingOrder && !selectedTableId && cart.length > 0) {
@@ -1694,6 +1704,61 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
           }}
           onUpdateMeta={(patch) => setMeta((prev) => ({ ...prev, ...patch }))}
           onSubmitAction={handlePosSubmitAction}
+          onSubmitSplitCheckout={async (tenders, printAfter) => {
+            try {
+              const preSubmitSlotKey = currentSlotKey;
+              const baseOrderPayload = buildOrderPayload(false, false);
+              const checkoutReq = {
+                orderId: editingOrder ? editingOrder.id : null,
+                orderStatus: editingOrder ? editingOrder.status : null,
+                order: !editingOrder || (cart.length > 0 && ['HOLD', 'DRAFT'].includes(editingOrder.status))
+                  ? baseOrderPayload
+                  : null,
+                newItems: editingOrder && cart.length > 0 && !['HOLD', 'DRAFT', 'BILLED', 'PAID', 'CANCELLED'].includes(editingOrder.status)
+                  ? baseOrderPayload.items
+                  : null,
+                discountPercent: meta.discountPercent,
+                discountReason: meta.discountReason || null,
+                complimentary: meta.complimentary,
+                loyaltyApplied: meta.loyaltyApplied,
+                sendFeedbackSms: meta.sendFeedbackSms,
+                serviceChargeApplied: meta.serviceChargeApplied,
+                payMode: 'PART',
+                itsPaid: false,
+              };
+              const checkoutResult = await api.post<PosCheckoutResultDto>(
+                '/api/v1/pos/checkout',
+                checkoutReq,
+                createIdempotencyKey('checkout-split')
+              );
+              const targetOrder = checkoutResult.order;
+              const inv = checkoutResult.invoice;
+              await api.post('/api/v1/payments/batch', {
+                invoiceId: inv.id,
+                tenders: tenders.map((t) => ({
+                  method: t.method,
+                  amountMinor: t.amountMinor,
+                  providerReference: `${t.method}-SPLIT`,
+                })),
+                keepTablePaid: false,
+              });
+              const refreshed = await api.get<InvoiceDto[]>(`/api/v1/bills?branchId=${activeBranchId}`);
+              const updatedInv = refreshed.find((i) => i.id === inv.id) ?? inv;
+              upsertOrderLocal(targetOrder);
+              upsertInvoiceLocal(updatedInv);
+              clearSlotDraft(preSubmitSlotKey);
+              clearSlotDraft(buildSlotKey(targetOrder.orderType, targetOrder.tableId ?? '', targetOrder.chairNumbers ?? [], targetOrder.id));
+              resetOrderDraft('DINE_IN', '');
+              pushToast(`Split payment saved for ${updatedInv.invoiceNumber} (${updatedInv.status})`, 'success');
+              if (printAfter) {
+                printReceiptDirectly({ kind: 'INVOICE', invoice: updatedInv }, activeBranch?.name ?? 'Kalas Hospitality', hotelSettings);
+              }
+              scheduleLiveRefresh(150);
+            } catch (err) {
+              pushToast(err instanceof Error ? err.message : 'Unable to save split payment', 'error');
+              throw err;
+            }
+          }}
           onRemoveKotItem={handleRemoveKotItem}
           onRepeatSavedLine={handleRepeatSavedLine}
           onStartNewOrder={() => resetOrderDraft('DINE_IN', '')}
@@ -1708,7 +1773,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
             resetOrderDraft('DINE_IN', '');
             setView('billing');
           }}
-          onOpenPrint={(inv) => printReceiptDirectly({ kind: 'INVOICE', invoice: inv }, activeBranch?.name ?? 'Kalas Hospitality')}
+          onOpenPrint={(inv) => printReceiptDirectly({ kind: 'INVOICE', invoice: inv }, activeBranch?.name ?? 'Kalas Hospitality', hotelSettings)}
           onSubmitSplit={async (tenders: SplitTenderLine[], postAction) => {
             if (!selectedInvoice) return;
             await api.post('/api/v1/payments/batch', {
@@ -1726,11 +1791,11 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
             pushToast('Split payment recorded', 'success');
             await loadData();
             if (postAction === 'PRINT') {
-              printReceiptDirectly({ kind: 'INVOICE', invoice: updatedInv }, activeBranch?.name ?? 'Kalas Hospitality');
+              printReceiptDirectly({ kind: 'INVOICE', invoice: updatedInv }, activeBranch?.name ?? 'Kalas Hospitality', hotelSettings);
               resetOrderDraft('DINE_IN', '');
               setView('tables');
             } else if (postAction === 'EBILL') {
-              downloadEBill(updatedInv, activeBranch?.name ?? 'Kalas Hospitality');
+              downloadEBill(updatedInv, activeBranch?.name ?? 'Kalas Hospitality', hotelSettings);
               pushToast(`eBill downloaded for ${updatedInv.invoiceNumber}`, 'info');
               resetOrderDraft('DINE_IN', '');
               setView('tables');
@@ -1848,6 +1913,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       <PrintReceiptModal
         target={printTarget}
         branchName={activeBranch?.name ?? 'Kalas Hospitality'}
+        receiptSettings={hotelSettings}
         onClose={() => setPrintTarget(null)}
       />
 

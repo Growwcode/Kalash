@@ -766,20 +766,43 @@
   gap: 7px;
 }
 
+.pp-pay-modes-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 2px;
+  font-size: 11.5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding-top: 6px;
+}
+
+.pp-footer-checks-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 4px;
+  font-size: 11px;
+}
+
 .pp-action-buttons-row {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 5px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
 }
 
 .pp-action-buttons-row button {
-  padding: 8px 4px;
-  font-size: 11.5px;
+  min-width: 0;
+  padding: 7px 2px;
+  font-size: 10.5px;
   font-weight: 700;
   border-radius: 5px;
   cursor: pointer;
   border: 1px solid transparent;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   user-select: none;
   transition: transform 0.08s ease, filter 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease;
 }
@@ -1786,10 +1809,12 @@
 .pp-footer-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   cursor: pointer;
-  padding: 2px 5px;
+  padding: 2px 3px;
   border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pp-footer-toggle.kbd-active {

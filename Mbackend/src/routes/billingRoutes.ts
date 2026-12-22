@@ -42,6 +42,7 @@ async function createInvoiceForOrder(
     bogoApplied?: boolean;
     loyaltyApplied?: boolean;
     sendFeedbackSms?: boolean;
+    serviceChargeApplied?: boolean;
   } = {}
 ) {
   const existing = await col(COLLECTIONS.invoices).findOne({ tenantId: order.tenantId, orderId: String(order._id) });
@@ -51,12 +52,18 @@ async function createInvoiceForOrder(
   let totals = order.totals || {};
   let complimentary = opts.complimentary !== undefined ? Boolean(opts.complimentary) : Boolean(order.complimentary);
   let bogoApplied = opts.bogoApplied !== undefined ? Boolean(opts.bogoApplied) : Boolean(order.bogoApplied);
+  const serviceChargeApplied =
+    opts.serviceChargeApplied !== undefined
+      ? Boolean(opts.serviceChargeApplied)
+      : order.serviceChargeApplied !== false;
   if (opts.complimentary !== undefined) orderPatch.complimentary = complimentary;
   if (opts.bogoApplied !== undefined) orderPatch.bogoApplied = bogoApplied;
   if (opts.loyaltyApplied !== undefined) orderPatch.loyaltyApplied = Boolean(opts.loyaltyApplied);
   if (opts.sendFeedbackSms !== undefined) orderPatch.sendFeedbackSms = Boolean(opts.sendFeedbackSms);
+  if (opts.serviceChargeApplied !== undefined) orderPatch.serviceChargeApplied = serviceChargeApplied;
 
   const branch = await col(COLLECTIONS.branches).findOne({ _id: order.branchId, tenantId: order.tenantId });
+  const effBranch = !serviceChargeApplied && branch ? { ...branch, serviceChargeBps: 0 } : branch;
   if (complimentary) {
     const sub = Number(totals.subtotalMinor ?? 0);
     totals = {
@@ -70,10 +77,14 @@ async function createInvoiceForOrder(
     };
     orderPatch.totals = totals;
     orderPatch.discountReason = 'Complimentary';
-  } else if ((opts.discountPercent !== undefined && opts.discountPercent > 0) || bogoApplied) {
+  } else if (
+    (opts.discountPercent !== undefined && opts.discountPercent > 0) ||
+    bogoApplied ||
+    opts.serviceChargeApplied !== undefined
+  ) {
     const pct = opts.discountPercent !== undefined ? Math.max(0, Math.min(100, opts.discountPercent)) : Number(order.discountPercentApplied || 0);
     const extra = bogoApplied ? computeBogoDiscount(order.items || []) : 0;
-    totals = calculateTotals(order.items || [], branch, order.orderType, pct, extra);
+    totals = calculateTotals(order.items || [], effBranch, order.orderType, pct, extra);
     orderPatch.discountPercentApplied = pct;
     orderPatch.discountReason = opts.discountReason || (bogoApplied ? 'BOGO Offer' : order.discountReason || '');
     orderPatch.totals = totals;
@@ -337,13 +348,15 @@ billingRouter.post('/payments/batch', asyncHandler(async (req, res) => {
       : [];
   const created: any[] = [];
   for (const t of tenders) {
-    if (Number(t.amountMinor ?? 0) <= 0) continue;
+    const method = String(t.method ?? 'CASH').toUpperCase();
+    // DUE lines represent unpaid credit balance — never capture them as collected payments
+    if (method === 'DUE' || Number(t.amountMinor ?? 0) <= 0) continue;
     const freshInv = await col(COLLECTIONS.invoices).findOne({ _id: inv._id });
     created.push(
       toDto(
         await capturePaymentForInvoice(
           freshInv,
-          String(t.method ?? 'CASH'),
+          method,
           Number(t.amountMinor),
           t.providerReference ?? t.reference ?? null,
           null,
@@ -531,10 +544,15 @@ billingRouter.post('/pos/checkout', asyncHandler(async (req, res) => {
           ['HOLD', 'DRAFT'].includes(req.body?.orderStatus) && Array.isArray(nestedOrder?.items)
             ? await buildLines(nestedOrder.items, nestedOrder.orderType || order.orderType)
             : [...(order.items || []), ...added];
-        const totals = calculateTotals(merged, branch, order.orderType, Number(req.body?.discountPercent ?? 0), 0);
+        const scApplied =
+          req.body?.serviceChargeApplied !== undefined
+            ? Boolean(req.body.serviceChargeApplied)
+            : order.serviceChargeApplied !== false;
+        const effBranch = !scApplied && branch ? { ...branch, serviceChargeBps: 0 } : branch;
+        const totals = calculateTotals(merged, effBranch, order.orderType, Number(req.body?.discountPercent ?? 0), 0);
         await col(COLLECTIONS.orders).updateOne(
           { _id: order._id },
-          { $set: { items: merged, totals, updatedAt: nowIso() }, $inc: { revision: 1, version: 1 } }
+          { $set: { items: merged, totals, serviceChargeApplied: scApplied, updatedAt: nowIso() }, $inc: { revision: 1, version: 1 } }
         );
         order = await col(COLLECTIONS.orders).findOne({ _id: order._id });
       }
@@ -543,9 +561,14 @@ billingRouter.post('/pos/checkout', asyncHandler(async (req, res) => {
       const orderType = String(src.orderType ?? 'DINE_IN');
       const items = await buildLines(Array.isArray(src.items) ? src.items : [], orderType);
       if (items.length === 0) throw ApiException.badRequest('EMPTY_ORDER', 'Order items are required.');
+      const scApplied =
+        req.body?.serviceChargeApplied !== undefined
+          ? Boolean(req.body.serviceChargeApplied)
+          : src.serviceChargeApplied !== false;
+      const effBranch = !scApplied && branch ? { ...branch, serviceChargeBps: 0 } : branch;
       const totals = src.complimentary
-        ? { ...calculateTotals(items, branch, orderType, 100, 0) }
-        : calculateTotals(items, branch, orderType, Number(src.discountPercent ?? req.body?.discountPercent ?? 0), 0);
+        ? { ...calculateTotals(items, effBranch, orderType, 100, 0) }
+        : calculateTotals(items, effBranch, orderType, Number(src.discountPercent ?? req.body?.discountPercent ?? 0), 0);
       const seq = await nextSequence(`ORD:${actor.tenantId}:${branchId}`, async () =>
         col(COLLECTIONS.orders).countDocuments({ tenantId: actor.tenantId, branchId })
       );
@@ -566,6 +589,7 @@ billingRouter.post('/pos/checkout', asyncHandler(async (req, res) => {
         paxCount: Number(src.paxCount ?? 2),
         orderNote: src.orderNote ?? '',
         complimentary: Boolean(src.complimentary ?? req.body?.complimentary),
+        serviceChargeApplied: scApplied,
         bogoApplied: Boolean(src.bogoApplied ?? req.body?.bogoApplied),
         loyaltyApplied: Boolean(src.loyaltyApplied ?? req.body?.loyaltyApplied),
         sendFeedbackSms: Boolean(src.sendFeedbackSms ?? req.body?.sendFeedbackSms),
@@ -589,6 +613,7 @@ billingRouter.post('/pos/checkout', asyncHandler(async (req, res) => {
       bogoApplied: req.body?.bogoApplied,
       loyaltyApplied: req.body?.loyaltyApplied,
       sendFeedbackSms: req.body?.sendFeedbackSms,
+      serviceChargeApplied: req.body?.serviceChargeApplied,
     });
 
     let payment: any = null;

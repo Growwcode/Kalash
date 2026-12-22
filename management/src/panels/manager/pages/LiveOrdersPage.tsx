@@ -294,7 +294,7 @@ export function LiveOrdersPage({
             }}
           >
             <div className="k-banner k-banner-warning">
-              Cancelling automatically releases the dining table and restores any recipe-deducted ingredients.
+              Cancelling automatically releases the dining table.
             </div>
             <div className="k-field">
               <label className="k-label">Cancellation Reason</label>

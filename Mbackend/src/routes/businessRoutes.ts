@@ -108,7 +108,9 @@ businessRouter.get('/business/settings', asyncHandler(async (req, res) => {
 businessRouter.patch('/business/settings', asyncHandler(async (req, res) => {
   const actor = await requireTenantPermission(req, 'business.settings.manage');
   let settings = await col(COLLECTIONS.hotels).findOne({ tenantId: actor.tenantId });
-  const patch: Record<string, any> = { ...req.body, updatedAt: nowIso() };
+  const prevDefaultTaxBps = Number(settings?.defaultTaxRateBps ?? 500);
+  const now = nowIso();
+  const patch: Record<string, any> = { ...req.body, updatedAt: now };
   delete patch._id;
   delete patch.id;
   delete patch.tenantId;
@@ -116,9 +118,37 @@ businessRouter.patch('/business/settings', asyncHandler(async (req, res) => {
     await col(COLLECTIONS.hotels).updateOne({ _id: settings._id }, { $set: patch });
     settings = await col(COLLECTIONS.hotels).findOne({ _id: settings._id });
   } else {
-    settings = { _id: newId(), tenantId: actor.tenantId, ...patch, createdAt: nowIso() };
+    settings = { _id: newId(), tenantId: actor.tenantId, ...patch, createdAt: now };
     await col(COLLECTIONS.hotels).insertOne(settings);
   }
+
+  // Keep branch tax & service charge synced so pricingEngine always applies Hotel Admin settings by default
+  const branchSync: Record<string, any> = {};
+  if (patch.defaultTaxRateBps !== undefined && Number.isFinite(Number(patch.defaultTaxRateBps))) {
+    branchSync.taxRateBps = Math.max(0, Math.round(Number(patch.defaultTaxRateBps)));
+  }
+  if (patch.serviceChargeBps !== undefined && Number.isFinite(Number(patch.serviceChargeBps))) {
+    branchSync.serviceChargeBps = Math.max(0, Math.round(Number(patch.serviceChargeBps)));
+  }
+  if (Object.keys(branchSync).length > 0) {
+    branchSync.updatedAt = now;
+    await col(COLLECTIONS.branches).updateMany({ tenantId: actor.tenantId }, { $set: branchSync });
+  }
+  if (branchSync.taxRateBps !== undefined && branchSync.taxRateBps !== prevDefaultTaxBps) {
+    await col(COLLECTIONS.menuItems).updateMany(
+      {
+        tenantId: actor.tenantId,
+        $or: [
+          { taxRateBps: prevDefaultTaxBps },
+          { taxRateBps: { $exists: false } },
+          { taxRateBps: null },
+        ],
+      },
+      { $set: { taxRateBps: branchSync.taxRateBps, updatedAt: now } }
+    );
+    publicCache.invalidatePrefix('public:menu:');
+  }
+
   await recordAudit(actor, actor.tenantId, actor.branchId, 'SETTINGS_UPDATED', 'HotelSettings', String(settings!._id));
   sendOk(res, toDto(settings), req);
 }));
@@ -475,6 +505,8 @@ businessRouter.get('/menu/items', asyncHandler(async (req, res) => {
 
 businessRouter.post('/menu/items', asyncHandler(async (req, res) => {
   const actor = await requireTenantPermission(req, 'menu.manage');
+  const settings = await col(COLLECTIONS.hotels).findOne({ tenantId: actor.tenantId });
+  const defaultTaxBps = Number(settings?.defaultTaxRateBps ?? 500);
   const now = nowIso();
   const doc = {
     ...req.body,
@@ -483,7 +515,7 @@ businessRouter.post('/menu/items', asyncHandler(async (req, res) => {
     available: req.body?.available !== false,
     vegetarian: req.body?.vegetarian !== false,
     currency: req.body?.currency || 'INR',
-    taxRateBps: Number(req.body?.taxRateBps ?? 500),
+    taxRateBps: req.body?.taxRateBps !== undefined ? Number(req.body.taxRateBps) : defaultTaxBps,
     station: req.body?.station || 'HOT_KITCHEN',
     prepTimeMinutes: Number(req.body?.prepTimeMinutes ?? 15),
     variants: Array.isArray(req.body?.variants) ? req.body.variants : [],

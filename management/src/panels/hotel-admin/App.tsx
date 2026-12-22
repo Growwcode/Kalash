@@ -8,11 +8,9 @@ import {
   IndianRupee,
   LayoutDashboard,
   Package,
-  Plug,
   Receipt,
   ScrollText,
   Settings,
-  Truck,
   Users,
   UtensilsCrossed,
 } from 'lucide-react';
@@ -39,14 +37,9 @@ import type {
   OrderDto,
   PaymentDto,
   PromoCouponDto,
-  PurchaseOrderDto,
-  RecipeDto,
   StaffMemberDto,
   StaffShiftLogDto,
   StockMovementDto,
-  SupplierDto,
-  SyncEventDto,
-  SyncStatusDto,
   WaiterCallDto,
   ZReportDto,
 } from '../../core/contracts';
@@ -58,11 +51,9 @@ import { OrdersFeedPage } from './pages/OrdersFeedPage';
 import { KitchenStatusPage } from './pages/KitchenStatusPage';
 import { BillingPage } from './pages/BillingPage';
 import { InventoryPage } from './pages/InventoryPage';
-import { SuppliersPage } from './pages/SuppliersPage';
 import { FinancePage } from './pages/FinancePage';
 import { CustomersCrmPage } from './pages/CustomersCrmPage';
 import { ReportsPage } from './pages/ReportsPage';
-import { IntegrationsSyncPage } from './pages/IntegrationsSyncPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 
@@ -74,13 +65,11 @@ const ROUTES = [
   'billing',
   'menu',
   'inventory',
-  'suppliers',
   'staff',
   'finance',
   'reports',
   'customers',
   'settings',
-  'integrations',
   'audit',
 ] as const;
 
@@ -96,14 +85,12 @@ const NAV: (NavSectionItem & { id: HotelAdminRoute })[] = [
 
   { id: 'menu', label: 'Menu & Pricing', group: 'Menu, Stock & Team', icon: <UtensilsCrossed size={16} /> },
   { id: 'inventory', label: 'Stock Register', group: 'Menu, Stock & Team', icon: <Package size={16} /> },
-  { id: 'suppliers', label: 'Suppliers', group: 'Menu, Stock & Team', icon: <Truck size={16} /> },
   { id: 'staff', label: 'Staff & Duty', group: 'Menu, Stock & Team', icon: <Users size={16} /> },
 
   { id: 'finance', label: 'Accounting', group: 'Money, Guests & Setup', icon: <IndianRupee size={16} /> },
   { id: 'reports', label: 'Reports', group: 'Money, Guests & Setup', icon: <FileBarChart size={16} /> },
   { id: 'customers', label: 'Guests & Feedback', group: 'Money, Guests & Setup', icon: <HeartHandshake size={16} /> },
   { id: 'settings', label: 'Tax & Receipt Setup', group: 'Money, Guests & Setup', icon: <Settings size={16} /> },
-  { id: 'integrations', label: 'Sync & API', group: 'Money, Guests & Setup', icon: <Plug size={16} /> },
   { id: 'audit', label: 'Audit Logs', group: 'Money, Guests & Setup', icon: <ScrollText size={16} /> },
 ];
 
@@ -127,9 +114,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const [approvals, setApprovals] = useState<ApprovalRequestDto[]>([]);
   const [ingredients, setIngredients] = useState<IngredientDto[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovementDto[]>([]);
-  const [recipes, setRecipes] = useState<RecipeDto[]>([]);
-  const [suppliers, setSuppliers] = useState<SupplierDto[]>([]);
-  const [pos, setPos] = useState<PurchaseOrderDto[]>([]);
   const [expenses, setExpenses] = useState<ExpenseDto[]>([]);
   const [cashShifts, setCashShifts] = useState<CashShiftDto[]>([]);
   const [finance, setFinance] = useState<Record<string, unknown> | null>(null);
@@ -137,8 +121,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const [feedbacks, setFeedbacks] = useState<FeedbackDto[]>([]);
   const [waiterCalls, setWaiterCalls] = useState<WaiterCallDto[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogDto[]>([]);
-  const [syncStatus, setSyncStatus] = useState<SyncStatusDto | null>(null);
-  const [syncEvents, setSyncEvents] = useState<SyncEventDto[]>([]);
   const [coupons, setCoupons] = useState<PromoCouponDto[]>([]);
   const [campaigns, setCampaigns] = useState<CampaignRecordDto[]>([]);
   const [staffShifts, setStaffShifts] = useState<StaffShiftLogDto[]>([]);
@@ -168,20 +150,15 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       api.get<PaymentDto[]>(`/api/v1/payments${scopedQuery}`),
       api.get<ApprovalRequestDto[]>(`/api/v1/approvals${scopedQuery}`),
       api.get<IngredientDto[]>(`/api/v1/inventory/summary${scopedQuery}`),
-      api.get<SupplierDto[]>('/api/v1/suppliers'),
-      api.get<PurchaseOrderDto[]>(`/api/v1/purchases${scopedQuery}`),
       api.get<ExpenseDto[]>(`/api/v1/expenses${scopedQuery}`),
       api.get<Record<string, unknown>>(`/api/v1/finance/summary${bQuery}`),
       api.get<CustomerProfileDto[]>('/api/v1/customers'),
       api.get<AuditLogDto[]>(`/api/v1/business/audit-logs${bQuery}`),
-      api.get<SyncStatusDto>('/api/v1/sync/status'),
       api.get<StockMovementDto[]>(`/api/v1/inventory/movements${scopedQuery}`),
-      api.get<RecipeDto[]>('/api/v1/inventory/recipes'),
       api.get<CashShiftDto[]>(`/api/v1/cash-shifts${scopedQuery}`),
       api.get<KitchenTicketDto[]>(`/api/v1/kitchen/tickets${scopedQuery}`),
       api.get<KitchenStationDto[]>(`/api/v1/kitchen/stations?branchId=${encodeURIComponent(activeBranchId)}`),
       api.get<FeedbackDto[]>(`/api/v1/feedback${scopedQuery}`),
-      api.get<SyncEventDto[]>('/api/v1/sync/events'),
       api.get<WaiterCallDto[]>(`/api/v1/waiter/calls?branchId=${encodeURIComponent(activeBranchId)}`),
       api.get<PromoCouponDto[]>('/api/v1/business/coupons'),
       api.get<CampaignRecordDto[]>('/api/v1/business/campaigns'),
@@ -214,27 +191,22 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     pick<PaymentDto[]>(9, setPayments);
     pick<ApprovalRequestDto[]>(10, setApprovals);
     pick<IngredientDto[]>(11, setIngredients);
-    pick<SupplierDto[]>(12, setSuppliers);
-    pick<PurchaseOrderDto[]>(13, setPos);
-    pick<ExpenseDto[]>(14, setExpenses);
-    pick<Record<string, unknown>>(15, setFinance);
-    pick<CustomerProfileDto[]>(16, setCustomers);
-    pick<AuditLogDto[]>(17, setAuditLogs);
-    pick<SyncStatusDto>(18, setSyncStatus);
-    pick<StockMovementDto[]>(19, setStockMovements);
-    pick<RecipeDto[]>(20, setRecipes);
-    pick<CashShiftDto[]>(21, setCashShifts);
-    pick<KitchenTicketDto[]>(22, setTickets);
-    pick<KitchenStationDto[]>(23, setStations);
-    pick<FeedbackDto[]>(24, setFeedbacks);
-    pick<SyncEventDto[]>(25, setSyncEvents);
-    pick<WaiterCallDto[]>(26, setWaiterCalls);
-    pick<PromoCouponDto[]>(27, setCoupons);
-    pick<CampaignRecordDto[]>(28, setCampaigns);
-    pick<StaffShiftLogDto[]>(29, setStaffShifts);
-    pick<ZReportDto>(30, setZReport);
-    pick<DayCloseRecordDto[]>(31, setDayCloses);
-    pick<Gstr1SummaryDto>(32, setGstr1);
+    pick<ExpenseDto[]>(12, setExpenses);
+    pick<Record<string, unknown>>(13, setFinance);
+    pick<CustomerProfileDto[]>(14, setCustomers);
+    pick<AuditLogDto[]>(15, setAuditLogs);
+    pick<StockMovementDto[]>(16, setStockMovements);
+    pick<CashShiftDto[]>(17, setCashShifts);
+    pick<KitchenTicketDto[]>(18, setTickets);
+    pick<KitchenStationDto[]>(19, setStations);
+    pick<FeedbackDto[]>(20, setFeedbacks);
+    pick<WaiterCallDto[]>(21, setWaiterCalls);
+    pick<PromoCouponDto[]>(22, setCoupons);
+    pick<CampaignRecordDto[]>(23, setCampaigns);
+    pick<StaffShiftLogDto[]>(24, setStaffShifts);
+    pick<ZReportDto>(25, setZReport);
+    pick<DayCloseRecordDto[]>(26, setDayCloses);
+    pick<Gstr1SummaryDto>(27, setGstr1);
 
     if (errors.length > 0) {
       setLoadError(`${errors.length} data feed(s) failed (${errors[0]})`);
@@ -315,8 +287,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
           ingredients={ingredients}
           tickets={tickets}
           cashShifts={cashShifts}
-          pos={pos}
-          syncStatus={syncStatus}
           dataLoading={dataLoading}
           loadError={loadError}
           onNavigate={(r) => setSection(r as HotelAdminRoute)}
@@ -387,20 +357,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
           api={api}
           activeBranchId={activeBranchId}
           ingredients={ingredients}
-          movements={stockMovements}
-          recipes={recipes}
-          menuItems={menuItems}
-          onReload={loadData}
-          pushToast={pushToast}
-        />
-      )}
-      {section === 'suppliers' && (
-        <SuppliersPage
-          api={api}
-          activeBranchId={activeBranchId}
-          pos={pos}
-          suppliers={suppliers}
-          ingredients={ingredients}
           onReload={loadData}
           pushToast={pushToast}
         />
@@ -443,15 +399,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
           cashShifts={cashShifts}
           gstr1={gstr1}
           dayCloses={dayCloses}
-        />
-      )}
-      {section === 'integrations' && (
-        <IntegrationsSyncPage
-          api={api}
-          syncStatus={syncStatus}
-          syncEvents={syncEvents}
-          onReload={loadData}
-          pushToast={pushToast}
         />
       )}
       {section === 'settings' && (
