@@ -36,7 +36,6 @@ export const env = {
   jwtRefreshTtlDays: Number(process.env.JWT_REFRESH_TTL_DAYS || 14),
   corsAllowedOrigins: parseAllowedOrigins(process.env.CORS_ALLOWED_ORIGINS),
   uploadDir: path.resolve(process.cwd(), process.env.APP_UPLOAD_DIR || 'uploads'),
-  seedEnabled: (process.env.APP_SEED_ENABLED ?? 'true') !== 'false',
   customerPanel: {
     panelId: process.env.APP_CUSTOMER_PANEL_ID || 'customer',
     panelName: process.env.APP_CUSTOMER_PANEL_NAME || 'Kalas Customer Portal',

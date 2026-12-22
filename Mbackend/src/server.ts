@@ -16,7 +16,6 @@ import {
   requestLoggerMiddleware,
 } from './security/hardening.js';
 import { attachStompServer, getWsStats } from './ws/stompServer.js';
-import { ensureBaselineSeed } from './seed/seedData.js';
 
 import { authRouter } from './routes/authRoutes.js';
 import { businessRouter } from './routes/businessRoutes.js';
@@ -178,9 +177,6 @@ process.on('uncaughtException', (err) => {
 
 async function start() {
   await connectDb();
-  if (env.seedEnabled) {
-    await ensureBaselineSeed();
-  }
   server.listen(env.port, () => {
     console.log(`[MBACKEND] MongoDB connected & server ready on http://localhost:${env.port}`);
     console.log(`[MBACKEND] WebSocket (STOMP) active on ws://localhost:${env.port}/ws`);
@@ -191,7 +187,6 @@ async function start() {
         port: env.port,
         wsPath: '/ws',
         env: env.nodeEnv,
-        seedEnabled: env.seedEnabled,
         trustProxy: env.trustProxy,
         runtime: process.version,
       })
