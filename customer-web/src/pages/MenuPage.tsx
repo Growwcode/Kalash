@@ -1,18 +1,18 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Heart, QrCode, Search, ShoppingBag } from 'lucide-react';
 import { formatMoneyMinor } from '../core/permissions';
 import { getChannelBasePriceMinor } from '../VariationAddonModal';
 import type { MenuCategoryDto, MenuItemDto, OrderType, PublicRestaurantDto } from '../core/contracts';
 
-type MenuTab = 'menu' | 'deals' | 'bestsellers' | 'about' | 'reviews';
+export type MenuTab = 'all' | 'specials';
+export type DietFilter = 'ALL' | 'VEG' | 'NON_VEG';
 
-const TABS: { id: MenuTab; label: string }[] = [
-  { id: 'menu', label: 'Menu' },
-  { id: 'deals', label: 'Deals' },
-  { id: 'bestsellers', label: 'Bestsellers' },
-  { id: 'about', label: 'About' },
-  { id: 'reviews', label: 'Reviews' },
-];
+function itemMatchesDiet(item: MenuItemDto, dietFilter: DietFilter): boolean {
+  if (dietFilter === 'ALL') return true;
+  const diet = item.dietaryType ?? (item.vegetarian ? 'VEG' : 'NON_VEG');
+  if (dietFilter === 'VEG') return diet === 'VEG';
+  return diet !== 'VEG';
+}
 
 function DietMark({ item }: { item: MenuItemDto }) {
   const diet = item.dietaryType ?? (item.vegetarian ? 'VEG' : 'NON_VEG');
@@ -32,9 +32,10 @@ export function MenuPage({
   selectedSeatLabel,
   tableSectionName,
   cartCount,
+  initialTab = 'all',
+  dietFilter = 'ALL',
+  onChangeDietFilter,
   onBack,
-  onChangeOrderType,
-  onOpenTablePicker,
   onViewCart,
   onAddToCart,
 }: {
@@ -45,13 +46,17 @@ export function MenuPage({
   selectedSeatLabel?: string;
   tableSectionName?: string;
   cartCount: number;
+  initialTab?: MenuTab;
+  dietFilter?: DietFilter;
+  onChangeDietFilter?: (next: DietFilter) => void;
   onBack: () => void;
-  onChangeOrderType: (t: OrderType) => void;
-  onOpenTablePicker: () => void;
   onViewCart: () => void;
   onAddToCart: (item: MenuItemDto) => void;
 }) {
-  const [tab, setTab] = useState<MenuTab>('menu');
+  const [activeFilter, setActiveFilter] = useState<string>(initialTab);
+  useEffect(() => {
+    setActiveFilter(initialTab);
+  }, [initialTab]);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [favorites, setFavorites] = useState<Record<string, boolean>>(() => {
@@ -62,31 +67,48 @@ export function MenuPage({
     return init;
   });
 
+  const activeCategories = useMemo(
+    () => categories.filter((c) => c.active !== false && menuItems.some((m) => m.categoryId === c.id)),
+    [categories, menuItems]
+  );
+
   const categoryTagline = useMemo(() => {
-    const names = categories.filter((c) => c.active).map((c) => c.name.replace(/&.*$/, '').trim()).slice(0, 3);
-    return names.length > 0 ? names.join(' • ') : 'Dine-in • Pickup • Delivery';
-  }, [categories]);
+    const names = activeCategories.map((c) => c.name.replace(/&.*$/, '').trim()).slice(0, 3);
+    if (names.length > 0) return names.join(' • ');
+    const channels = ['Dine-in'];
+    if (selectedRestaurant?.pickupEnabled) channels.push('Pickup');
+    if (selectedRestaurant?.deliveryEnabled) channels.push('Delivery');
+    return channels.join(' • ');
+  }, [activeCategories, selectedRestaurant?.deliveryEnabled, selectedRestaurant?.pickupEnabled]);
 
   const visibleItems = useMemo(() => {
     const q = query.trim().toLowerCase();
     return menuItems.filter((item) => {
-      if (!item.available && tab === 'menu') {
-        // still show unavailable but disabled
-      }
-      if (tab === 'bestsellers' && !(item.favorite || favorites[item.id])) return false;
+      if (!itemMatchesDiet(item, dietFilter)) return false;
+      if (activeFilter === 'specials' && !(item.favorite || favorites[item.id])) return false;
+      if (activeFilter !== 'all' && activeFilter !== 'specials' && item.categoryId !== activeFilter) return false;
       if (q && !`${item.name} ${item.description}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [favorites, menuItems, query, tab]);
+  }, [activeFilter, dietFilter, favorites, menuItems, query]);
 
   const sections = useMemo(() => {
-    return categories
-      .filter((c) => c.active)
+    const activeCats = categories.filter((c) => c.active !== false);
+    const catIds = new Set(activeCats.map((c) => c.id));
+    const grouped = activeCats
       .map((cat) => ({
         cat,
         items: visibleItems.filter((m) => m.categoryId === cat.id),
       }))
       .filter((s) => s.items.length > 0);
+    const uncategorized = visibleItems.filter((m) => !catIds.has(m.categoryId));
+    if (uncategorized.length > 0) {
+      grouped.push({
+        cat: { id: '__other', tenantId: '', name: 'Menu', sortOrder: 999, active: true },
+        items: uncategorized,
+      });
+    }
+    return grouped;
   }, [categories, visibleItems]);
 
   const toggleFavorite = (id: string) => {
@@ -114,7 +136,7 @@ export function MenuPage({
             </svg>
           </div>
           <div className="cust-menu-brand-text">
-            <div className="cust-menu-name">{selectedRestaurant?.tenantName ?? 'Restaurant'}</div>
+            <div className="cust-menu-name">{selectedRestaurant?.tenantName ?? ''}</div>
             <div className="cust-menu-tags">
               {selectedRestaurant?.branchName ? `${selectedRestaurant.branchName} • ${categoryTagline}` : categoryTagline}
             </div>
@@ -150,17 +172,57 @@ export function MenuPage({
         </div>
       )}
 
-      <div className="cust-menu-tabs" role="tablist" aria-label="Menu sections">
-        {TABS.map((t) => (
+      <div className="cust-menu-tabs" role="tablist" aria-label="Menu categories">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeFilter === 'all'}
+          className={`cust-menu-tab ${activeFilter === 'all' ? 'is-active' : ''}`}
+          onClick={() => setActiveFilter('all')}
+        >
+          All
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeFilter === 'specials'}
+          className={`cust-menu-tab ${activeFilter === 'specials' ? 'is-active' : ''}`}
+          onClick={() => setActiveFilter('specials')}
+        >
+          Specials
+        </button>
+        {onChangeDietFilter && (
+          <>
+            <button
+              type="button"
+              aria-pressed={dietFilter === 'VEG'}
+              className={`cust-menu-tab cust-menu-diet-pill ${dietFilter === 'VEG' ? 'is-veg-active' : ''}`}
+              onClick={() => onChangeDietFilter(dietFilter === 'VEG' ? 'ALL' : 'VEG')}
+            >
+              <span className="cust-menu-diet cust-menu-diet-veg" aria-hidden="true"><span /></span>
+              <span>Veg</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={dietFilter === 'NON_VEG'}
+              className={`cust-menu-tab cust-menu-diet-pill ${dietFilter === 'NON_VEG' ? 'is-nonveg-active' : ''}`}
+              onClick={() => onChangeDietFilter(dietFilter === 'NON_VEG' ? 'ALL' : 'NON_VEG')}
+            >
+              <span className="cust-menu-diet cust-menu-diet-nonveg" aria-hidden="true"><span /></span>
+              <span>Non-Veg</span>
+            </button>
+          </>
+        )}
+        {activeCategories.map((cat) => (
           <button
-            key={t.id}
+            key={cat.id}
             type="button"
             role="tab"
-            aria-selected={tab === t.id}
-            className={`cust-menu-tab ${tab === t.id ? 'is-active' : ''}`}
-            onClick={() => setTab(t.id)}
+            aria-selected={activeFilter === cat.id}
+            className={`cust-menu-tab ${activeFilter === cat.id ? 'is-active' : ''}`}
+            onClick={() => setActiveFilter(cat.id)}
           >
-            {t.label}
+            {cat.name}
           </button>
         ))}
       </div>
@@ -178,58 +240,22 @@ export function MenuPage({
         </div>
       )}
 
-      {tab === 'menu' && (
-        <div className="cust-menu-order-row">
-          {(['DINE_IN', 'ONLINE_PICKUP', 'DELIVERY'] as OrderType[]).map((t) => (
-            <button
-              key={t}
-              type="button"
-              className={`cust-menu-chip ${orderType === t ? 'is-active' : ''}`}
-              onClick={() => onChangeOrderType(t)}
-            >
-              {t === 'DINE_IN' ? 'Dine In' : t === 'ONLINE_PICKUP' ? 'Pickup' : 'Delivery'}
-            </button>
-          ))}
-          {orderType === 'DINE_IN' && (
-            <button type="button" className="cust-menu-chip" onClick={onOpenTablePicker}>
-              {selectedSeatLabel || 'Pick table'}
-            </button>
-          )}
-        </div>
-      )}
-
       <div className="cust-menu-body">
-        {tab === 'about' && (
+        {sections.length === 0 && (
           <div className="cust-menu-panel">
-            <h2>{selectedRestaurant?.tenantName}</h2>
-            <p>{selectedRestaurant?.branchName}</p>
-            <p className="cust-menu-muted">{selectedRestaurant?.address}</p>
-            <p className="cust-menu-muted">Hours: {selectedRestaurant?.businessHours}</p>
+            <p className="cust-menu-muted">
+              {!selectedRestaurant
+                ? 'Unable to load restaurant menu. Check that your backend is running and VITE_API_BASE_URL is configured.'
+                : query
+                  ? 'No dishes match your search.'
+                  : activeFilter === 'specials'
+                    ? 'No special dishes marked yet — tap All to browse the full menu.'
+                    : 'No menu items available yet.'}
+            </p>
           </div>
         )}
 
-        {tab === 'reviews' && (
-          <div className="cust-menu-panel">
-            <h2>Guest favourites</h2>
-            <p className="cust-menu-muted">Reviews will appear here after diners leave feedback.</p>
-          </div>
-        )}
-
-        {tab === 'deals' && (
-          <div className="cust-menu-panel">
-            <h2>Deals</h2>
-            <p className="cust-menu-muted">Apply coupons like WELCOME10 or FEAST100 at checkout.</p>
-          </div>
-        )}
-
-        {(tab === 'menu' || tab === 'bestsellers') && sections.length === 0 && (
-          <div className="cust-menu-panel">
-            <p className="cust-menu-muted">{query ? 'No dishes match your search.' : 'No menu items available yet.'}</p>
-          </div>
-        )}
-
-        {(tab === 'menu' || tab === 'bestsellers') &&
-          sections.map(({ cat, items }) => (
+        {sections.map(({ cat, items }) => (
             <section key={cat.id} className="cust-menu-section">
               <div className="cust-menu-section-head">
                 <h2>{cat.name}</h2>
@@ -265,8 +291,8 @@ export function MenuPage({
                         </div>
                         <p className="cust-menu-desc">{item.description}</p>
                         {item.includedItems && item.includedItems.length > 0 && (
-                          <div style={{ marginTop: 4, marginBottom: 6, fontSize: 11.5, color: '#4b5563', lineHeight: 1.4 }}>
-                            <span style={{ fontWeight: 700, color: '#1f2937' }}>Includes: </span>
+                          <div className="cust-menu-includes">
+                            <strong>Includes: </strong>
                             {item.includedItems.join(' · ')}
                           </div>
                         )}

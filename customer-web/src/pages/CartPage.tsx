@@ -24,7 +24,6 @@ export function CartPage({
   loyalty,
   quote,
   onUpdateQty,
-  onChangeOrderType,
   onOpenTablePicker,
   onChangeCouponCode,
   onChangeRedeemPoints,
@@ -40,7 +39,6 @@ export function CartPage({
   loyalty: CustomerProfileDto | null;
   quote: CartQuoteResponse | null;
   onUpdateQty: (idx: number, delta: number) => void;
-  onChangeOrderType: (t: OrderType) => void;
   onOpenTablePicker: () => void;
   onChangeCouponCode: (v: string) => void;
   onChangeRedeemPoints: (v: number) => void;
@@ -78,20 +76,15 @@ export function CartPage({
           </div>
           <div className="k-card">
             <h3 className="k-card-title">Server-Verified Quote</h3>
-            <div className="k-row" style={{ marginBottom: 10 }}>
-              <button type="button" className={`k-btn k-btn-sm ${orderType === 'DINE_IN' ? 'k-btn-primary' : ''}`} onClick={() => onChangeOrderType('DINE_IN')}>Dine In</button>
-              <button type="button" className={`k-btn k-btn-sm ${orderType === 'ONLINE_PICKUP' ? 'k-btn-primary' : ''}`} onClick={() => onChangeOrderType('ONLINE_PICKUP')}>Pickup</button>
-              <button type="button" className={`k-btn k-btn-sm ${orderType === 'DELIVERY' ? 'k-btn-primary' : ''}`} onClick={() => onChangeOrderType('DELIVERY')}>Delivery</button>
-            </div>
             {orderType === 'DINE_IN' && (
-              <div className="k-between" style={{ padding: '8px 10px', marginBottom: 10, borderRadius: 8, background: 'var(--info-soft)', color: '#1e40af', fontSize: 12.5 }}>
+              <div className="k-between cust-seat-pill">
                 <span>Seat: <strong>{selectedSeatLabel || 'Walk-In (NA)'}</strong></span>
                 <button type="button" className="k-btn k-btn-sm" onClick={onOpenTablePicker}>Select Table / Chair</button>
               </div>
             )}
             <div className="k-field">
-              <label className="k-label">Coupon Code (try WELCOME10 or FEAST100)</label>
-              <input className="k-input" value={couponCode} onChange={(e) => onChangeCouponCode(e.target.value)} placeholder="WELCOME10" />
+              <label className="k-label">Coupon Code</label>
+              <input className="k-input" value={couponCode} onChange={(e) => onChangeCouponCode(e.target.value)} placeholder="Enter coupon code" />
             </div>
             {userSignedIn && loyalty && (
               <div className="k-field">

@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
+import { ArrowLeft, ShoppingBag, UtensilsCrossed } from 'lucide-react';
 
 export function CustomerShell({
   title,
+  restaurantName,
   cartCount = 0,
   onHome,
   onMenu,
@@ -9,6 +11,7 @@ export function CustomerShell({
   children,
 }: {
   title?: string;
+  restaurantName?: string;
   cartCount?: number;
   onHome: () => void;
   onMenu: () => void;
@@ -18,18 +21,27 @@ export function CustomerShell({
   return (
     <div className="cust-shell">
       <header className="cust-shell-header">
-        <button type="button" className="cust-shell-brand" onClick={onHome} aria-label="Home">
-          Kalas
+        <button type="button" className="cust-menu-icon-btn" onClick={onHome} aria-label="Back to home">
+          <ArrowLeft size={21} strokeWidth={2.2} />
         </button>
-        {title ? <div className="cust-shell-title">{title}</div> : <div className="cust-shell-title" />}
+
+        <div className="cust-shell-heading">
+          <div className="cust-shell-title">{title || restaurantName || 'Order'}</div>
+          {restaurantName && title && (
+            <div className="cust-shell-sub">{restaurantName}</div>
+          )}
+        </div>
+
         <nav className="cust-shell-actions" aria-label="Quick links">
-          <button type="button" className="cust-shell-link" onClick={onMenu}>
-            MENU
+          <button type="button" className="cust-menu-icon-btn" onClick={onMenu} aria-label="Menu" title="Menu">
+            <UtensilsCrossed size={19} strokeWidth={2.1} />
           </button>
-          <button type="button" className="cust-shell-link" onClick={onCart}>
-            CART
-            {cartCount > 0 && <span className="cust-shell-badge">{cartCount}</span>}
-          </button>
+          {title !== 'Cart' && (
+            <button type="button" className="cust-menu-icon-btn cust-menu-bag" onClick={onCart} aria-label="Cart" title="Cart">
+              <ShoppingBag size={19} strokeWidth={2.1} />
+              {cartCount > 0 && <span className="cust-menu-bag-count">{cartCount}</span>}
+            </button>
+          )}
         </nav>
       </header>
       <main className="cust-shell-content">{children}</main>

@@ -201,7 +201,7 @@ export function TablesBookingPage({
                     </div>
 
                     {(slots.length > 0 || (tbl.status === 'RESERVED' && tbl.reservationTime)) && (
-                      <div style={{ background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: 6, padding: '6px 8px', fontSize: 11.5, color: '#5b21b6' }}>
+                      <div className="cust-reserved-box">
                         <strong>Reserved Slots:</strong>
                         {slots.length > 0 ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 2 }}>
@@ -237,8 +237,8 @@ export function TablesBookingPage({
                                   padding: '4px 9px',
                                   fontSize: 11.5,
                                   opacity: occupied ? 0.5 : 1,
-                                  background: occupied ? '#fef3c7' : undefined,
-                                  color: occupied ? '#92400e' : undefined,
+                                  background: occupied ? 'var(--warning-soft)' : undefined,
+                                  color: occupied ? 'var(--warning)' : undefined,
                                 }}
                                 onClick={() => toggleChair(tbl.id, c)}
                               >
@@ -344,7 +344,7 @@ export function TablesBookingPage({
               </div>
 
               {bookingError && (
-                <div className="k-banner k-banner-warning" style={{ marginBottom: 12, color: '#991b1b', background: '#fef2f2', borderColor: '#fecaca' }}>
+                <div className="k-banner k-banner-danger" style={{ marginBottom: 12 }}>
                   {bookingError}
                 </div>
               )}
@@ -470,7 +470,7 @@ export function TablesBookingPage({
               </div>
 
               {slotPreview && (
-                <div style={{ padding: '8px 10px', borderRadius: 6, background: '#f5f3ff', color: '#5b21b6', fontSize: 12, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
+                <div className="cust-reserved-box" style={{ fontSize: 12, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
                   <Clock size={14} /> Booking Slot: {slotPreview}
                 </div>
               )}

@@ -6,7 +6,7 @@ import App from './App';
 
 const CUSTOMER_PANEL_DEFAULTS = {
   panelId: 'customer',
-  panelName: 'Kalas Customer Portal',
+  panelName: 'Menu & Ordering',
   allowedRoles: ['CUSTOMER'],
   tokenStorage: 'localStorage' as const,
   idleTimeoutMinutes: 120,
@@ -27,7 +27,7 @@ function CustomerBootstrap() {
   }, []);
 
   if (!panelEnv) {
-    return <div style={{ padding: 40 }}>Loading Customer Portal...</div>;
+    return <div style={{ padding: 40 }}>Loading...</div>;
   }
 
   return (

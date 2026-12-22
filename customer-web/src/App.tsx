@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
+import { ApiClientError } from './core/api';
 import { useAuth, usePanelRoute, useToast } from './core/ui';
 import { createIdempotencyKey } from './core/permissions';
+import { useCustomerTheme } from './core/theme';
 import { getChannelBasePriceMinor, type CustomerSelectedLine } from './VariationAddonModal';
 import { CustomerShell } from './components/CustomerShell';
 import type {
@@ -17,7 +19,7 @@ import type {
 import { HomePage } from './pages/HomePage';
 import { TableQrScanPage } from './pages/TableQrScanPage';
 import { TablesBookingPage } from './pages/TablesBookingPage';
-import { MenuPage } from './pages/MenuPage';
+import { MenuPage, type DietFilter, type MenuTab } from './pages/MenuPage';
 import { CartPage, type CartEntry } from './pages/CartPage';
 import { CheckoutPage } from './pages/CheckoutPage';
 import { OrderTrackingPage } from './pages/OrderTrackingPage';
@@ -50,9 +52,12 @@ function readQrTableIdFromLocation(): string {
 }
 
 export default function App() {
-  const { api, user, loading } = useAuth();
+  const { api, user, loading, logout } = useAuth();
   const { pushToast } = useToast();
+  const { theme, toggleTheme } = useCustomerTheme();
   const [section, setSection] = usePanelRoute(ROUTES, 'home');
+  const [menuInitialTab, setMenuInitialTab] = useState<MenuTab>('all');
+  const [dietFilter, setDietFilter] = useState<DietFilter>('VEG');
 
   const [selectedRestaurant, setSelectedRestaurant] = useState<PublicRestaurantDto | null>(null);
   const [sections, setSections] = useState<FloorSectionDto[]>([]);
@@ -201,11 +206,16 @@ export default function App() {
         api.get<CustomerProfileDto>('/api/v1/customer/loyalty'),
       ]);
       setLoyalty(loy);
-      if (!trackedOrder && ords.length > 0) setTrackedOrder(ords[0]);
-    } catch {
-      // ignore if guest
+      if (ords.length > 0) {
+        setTrackedOrder((prev) => prev ?? ords[0]);
+      }
+    } catch (err) {
+      if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) {
+        setLoyalty(null);
+        await logout();
+      }
     }
-  }, [api, trackedOrder, user]);
+  }, [api, logout, user]);
 
   useEffect(() => {
     void loadDiscovery();
@@ -213,7 +223,12 @@ export default function App() {
 
   useEffect(() => {
     if (selectedRestaurant) {
+      document.title = selectedRestaurant.branchName
+        ? `${selectedRestaurant.tenantName} — ${selectedRestaurant.branchName}`
+        : selectedRestaurant.tenantName;
       void loadRestaurantMenu(selectedRestaurant);
+    } else {
+      document.title = 'Menu & Ordering';
     }
   }, [loadRestaurantMenu, selectedRestaurant]);
 
@@ -334,7 +349,7 @@ export default function App() {
       : `Table ${tableNumberLabel}`
     : '';
 
-  if (loading) return <div style={{ padding: 40 }}>Loading Customer Portal...</div>;
+  if (loading) return <div style={{ padding: 40 }}>Loading...</div>;
 
   // Only show loading screen while resolving an explicit table QR query/session.
   if (qrResolving) {
@@ -386,6 +401,13 @@ export default function App() {
   };
 
   if (section === 'home') {
+    const availableItems = menuItems.filter((m) => m.available);
+    const activeCatCount = categories.filter(
+      (c) => c.active !== false && menuItems.some((m) => m.categoryId === c.id)
+    ).length;
+    const popularItems = availableItems.filter((m) => m.favorite);
+    const dishPhotos = availableItems.map((m) => m.imageUrl).filter((u): u is string => Boolean(u));
+
     return (
       <HomePage
         restaurantName={selectedRestaurant?.tenantName}
@@ -395,10 +417,29 @@ export default function App() {
         seatLabel={selectedSeatLabel || undefined}
         sectionName={tableSectionLabel || undefined}
         tableCapacity={tableCapacityValue}
-        popularItems={menuItems.filter((m) => m.favorite && m.available).slice(0, 3)}
+        popularItems={popularItems.slice(0, 3)}
+        totalDishCount={availableItems.length}
+        categoryCount={activeCatCount}
+        specialsCount={popularItems.length}
+        heroImageUrl={dishPhotos[0]}
+        menuBannerImageUrl={dishPhotos[1] ?? dishPhotos[0]}
+        secondaryBannerImageUrl={dishPhotos[2] ?? dishPhotos[0]}
         cartCount={cartCount}
-        onOpenMenu={() => setSection('menu')}
+        hasTrackedOrder={Boolean(trackedOrder)}
+        dietFilter={dietFilter}
+        onChangeDietFilter={setDietFilter}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onOpenMenu={() => {
+          setMenuInitialTab('all');
+          setSection('menu');
+        }}
+        onOpenSpecials={() => {
+          setMenuInitialTab('specials');
+          setSection('menu');
+        }}
         onOpenCart={() => setSection('cart')}
+        onOpenTracking={() => setSection('tracking')}
         onOpenItem={(item) => {
           setSection('menu');
           addToCart(item);
@@ -446,9 +487,10 @@ export default function App() {
           selectedSeatLabel={selectedSeatLabel}
           tableSectionName={tableSectionLabel || undefined}
           cartCount={cartCount}
+          initialTab={menuInitialTab}
+          dietFilter={dietFilter}
+          onChangeDietFilter={setDietFilter}
           onBack={() => setSection('home')}
-          onChangeOrderType={setOrderType}
-          onOpenTablePicker={() => setSection('tables')}
           onViewCart={() => setSection('cart')}
           onAddToCart={addToCart}
         />
@@ -459,6 +501,7 @@ export default function App() {
   return (
     <CustomerShell
       title={SECTION_TITLE[section]}
+      restaurantName={selectedRestaurant?.tenantName}
       cartCount={cartCount}
       onHome={() => setSection('home')}
       onMenu={() => setSection('menu')}
@@ -528,7 +571,6 @@ export default function App() {
           onUpdateQty={(idx, delta) =>
             setCart((p) => p.map((x, i) => (i === idx ? { ...x, quantity: x.quantity + delta } : x)).filter((x) => x.quantity > 0))
           }
-          onChangeOrderType={setOrderType}
           onOpenTablePicker={() => setSection('tables')}
           onChangeCouponCode={setCouponCode}
           onChangeRedeemPoints={setRedeemPoints}
