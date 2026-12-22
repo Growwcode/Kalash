@@ -133,6 +133,15 @@ export function PosBillingScreen({
     OTHER: '',
   });
   const [removingLineId, setRemovingLineId] = useState<string | null>(null);
+  const splitInputRefs = useRef<Array<HTMLInputElement | null>>([]);
+
+  useEffect(() => {
+    if (!splitModalOpen) return;
+    const t = window.setTimeout(() => {
+      splitInputRefs.current[0]?.focus();
+    }, 40);
+    return () => window.clearTimeout(t);
+  }, [splitModalOpen]);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const catButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -354,10 +363,14 @@ export function PosBillingScreen({
     }
     rows.push(['footer-discount', 'footer-complimentary']);
     rows.push(['pay-CASH', 'pay-UPI', 'pay-CARD', 'pay-DUE', 'pay-OTHER', 'pay-PART']);
-    rows.push(['chk-paid', 'chk-loyalty', 'chk-sms']);
+    rows.push(
+      orderType === 'DINE_IN' && serviceChargeBps > 0
+        ? ['chk-paid', 'chk-svc', 'chk-loyalty', 'chk-sms']
+        : ['chk-paid', 'chk-loyalty', 'chk-sms']
+    );
     rows.push(['act-save', 'act-print', 'act-ebill', 'act-kot', 'act-hold']);
     return rows;
-  }, [editingOrder, onStartNewOrder, savedItems, cart]);
+  }, [editingOrder, onStartNewOrder, savedItems, cart, orderType, serviceChargeBps]);
 
   const prevFlatCartCtrlIdsRef = useRef<string[]>([]);
 
@@ -604,9 +617,14 @@ export function PosBillingScreen({
         if (ctrlId === 'footer-complimentary') return onUpdateMeta({ complimentary: !meta.complimentary });
         if (ctrlId.startsWith('pay-')) {
           const mode = ctrlId.slice(4) as PosSettlementPayMode;
+          if (mode === 'PART') {
+            if (canPrintOrEbill) return openSplitModal();
+            return onUpdateMeta({ payMode: 'PART', itsPaid: false });
+          }
           return onUpdateMeta({ payMode: mode });
         }
         if (ctrlId === 'chk-paid') return onUpdateMeta({ itsPaid: !meta.itsPaid });
+        if (ctrlId === 'chk-svc') return onUpdateMeta({ serviceChargeApplied: !meta.serviceChargeApplied });
         if (ctrlId === 'chk-loyalty') return onUpdateMeta({ loyaltyApplied: !meta.loyaltyApplied });
         if (ctrlId === 'chk-sms') return onUpdateMeta({ sendFeedbackSms: !meta.sendFeedbackSms });
         if (ctrlId === 'act-save') {
@@ -1481,6 +1499,11 @@ export function PosBillingScreen({
                   type="radio"
                   name="posPayMode"
                   checked={meta.payMode === mode}
+                  onClick={() => {
+                    if (mode === 'PART' && meta.payMode === 'PART' && canPrintOrEbill) {
+                      openSplitModal();
+                    }
+                  }}
                   onChange={() => {
                     if (mode === 'PART') {
                       if (canPrintOrEbill) {
@@ -1521,7 +1544,10 @@ export function PosBillingScreen({
             </label>
             {orderType === 'DINE_IN' && serviceChargeBps > 0 && (
               <label
-                className="pp-footer-toggle"
+                ref={(el) => {
+                  rightCtrlRefs.current['chk-svc'] = el;
+                }}
+                className={`pp-footer-toggle${focusZone === 'CART' && focusedCartCtrlId === 'chk-svc' ? ' kbd-active' : ''}`}
                 title="Uncheck if customer requests no service charge"
               >
                 <input
@@ -1780,17 +1806,20 @@ export function PosBillingScreen({
           </div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginBottom: 16 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginBottom: 12 }}>
           {([
             { id: 'CASH', label: 'Cash' },
             { id: 'UPI', label: 'UPI' },
             { id: 'CARD', label: 'Card' },
             { id: 'DUE', label: 'Due (Credit)' },
             { id: 'OTHER', label: 'Other' },
-          ] as const).map((m) => (
+          ] as const).map((m, idx, arr) => (
             <div key={m.id} style={{ display: 'grid', gridTemplateColumns: '110px 1fr auto', alignItems: 'center', gap: 8 }}>
               <label style={{ fontWeight: 700, fontSize: 13 }}>{m.label}</label>
               <input
+                ref={(el) => {
+                  splitInputRefs.current[idx] = el;
+                }}
                 className="k-input"
                 type="number"
                 step="0.01"
@@ -1798,6 +1827,36 @@ export function PosBillingScreen({
                 placeholder="₹ 0.00"
                 value={splitAmounts[m.id]}
                 onChange={(e) => setSplitAmounts((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    splitInputRefs.current[(idx + 1) % arr.length]?.focus();
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    splitInputRefs.current[(idx - 1 + arr.length) % arr.length]?.focus();
+                  } else if (e.key === 'f' || e.key === 'F') {
+                    e.preventDefault();
+                    if (splitRemainingMinor > 0) {
+                      const cur = Math.max(0, Math.round((Number(splitAmounts[m.id]) || 0) * 100));
+                      const next = cur + splitRemainingMinor;
+                      setSplitAmounts((prev) => ({ ...prev, [m.id]: (next / 100).toFixed(2) }));
+                    }
+                  } else if (e.key === 'F9' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+                    e.preventDefault();
+                    if (!splitSaving && splitEnteredMinor > 0 && !splitOverEntered) {
+                      void submitSplitFromModal(true);
+                    }
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (splitRemainingMinor === 0 && splitEnteredMinor > 0 && !splitOverEntered) {
+                      void submitSplitFromModal(false);
+                    } else if (idx < arr.length - 1) {
+                      splitInputRefs.current[idx + 1]?.focus();
+                    } else if (splitEnteredMinor > 0 && !splitOverEntered) {
+                      void submitSplitFromModal(false);
+                    }
+                  }
+                }}
               />
               <button
                 type="button"
@@ -1814,6 +1873,9 @@ export function PosBillingScreen({
               </button>
             </div>
           ))}
+        </div>
+        <div className="k-muted" style={{ fontSize: 11, marginBottom: 12 }}>
+          Keys: <strong>↑/↓</strong> move · <strong>F</strong> fill remaining · <strong>Enter</strong> next / Save · <strong>Ctrl+Enter</strong> Save &amp; Print · <strong>Esc</strong> close
         </div>
 
         <div className="k-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
