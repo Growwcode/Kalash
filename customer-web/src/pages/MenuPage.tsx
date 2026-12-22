@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Heart, QrCode, Search, ShoppingBag } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Heart, QrCode, Search, ShoppingBag, SlidersHorizontal, X } from 'lucide-react';
 import { formatMoneyMinor } from '../core/permissions';
 import { getChannelBasePriceMinor } from '../VariationAddonModal';
 import type { MenuCategoryDto, MenuItemDto, OrderType, PublicRestaurantDto } from '../core/contracts';
@@ -59,6 +59,50 @@ export function MenuPage({
   }, [initialTab]);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [fabCompact, setFabCompact] = useState(false);
+  const lastScrollYRef = useRef(0);
+  const filterWrapRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (searchOpen) {
+      const id = window.setTimeout(() => searchInputRef.current?.focus(), 60);
+      return () => window.clearTimeout(id);
+    }
+    searchInputRef.current?.blur();
+    return undefined;
+  }, [searchOpen]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    lastScrollYRef.current = window.scrollY;
+    const onScroll = () => {
+      const y = window.scrollY;
+      const delta = y - lastScrollYRef.current;
+      if (y <= 32) {
+        setFabCompact(false);
+      } else if (delta > 6) {
+        setFabCompact(true);
+      } else if (delta < -6) {
+        setFabCompact(false);
+      }
+      lastScrollYRef.current = y;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (filterWrapRef.current && !filterWrapRef.current.contains(e.target as Node)) {
+        setFilterOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [filterOpen]);
   const [favorites, setFavorites] = useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {};
     for (const item of menuItems) {
@@ -117,115 +161,94 @@ export function MenuPage({
 
   return (
     <div className="cust-menu">
-      <header className="cust-menu-top">
-        <button type="button" className="cust-menu-icon-btn" onClick={onBack} aria-label="Back">
-          <ArrowLeft size={22} strokeWidth={2.2} />
-        </button>
-
-        <div className="cust-menu-brand">
-          <div className="cust-menu-logo" aria-hidden="true">
-            <svg viewBox="0 0 40 40" width="34" height="34">
-              <path
-                d="M12 28c0-8 4-14 8-14s8 6 8 14M10 28h20M20 8c2.5 0 4 2 4 4.5S22 17 20 17s-4-2-4-4.5S17.5 8 20 8z"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </div>
-          <div className="cust-menu-brand-text">
-            <div className="cust-menu-name">{selectedRestaurant?.tenantName ?? ''}</div>
-            <div className="cust-menu-tags">
-              {selectedRestaurant?.branchName ? `${selectedRestaurant.branchName} • ${categoryTagline}` : categoryTagline}
-            </div>
-          </div>
-        </div>
-
-        <div className="cust-menu-top-actions">
+      <header className={`cust-menu-top ${searchOpen ? 'is-searching' : ''}`}>
+        <div className="cust-menu-nav-row" aria-hidden={searchOpen}>
           <button
             type="button"
             className="cust-menu-icon-btn"
-            aria-label="Search"
-            onClick={() => setSearchOpen((v) => !v)}
+            onClick={onBack}
+            aria-label="Back"
+            tabIndex={searchOpen ? -1 : 0}
           >
-            <Search size={20} strokeWidth={2.2} />
+            <ArrowLeft size={22} strokeWidth={2.2} />
           </button>
-          <button type="button" className="cust-menu-icon-btn cust-menu-bag" aria-label="Cart" onClick={onViewCart}>
-            <ShoppingBag size={20} strokeWidth={2.2} />
-            {cartCount > 0 && <span className="cust-menu-bag-count">{cartCount}</span>}
-          </button>
+
+          <div className="cust-menu-brand">
+            <div className="cust-menu-logo" aria-hidden="true">
+              <svg viewBox="0 0 40 40" width="34" height="34">
+                <path
+                  d="M12 28c0-8 4-14 8-14s8 6 8 14M10 28h20M20 8c2.5 0 4 2 4 4.5S22 17 20 17s-4-2-4-4.5S17.5 8 20 8z"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </div>
+            <div className="cust-menu-brand-text">
+              <div className="cust-menu-name">{selectedRestaurant?.tenantName ?? ''}</div>
+              <div className="cust-menu-tags">
+                {selectedRestaurant?.branchName ? `${selectedRestaurant.branchName} • ${categoryTagline}` : categoryTagline}
+              </div>
+            </div>
+          </div>
+
+          <div className="cust-menu-top-actions">
+            <button
+              type="button"
+              className="cust-menu-icon-btn"
+              aria-label="Search"
+              tabIndex={searchOpen ? -1 : 0}
+              onClick={() => setSearchOpen(true)}
+            >
+              <Search size={20} strokeWidth={2.2} />
+            </button>
+            <button
+              type="button"
+              className="cust-menu-icon-btn cust-menu-bag"
+              aria-label="Cart"
+              tabIndex={searchOpen ? -1 : 0}
+              onClick={onViewCart}
+            >
+              <ShoppingBag size={20} strokeWidth={2.2} />
+              {cartCount > 0 && <span className="cust-menu-bag-count">{cartCount}</span>}
+            </button>
+          </div>
+        </div>
+
+        <div className="cust-menu-search-layer" aria-hidden={!searchOpen}>
+          <div className="cust-menu-search">
+            <Search size={17} strokeWidth={2.1} />
+            <input
+              ref={searchInputRef}
+              value={query}
+              tabIndex={searchOpen ? 0 : -1}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setQuery('');
+                  setSearchOpen(false);
+                }
+              }}
+              placeholder="Search dishes…"
+              aria-label="Search dishes"
+            />
+            <button
+              type="button"
+              className="cust-menu-search-close"
+              aria-label="Close search"
+              tabIndex={searchOpen ? 0 : -1}
+              onClick={() => {
+                setQuery('');
+                setSearchOpen(false);
+              }}
+            >
+              <X size={17} strokeWidth={2.2} />
+            </button>
+          </div>
         </div>
       </header>
-
-      {searchOpen && (
-        <div className="cust-menu-search">
-          <Search size={16} />
-          <input
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search dishes…"
-            aria-label="Search dishes"
-          />
-        </div>
-      )}
-
-      <div className="cust-menu-tabs" role="tablist" aria-label="Menu categories">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeFilter === 'all'}
-          className={`cust-menu-tab ${activeFilter === 'all' ? 'is-active' : ''}`}
-          onClick={() => setActiveFilter('all')}
-        >
-          All
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeFilter === 'specials'}
-          className={`cust-menu-tab ${activeFilter === 'specials' ? 'is-active' : ''}`}
-          onClick={() => setActiveFilter('specials')}
-        >
-          Specials
-        </button>
-        {onChangeDietFilter && (
-          <>
-            <button
-              type="button"
-              aria-pressed={dietFilter === 'VEG'}
-              className={`cust-menu-tab cust-menu-diet-pill ${dietFilter === 'VEG' ? 'is-veg-active' : ''}`}
-              onClick={() => onChangeDietFilter(dietFilter === 'VEG' ? 'ALL' : 'VEG')}
-            >
-              <span className="cust-menu-diet cust-menu-diet-veg" aria-hidden="true"><span /></span>
-              <span>Veg</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={dietFilter === 'NON_VEG'}
-              className={`cust-menu-tab cust-menu-diet-pill ${dietFilter === 'NON_VEG' ? 'is-nonveg-active' : ''}`}
-              onClick={() => onChangeDietFilter(dietFilter === 'NON_VEG' ? 'ALL' : 'NON_VEG')}
-            >
-              <span className="cust-menu-diet cust-menu-diet-nonveg" aria-hidden="true"><span /></span>
-              <span>Non-Veg</span>
-            </button>
-          </>
-        )}
-        {activeCategories.map((cat) => (
-          <button
-            key={cat.id}
-            type="button"
-            role="tab"
-            aria-selected={activeFilter === cat.id}
-            className={`cust-menu-tab ${activeFilter === cat.id ? 'is-active' : ''}`}
-            onClick={() => setActiveFilter(cat.id)}
-          >
-            {cat.name}
-          </button>
-        ))}
-      </div>
 
       {selectedRestaurant && selectedSeatLabel && (
         <div className="cust-menu-seat-banner" role="status">
@@ -316,6 +339,109 @@ export function MenuPage({
               </div>
             </section>
           ))}
+      </div>
+
+      <div className="cust-menu-filter-dock" ref={filterWrapRef}>
+        <div
+          className={`cust-menu-filter-tray ${filterOpen ? 'is-open' : ''}`}
+          aria-hidden={!filterOpen}
+        >
+          {onChangeDietFilter && (
+            <div className="cust-menu-tray-row" role="group" aria-label="Dietary preference">
+              <button
+                type="button"
+                className={`cust-menu-tab ${dietFilter === 'ALL' ? 'is-active' : ''}`}
+                onClick={() => onChangeDietFilter('ALL')}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                className={`cust-menu-tab cust-menu-diet-pill ${dietFilter === 'VEG' ? 'is-veg-active' : ''}`}
+                onClick={() => onChangeDietFilter(dietFilter === 'VEG' ? 'ALL' : 'VEG')}
+              >
+                <span className="cust-menu-diet cust-menu-diet-veg" aria-hidden="true"><span /></span>
+                <span>Veg</span>
+              </button>
+              <button
+                type="button"
+                className={`cust-menu-tab cust-menu-diet-pill ${dietFilter === 'NON_VEG' ? 'is-nonveg-active' : ''}`}
+                onClick={() => onChangeDietFilter(dietFilter === 'NON_VEG' ? 'ALL' : 'NON_VEG')}
+              >
+                <span className="cust-menu-diet cust-menu-diet-nonveg" aria-hidden="true"><span /></span>
+                <span>Non-Veg</span>
+              </button>
+              {(activeFilter !== 'all' || dietFilter !== 'ALL') && (
+                <button
+                  type="button"
+                  className="cust-menu-tab"
+                  style={{ marginLeft: 'auto' }}
+                  onClick={() => {
+                    setActiveFilter('all');
+                    onChangeDietFilter('ALL');
+                  }}
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="cust-menu-tray-scroll" role="tablist" aria-label="Menu categories">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeFilter === 'all'}
+              className={`cust-menu-tab ${activeFilter === 'all' ? 'is-active' : ''}`}
+              onClick={() => setActiveFilter('all')}
+            >
+              All Menu
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeFilter === 'specials'}
+              className={`cust-menu-tab ${activeFilter === 'specials' ? 'is-active' : ''}`}
+              onClick={() => setActiveFilter('specials')}
+            >
+              Specials
+            </button>
+            {activeCategories.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                role="tab"
+                aria-selected={activeFilter === cat.id}
+                className={`cust-menu-tab ${activeFilter === cat.id ? 'is-active' : ''}`}
+                onClick={() => setActiveFilter(cat.id)}
+              >
+                {cat.name}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {(() => {
+          const activeFilterCount = (activeFilter !== 'all' ? 1 : 0) + (dietFilter !== 'ALL' ? 1 : 0);
+          const collapsed = fabCompact && !filterOpen;
+          return (
+            <button
+              type="button"
+              className={`cust-menu-fab ${collapsed ? 'is-compact' : ''}`}
+              onClick={() => setFilterOpen((v) => !v)}
+              aria-label={filterOpen ? 'Close filter tray' : 'Filter menu'}
+              aria-expanded={filterOpen}
+            >
+              {filterOpen ? (
+                <X size={17} strokeWidth={2.3} />
+              ) : (
+                <SlidersHorizontal size={17} strokeWidth={2.2} />
+              )}
+              <span className="cust-menu-fab-label">{filterOpen ? 'Close' : 'Filter'}</span>
+              {activeFilterCount > 0 && <span className="cust-menu-fab-count">{activeFilterCount}</span>}
+            </button>
+          );
+        })()}
       </div>
     </div>
   );

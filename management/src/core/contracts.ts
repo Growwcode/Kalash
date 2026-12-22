@@ -266,6 +266,10 @@ export interface BranchDto {
   onlineOrderingEnabled: boolean;
   deliveryEnabled: boolean;
   pickupEnabled: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  qrRadiusMeters?: number;
+  qrGeofenceEnabled?: boolean;
   kitchenStations: string[];
   deviceCount: number;
 }

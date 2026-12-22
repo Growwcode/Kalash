@@ -194,6 +194,17 @@ customerRouter.get('/public/restaurants/:slug/tables', asyncHandler(async (req, 
   sendOk(res, { sections: toDtoList(sections), tables: tableDtos, branchId }, req);
 }));
 
+function haversineDistanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 customerRouter.get('/public/table-qr/:tableId', asyncHandler(async (req, res) => {
   const table = await col(COLLECTIONS.tables).findOne({ _id: req.params.tableId });
   if (!table) throw ApiException.notFound('TABLE_NOT_FOUND', 'Table QR is invalid or expired.');
@@ -202,6 +213,29 @@ customerRouter.get('/public/table-qr/:tableId', asyncHandler(async (req, res) =>
     throw ApiException.forbidden('RESTAURANT_UNAVAILABLE', 'Restaurant is currently unavailable.');
   }
   const branch = await col(COLLECTIONS.branches).findOne({ _id: table.branchId, tenantId: table.tenantId });
+  if (branch?.qrGeofenceEnabled && typeof branch.latitude === 'number' && typeof branch.longitude === 'number') {
+    const rawLat = req.query.lat;
+    const rawLng = req.query.lng;
+    const userLat = rawLat !== undefined && rawLat !== '' ? Number(rawLat) : NaN;
+    const userLng = rawLng !== undefined && rawLng !== '' ? Number(rawLng) : NaN;
+    if (!Number.isFinite(userLat) || !Number.isFinite(userLng)) {
+      throw ApiException.forbidden(
+        'LOCATION_REQUIRED',
+        `Please allow location access to verify you are within ${Math.max(10, Number(branch.qrRadiusMeters ?? 100))}m of ${branch.name || tenant.name}.`
+      );
+    }
+    const distanceMeters = haversineDistanceMeters(userLat, userLng, branch.latitude, branch.longitude);
+    const radiusMeters = Math.max(10, Number(branch.qrRadiusMeters ?? 100));
+    if (distanceMeters > radiusMeters) {
+      throw ApiException.forbidden(
+        'OUTSIDE_RESTAURANT_RADIUS',
+        `You are ${Math.round(distanceMeters)}m away from ${branch.name || tenant.name}. Please scan the QR inside the restaurant (within ${radiusMeters}m).`
+      );
+    }
+  }
+  const section = table.sectionId
+    ? await col(COLLECTIONS.floorSections).findOne({ _id: table.sectionId, tenantId: table.tenantId })
+    : null;
   sendOk(res, {
     tenantId: String(tenant._id),
     tenantName: tenant.name,
@@ -209,10 +243,18 @@ customerRouter.get('/public/table-qr/:tableId', asyncHandler(async (req, res) =>
     branchId: String(branch?._id ?? table.branchId),
     branchName: branch?.name ?? '',
     address: branch?.address ?? '',
+    businessHours: branch?.businessHours ?? '09:00 - 23:00',
+    currency: 'INR',
+    deliveryEnabled: branch?.deliveryEnabled !== false,
+    pickupEnabled: branch?.pickupEnabled !== false,
     tableId: String(table._id),
     tableNumber: table.tableNumber,
+    sectionName: section?.name ?? table.sectionName ?? '',
     capacity: table.capacity,
     status: table.status,
+    qrGeofenceEnabled: Boolean(branch?.qrGeofenceEnabled),
+    qrRadiusMeters: Number(branch?.qrRadiusMeters ?? 100),
+    qrSessionTtlMinutes: 15,
   }, req);
 }));
 

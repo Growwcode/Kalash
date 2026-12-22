@@ -25,7 +25,8 @@ import { CheckoutPage } from './pages/CheckoutPage';
 import { OrderTrackingPage } from './pages/OrderTrackingPage';
 
 const ROUTES = ['home', 'tables', 'menu', 'cart', 'checkout', 'tracking'] as const;
-const QR_TABLE_STORAGE_KEY = 'kalas:customer:qrTableId';
+const QR_TABLE_STORAGE_KEY = 'kalas:customer:qrSession';
+const DEFAULT_QR_SESSION_TTL_MS = 15 * 60 * 1000;
 
 type CustomerRoute = (typeof ROUTES)[number];
 
@@ -35,7 +36,15 @@ type PublicTableQrDto = PublicRestaurantDto & {
   sectionName?: string;
   capacity?: number;
   status?: string;
+  qrGeofenceEnabled?: boolean;
+  qrRadiusMeters?: number;
+  qrSessionTtlMinutes?: number;
 };
+
+interface StoredQrSession {
+  tableId: string;
+  expiresAt: number;
+}
 
 const SECTION_TITLE: Partial<Record<CustomerRoute, string>> = {
   menu: 'Menu',
@@ -49,6 +58,39 @@ function readQrTableIdFromLocation(): string {
   if (typeof window === 'undefined') return '';
   const params = new URLSearchParams(window.location.search);
   return (params.get('table') || params.get('tableId') || '').trim();
+}
+
+function readStoredQrSession(): { session: StoredQrSession | null; wasExpired: boolean } {
+  if (typeof window === 'undefined') return { session: null, wasExpired: false };
+  const raw = sessionStorage.getItem(QR_TABLE_STORAGE_KEY);
+  if (!raw) return { session: null, wasExpired: false };
+  try {
+    const parsed = JSON.parse(raw) as Partial<StoredQrSession>;
+    if (parsed && typeof parsed.tableId === 'string' && typeof parsed.expiresAt === 'number') {
+      if (Date.now() < parsed.expiresAt) {
+        return { session: { tableId: parsed.tableId, expiresAt: parsed.expiresAt }, wasExpired: false };
+      }
+      sessionStorage.removeItem(QR_TABLE_STORAGE_KEY);
+      return { session: null, wasExpired: true };
+    }
+  } catch {
+    // ignore malformed storage
+  }
+  sessionStorage.removeItem(QR_TABLE_STORAGE_KEY);
+  return { session: null, wasExpired: false };
+}
+
+function getCurrentCoordinates(): Promise<{ lat: number; lng: number } | null> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+    );
+  });
 }
 
 export default function App() {
@@ -73,7 +115,15 @@ export default function App() {
   const [qrSectionName, setQrSectionName] = useState('');
   const [qrCapacity, setQrCapacity] = useState<number | undefined>(undefined);
   const [qrBound, setQrBound] = useState(false);
-  const [qrResolving, setQrResolving] = useState(() => Boolean(readQrTableIdFromLocation() || sessionStorage.getItem(QR_TABLE_STORAGE_KEY)));
+  const [qrExpiresAt, setQrExpiresAt] = useState<number | null>(null);
+  const [qrMinutesLeft, setQrMinutesLeft] = useState<number | null>(null);
+  const [qrExpired, setQrExpired] = useState(false);
+  const [qrError, setQrError] = useState<string | null>(null);
+  const [pendingQrTableId, setPendingQrTableId] = useState<string>('');
+  const [qrResolving, setQrResolving] = useState(() => {
+    if (readQrTableIdFromLocation()) return true;
+    return Boolean(readStoredQrSession().session);
+  });
   const [bookedTable, setBookedTable] = useState<{ tableNumber: string; reservationTime: string; guestCount: number } | null>(null);
   const [couponCode, setCouponCode] = useState('');
   const [redeemPoints, setRedeemPoints] = useState(0);
@@ -82,11 +132,40 @@ export default function App() {
   const [trackedOrder, setTrackedOrder] = useState<OrderDto | null>(null);
   const [loyalty, setLoyalty] = useState<CustomerProfileDto | null>(null);
 
-  const bindTableFromQr = useCallback(async (tableId: string) => {
+  const clearQrSessionState = useCallback(async (markExpired: boolean) => {
+    sessionStorage.removeItem(QR_TABLE_STORAGE_KEY);
+    setQrBound(false);
+    setQrExpiresAt(null);
+    setQrMinutesLeft(null);
+    setSelectedTableId('');
+    setSelectedChairNumbers([]);
+    setQrTableNumber('');
+    setQrSectionName('');
+    setQrCapacity(undefined);
+    setCart([]);
+    setQuote(null);
+    setTrackedOrder(null);
+    setOrderType('ONLINE_PICKUP');
+    if (markExpired) {
+      setQrExpired(true);
+    }
+    await logout();
+  }, [logout]);
+
+  const bindTableFromQr = useCallback(async (tableId: string, existingExpiresAt?: number | null) => {
     if (!tableId) return;
     setQrResolving(true);
+    setQrError(null);
+    setQrExpired(false);
+    setPendingQrTableId(tableId);
     try {
-      const resolved = await api.get<PublicTableQrDto>(`/api/v1/public/table-qr/${encodeURIComponent(tableId)}`);
+      const coords = await getCurrentCoordinates();
+      const qs = coords
+        ? `?lat=${encodeURIComponent(coords.lat)}&lng=${encodeURIComponent(coords.lng)}`
+        : '';
+      const resolved = await api.get<PublicTableQrDto>(
+        `/api/v1/public/table-qr/${encodeURIComponent(tableId)}${qs}`
+      );
       const restaurant: PublicRestaurantDto = {
         tenantId: resolved.tenantId,
         tenantName: resolved.tenantName,
@@ -99,6 +178,11 @@ export default function App() {
         deliveryEnabled: resolved.deliveryEnabled,
         pickupEnabled: resolved.pickupEnabled,
       };
+      const ttlMs = (resolved.qrSessionTtlMinutes ?? 15) * 60 * 1000 || DEFAULT_QR_SESSION_TTL_MS;
+      const nextExpiresAt = existingExpiresAt && existingExpiresAt > Date.now()
+        ? existingExpiresAt
+        : Date.now() + ttlMs;
+
       setSelectedRestaurant(restaurant);
       setSelectedTableId(resolved.tableId);
       setSelectedChairNumbers([]);
@@ -107,7 +191,13 @@ export default function App() {
       setQrCapacity(resolved.capacity);
       setOrderType('DINE_IN');
       setQrBound(true);
-      sessionStorage.setItem(QR_TABLE_STORAGE_KEY, resolved.tableId);
+      setQrExpiresAt(nextExpiresAt);
+      setQrMinutesLeft(Math.max(1, Math.ceil((nextExpiresAt - Date.now()) / 60000)));
+      setPendingQrTableId('');
+      sessionStorage.setItem(
+        QR_TABLE_STORAGE_KEY,
+        JSON.stringify({ tableId: resolved.tableId, expiresAt: nextExpiresAt } satisfies StoredQrSession)
+      );
       const currentSlug = typeof window !== 'undefined'
         ? window.location.pathname.replace(/^\/+|\/+$/g, '').split('/')[0]
         : '';
@@ -118,12 +208,12 @@ export default function App() {
         'success'
       );
       if (typeof window !== 'undefined') {
-        const url = new URL(window.location.href);
-        url.searchParams.set('table', resolved.tableId);
-        window.history.replaceState(null, '', `/${targetRoute}?${url.searchParams.toString()}`);
+        window.history.replaceState(null, '', `/${targetRoute}`);
       }
     } catch (err) {
       setQrBound(false);
+      setQrExpiresAt(null);
+      setQrMinutesLeft(null);
       setSelectedTableId('');
       setQrTableNumber('');
       setQrSectionName('');
@@ -137,7 +227,9 @@ export default function App() {
         const qs = url.searchParams.toString();
         window.history.replaceState(null, '', qs ? `${path}?${qs}` : path);
       }
-      pushToast(err instanceof Error ? err.message : 'Invalid table QR code', 'error');
+      const msg = err instanceof Error ? err.message : 'Invalid table QR code';
+      setQrError(msg);
+      pushToast(msg, 'error');
       throw err;
     } finally {
       setQrResolving(false);
@@ -146,16 +238,47 @@ export default function App() {
 
   useEffect(() => {
     const fromUrl = readQrTableIdFromLocation();
-    const fromStore = sessionStorage.getItem(QR_TABLE_STORAGE_KEY) || '';
-    const tableId = fromUrl || fromStore;
-    if (tableId && !qrBound) {
-      void bindTableFromQr(tableId).catch(() => undefined);
-    } else if (!tableId) {
+    if (fromUrl) {
+      void bindTableFromQr(fromUrl, null).catch(() => undefined);
+      return;
+    }
+    const { session, wasExpired } = readStoredQrSession();
+    if (session && !qrBound) {
+      void bindTableFromQr(session.tableId, session.expiresAt).catch(() => undefined);
+    } else if (wasExpired) {
+      setQrResolving(false);
+      void clearQrSessionState(true);
+    } else {
       setQrResolving(false);
     }
     // Only auto-bind once from URL/storage when landing; scanner calls bind directly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!qrBound || !qrExpiresAt) return;
+    const updateRemaining = () => {
+      const remainingMs = qrExpiresAt - Date.now();
+      if (remainingMs <= 0) {
+        setQrMinutesLeft(0);
+        void clearQrSessionState(true);
+        pushToast('Your 15-minute table QR session expired. Please scan the table QR again.', 'error');
+        return false;
+      }
+      setQrMinutesLeft(Math.max(1, Math.ceil(remainingMs / 60000)));
+      return true;
+    };
+    if (!updateRemaining()) return;
+    const timeoutId = window.setTimeout(() => {
+      void clearQrSessionState(true);
+      pushToast('Your 15-minute table QR session expired. Please scan the table QR again.', 'error');
+    }, Math.max(0, qrExpiresAt - Date.now()));
+    const intervalId = window.setInterval(updateRemaining, 30_000);
+    return () => {
+      window.clearTimeout(timeoutId);
+      window.clearInterval(intervalId);
+    };
+  }, [clearQrSessionState, pushToast, qrBound, qrExpiresAt]);
 
   const loadDiscovery = useCallback(async () => {
     try {
@@ -351,9 +474,21 @@ export default function App() {
 
   if (loading) return <div style={{ padding: 40 }}>Loading...</div>;
 
-  // Only show loading screen while resolving an explicit table QR query/session.
-  if (qrResolving) {
-    return <TableQrScanPage resolving />;
+  if (qrResolving || qrExpired || qrError) {
+    return (
+      <TableQrScanPage
+        resolving={qrResolving}
+        expired={qrExpired}
+        errorMessage={qrError}
+        onRetry={
+          pendingQrTableId
+            ? () => {
+                void bindTableFromQr(pendingQrTableId, null).catch(() => undefined);
+              }
+            : undefined
+        }
+      />
+    );
   }
 
   const cartCount = cart.reduce((a, b) => a + b.quantity, 0);
@@ -417,6 +552,7 @@ export default function App() {
         seatLabel={selectedSeatLabel || undefined}
         sectionName={tableSectionLabel || undefined}
         tableCapacity={tableCapacityValue}
+        qrMinutesLeft={qrMinutesLeft}
         popularItems={popularItems.slice(0, 3)}
         totalDishCount={availableItems.length}
         categoryCount={activeCatCount}

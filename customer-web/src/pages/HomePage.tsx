@@ -27,6 +27,7 @@ export function HomePage({
   seatLabel,
   sectionName,
   tableCapacity,
+  qrMinutesLeft,
   popularItems = [],
   totalDishCount = 0,
   categoryCount = 0,
@@ -55,6 +56,7 @@ export function HomePage({
   seatLabel?: string;
   sectionName?: string;
   tableCapacity?: number;
+  qrMinutesLeft?: number | null;
   popularItems?: MenuItemDto[];
   totalDishCount?: number;
   categoryCount?: number;
@@ -171,6 +173,7 @@ export function HomePage({
                   {seatLabel}
                   {sectionName ? ` · ${sectionName}` : ''}
                   {tableCapacity ? ` · ${tableCapacity} seats` : ''}
+                  {typeof qrMinutesLeft === 'number' && qrMinutesLeft > 0 ? ` · ${qrMinutesLeft}m left` : ''}
                 </span>
               </div>
             )}

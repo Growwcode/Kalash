@@ -199,6 +199,10 @@ businessRouter.post('/branches', asyncHandler(async (req, res) => {
     onlineOrderingEnabled: req.body?.onlineOrderingEnabled !== false,
     deliveryEnabled: req.body?.deliveryEnabled !== false,
     pickupEnabled: req.body?.pickupEnabled !== false,
+    latitude: req.body?.latitude !== undefined && req.body?.latitude !== null ? Number(req.body.latitude) : null,
+    longitude: req.body?.longitude !== undefined && req.body?.longitude !== null ? Number(req.body.longitude) : null,
+    qrRadiusMeters: Math.min(5000, Math.max(10, Math.round(Number(req.body?.qrRadiusMeters ?? 100)))),
+    qrGeofenceEnabled: Boolean(req.body?.qrGeofenceEnabled),
     kitchenStations,
     createdAt: now,
     updatedAt: now,
@@ -240,7 +244,48 @@ businessRouter.patch('/branches/:branchId', asyncHandler(async (req, res) => {
   for (const k of ['name', 'address', 'phone', 'businessHours', 'status', 'taxRateBps', 'serviceChargeBps', 'onlineOrderingEnabled', 'deliveryEnabled', 'pickupEnabled', 'kitchenStations']) {
     if (req.body?.[k] !== undefined) patch[k] = req.body[k];
   }
+  if (req.body?.latitude !== undefined) {
+    if (req.body.latitude === null || req.body.latitude === '') {
+      patch.latitude = null;
+    } else {
+      const lat = Number(req.body.latitude);
+      if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+        throw ApiException.badRequest('INVALID_LATITUDE', 'Latitude must be between -90 and 90.');
+      }
+      patch.latitude = lat;
+    }
+  }
+  if (req.body?.longitude !== undefined) {
+    if (req.body.longitude === null || req.body.longitude === '') {
+      patch.longitude = null;
+    } else {
+      const lng = Number(req.body.longitude);
+      if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+        throw ApiException.badRequest('INVALID_LONGITUDE', 'Longitude must be between -180 and 180.');
+      }
+      patch.longitude = lng;
+    }
+  }
+  if (req.body?.qrRadiusMeters !== undefined) {
+    const r = Number(req.body.qrRadiusMeters);
+    if (!Number.isFinite(r) || r < 10 || r > 5000) {
+      throw ApiException.badRequest('INVALID_RADIUS', 'QR radius must be between 10 and 5000 meters.');
+    }
+    patch.qrRadiusMeters = Math.round(r);
+  }
+  if (req.body?.qrGeofenceEnabled !== undefined) {
+    patch.qrGeofenceEnabled = Boolean(req.body.qrGeofenceEnabled);
+  }
+  const finalEnabled = patch.qrGeofenceEnabled ?? Boolean(existing.qrGeofenceEnabled);
+  const finalLat = patch.latitude !== undefined ? patch.latitude : existing.latitude;
+  const finalLng = patch.longitude !== undefined ? patch.longitude : existing.longitude;
+  if (finalEnabled && (typeof finalLat !== 'number' || typeof finalLng !== 'number')) {
+    throw ApiException.badRequest('COORDINATES_REQUIRED', 'Set branch latitude and longitude before enabling QR radius check.');
+  }
+
   await col(COLLECTIONS.branches).updateOne({ _id: existing._id }, { $set: patch });
+  publicCache.invalidatePrefix('public:');
+  await recordAudit(actor, actor.tenantId, String(existing._id), 'BRANCH_UPDATED', 'Branch', String(existing._id));
   sendOk(res, toDto(await col(COLLECTIONS.branches).findOne({ _id: existing._id })), req);
 }));
 

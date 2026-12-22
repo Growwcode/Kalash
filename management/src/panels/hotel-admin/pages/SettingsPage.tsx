@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
-import { Plus, Printer, Receipt, Save, Trash2 } from 'lucide-react';
-import { EmptyState, PageHeader } from '../../../core/ui';
+import React, { useEffect, useState } from 'react';
+import { LocateFixed, MapPin, Plus, Printer, Receipt, Save, Trash2 } from 'lucide-react';
+import { EmptyState, PageHeader, useAuth } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
 import { formatMoneyMinor } from '../../../core/permissions';
-import type { AggregatorConfigDto, HotelSettingsDto, PrinterRouteConfigDto } from '../../../core/contracts';
+import type { AggregatorConfigDto, BranchDto, HotelSettingsDto, PrinterRouteConfigDto } from '../../../core/contracts';
 
 export function SettingsPage({
   api,
@@ -18,7 +18,75 @@ export function SettingsPage({
   onReload: () => Promise<void>;
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
+  const { branches, activeBranchId, refreshProfile } = useAuth();
+  const activeBranch = branches.find((b) => b.id === activeBranchId) ?? branches[0] ?? null;
+
   const [saving, setSaving] = useState(false);
+  const [savingGeo, setSavingGeo] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [geoEnabled, setGeoEnabled] = useState(Boolean(activeBranch?.qrGeofenceEnabled));
+  const [geoLat, setGeoLat] = useState(activeBranch?.latitude !== undefined && activeBranch?.latitude !== null ? String(activeBranch.latitude) : '');
+  const [geoLng, setGeoLng] = useState(activeBranch?.longitude !== undefined && activeBranch?.longitude !== null ? String(activeBranch.longitude) : '');
+  const [geoRadius, setGeoRadius] = useState(String(activeBranch?.qrRadiusMeters ?? 100));
+
+  useEffect(() => {
+    setGeoEnabled(Boolean(activeBranch?.qrGeofenceEnabled));
+    setGeoLat(activeBranch?.latitude !== undefined && activeBranch?.latitude !== null ? String(activeBranch.latitude) : '');
+    setGeoLng(activeBranch?.longitude !== undefined && activeBranch?.longitude !== null ? String(activeBranch.longitude) : '');
+    setGeoRadius(String(activeBranch?.qrRadiusMeters ?? 100));
+  }, [activeBranch?.id, activeBranch?.qrGeofenceEnabled, activeBranch?.latitude, activeBranch?.longitude, activeBranch?.qrRadiusMeters]);
+
+  const handleUseCurrentLocation = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      pushToast('Geolocation is not supported in this browser.', 'error');
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGeoLat(pos.coords.latitude.toFixed(6));
+        setGeoLng(pos.coords.longitude.toFixed(6));
+        setLocating(false);
+        pushToast('Captured current restaurant coordinates.', 'success');
+      },
+      (err) => {
+        setLocating(false);
+        pushToast(err.message || 'Could not read current location.', 'error');
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  const handleSaveGeofence = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeBranch) return;
+    const lat = geoLat.trim() === '' ? null : Number(geoLat);
+    const lng = geoLng.trim() === '' ? null : Number(geoLng);
+    const radius = Math.round(Number(geoRadius));
+    if (geoEnabled && (lat === null || lng === null || !Number.isFinite(lat) || !Number.isFinite(lng))) {
+      pushToast('Enter valid latitude & longitude (or click Use Current Location) before enabling QR radius check.', 'error');
+      return;
+    }
+    if (!Number.isFinite(radius) || radius < 10 || radius > 5000) {
+      pushToast('QR radius must be between 10 and 5000 meters.', 'error');
+      return;
+    }
+    setSavingGeo(true);
+    try {
+      await api.patch<BranchDto>(`/api/v1/branches/${encodeURIComponent(activeBranch.id)}`, {
+        latitude: lat,
+        longitude: lng,
+        qrRadiusMeters: radius,
+        qrGeofenceEnabled: geoEnabled,
+      });
+      await refreshProfile();
+      pushToast(`QR radius settings saved for ${activeBranch.name}`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Unable to save QR radius settings', 'error');
+    } finally {
+      setSavingGeo(false);
+    }
+  };
 
   if (!settings) {
     return (
@@ -361,6 +429,90 @@ export function SettingsPage({
           </button>
         </form>
 
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {activeBranch && (
+          <form className="k-card" onSubmit={handleSaveGeofence}>
+            <div className="k-between" style={{ marginBottom: 10 }}>
+              <div className="k-row">
+                <MapPin size={18} color="var(--primary)" />
+                <h3 className="k-card-title" style={{ margin: 0 }}>
+                  QR Table Geofence Radius ({activeBranch.name})
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="k-btn k-btn-sm"
+                disabled={locating}
+                onClick={handleUseCurrentLocation}
+              >
+                <LocateFixed size={13} /> {locating ? 'Locating...' : 'Use Current Location'}
+              </button>
+            </div>
+            <p className="k-muted" style={{ margin: '0 0 12px' }}>
+              Restrict table QR scans so guests must be physically within your configured radius of the restaurant. Table sessions expire after 15 minutes.
+            </p>
+            <label className="k-row" style={{ gap: 8, cursor: 'pointer', fontSize: 13.5, fontWeight: 600, marginBottom: 12 }}>
+              <input
+                type="checkbox"
+                checked={geoEnabled}
+                onChange={(e) => setGeoEnabled(e.target.checked)}
+              />
+              Enable QR Location &amp; Radius Verification
+            </label>
+            <div className="k-grid k-grid-3" style={{ gap: 10 }}>
+              <div className="k-field">
+                <label className="k-label">Latitude</label>
+                <input
+                  className="k-input k-mono"
+                  type="number"
+                  step="0.000001"
+                  placeholder="19.060692"
+                  value={geoLat}
+                  onChange={(e) => setGeoLat(e.target.value)}
+                />
+              </div>
+              <div className="k-field">
+                <label className="k-label">Longitude</label>
+                <input
+                  className="k-input k-mono"
+                  type="number"
+                  step="0.000001"
+                  placeholder="72.833770"
+                  value={geoLng}
+                  onChange={(e) => setGeoLng(e.target.value)}
+                />
+              </div>
+              <div className="k-field">
+                <label className="k-label">Allowed Radius (meters)</label>
+                <input
+                  className="k-input"
+                  type="number"
+                  min={10}
+                  max={5000}
+                  step={5}
+                  value={geoRadius}
+                  onChange={(e) => setGeoRadius(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="k-row" style={{ gap: 6, marginBottom: 12 }}>
+              {[50, 100, 200, 500].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className={`k-btn k-btn-sm ${Number(geoRadius) === preset ? 'k-btn-primary' : ''}`}
+                  onClick={() => setGeoRadius(String(preset))}
+                >
+                  {preset}m
+                </button>
+              ))}
+            </div>
+            <button type="submit" className="k-btn k-btn-primary" disabled={savingGeo}>
+              <Save size={15} /> {savingGeo ? 'Saving Radius...' : 'Save QR Radius'}
+            </button>
+          </form>
+        )}
+
         <div className="k-card" style={{ position: 'sticky', top: 76 }}>
           <div className="k-row" style={{ marginBottom: 12 }}>
             <Receipt size={18} color="var(--primary)" />
@@ -408,6 +560,7 @@ export function SettingsPage({
               {settings.receiptFooter || 'Thank you for dining with us!'}
             </div>
           </div>
+        </div>
         </div>
       </div>
     </>
