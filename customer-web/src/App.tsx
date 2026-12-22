@@ -65,6 +65,8 @@ export default function App() {
   const [selectedTableId, setSelectedTableId] = useState('');
   const [selectedChairNumbers, setSelectedChairNumbers] = useState<number[]>([]);
   const [qrTableNumber, setQrTableNumber] = useState('');
+  const [qrSectionName, setQrSectionName] = useState('');
+  const [qrCapacity, setQrCapacity] = useState<number | undefined>(undefined);
   const [qrBound, setQrBound] = useState(false);
   const [qrResolving, setQrResolving] = useState(() => Boolean(readQrTableIdFromLocation() || sessionStorage.getItem(QR_TABLE_STORAGE_KEY)));
   const [bookedTable, setBookedTable] = useState<{ tableNumber: string; reservationTime: string; guestCount: number } | null>(null);
@@ -96,20 +98,31 @@ export default function App() {
       setSelectedTableId(resolved.tableId);
       setSelectedChairNumbers([]);
       setQrTableNumber(resolved.tableNumber);
+      setQrSectionName(resolved.sectionName || '');
+      setQrCapacity(resolved.capacity);
       setOrderType('DINE_IN');
       setQrBound(true);
       sessionStorage.setItem(QR_TABLE_STORAGE_KEY, resolved.tableId);
-      setSection('home');
-      pushToast(`Seated at Table ${resolved.tableNumber}. Call Waiter will notify staff for this table.`, 'success');
+      const currentSlug = typeof window !== 'undefined'
+        ? window.location.pathname.replace(/^\/+|\/+$/g, '').split('/')[0]
+        : '';
+      const targetRoute: CustomerRoute = currentSlug === 'menu' ? 'menu' : 'home';
+      setSection(targetRoute);
+      pushToast(
+        `Welcome to ${resolved.tenantName} (${resolved.branchName}) — Table ${resolved.tableNumber}${resolved.sectionName ? `, ${resolved.sectionName}` : ''}.`,
+        'success'
+      );
       if (typeof window !== 'undefined') {
         const url = new URL(window.location.href);
         url.searchParams.set('table', resolved.tableId);
-        window.history.replaceState(null, '', `/${url.pathname.replace(/^\/+|\/+$/g, '') || 'home'}?${url.searchParams.toString()}`);
+        window.history.replaceState(null, '', `/${targetRoute}?${url.searchParams.toString()}`);
       }
     } catch (err) {
       setQrBound(false);
       setSelectedTableId('');
       setQrTableNumber('');
+      setQrSectionName('');
+      setQrCapacity(undefined);
       sessionStorage.removeItem(QR_TABLE_STORAGE_KEY);
       if (typeof window !== 'undefined') {
         const url = new URL(window.location.href);
@@ -313,6 +326,8 @@ export default function App() {
 
   const selectedTableObj = publicTables.find((t) => t.id === selectedTableId) ?? null;
   const tableNumberLabel = selectedTableObj?.tableNumber || qrTableNumber;
+  const tableSectionLabel = selectedTableObj?.sectionName || qrSectionName;
+  const tableCapacityValue = selectedTableObj?.capacity ?? qrCapacity;
   const selectedSeatLabel = selectedTableId && tableNumberLabel
     ? selectedChairNumbers.length > 0
       ? `Table ${tableNumberLabel} (${selectedChairNumbers.map((c) => `C${c}`).join(', ')})`
@@ -332,8 +347,12 @@ export default function App() {
     return (
       <HomePage
         restaurantName={selectedRestaurant?.tenantName}
+        branchName={selectedRestaurant?.branchName}
+        address={selectedRestaurant?.address}
         businessHours={selectedRestaurant?.businessHours}
         seatLabel={selectedSeatLabel || undefined}
+        sectionName={tableSectionLabel || undefined}
+        tableCapacity={tableCapacityValue}
         popularItems={menuItems.filter((m) => m.favorite && m.available).slice(0, 3)}
         cartCount={cartCount}
         onOpenMenu={() => setSection('menu')}
@@ -382,6 +401,7 @@ export default function App() {
           menuItems={menuItems}
           orderType={orderType}
           selectedSeatLabel={selectedSeatLabel}
+          tableSectionName={tableSectionLabel || undefined}
           cartCount={cartCount}
           onBack={() => setSection('home')}
           onChangeOrderType={setOrderType}

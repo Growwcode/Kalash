@@ -18,7 +18,7 @@ export function usePanelRoute<T extends string>(
     if (typeof window !== 'undefined') {
       const currentSlug = window.location.pathname.replace(/^\/+|\/+$/g, '');
       if (!(validRoutes as readonly string[]).includes(currentSlug)) {
-        window.history.replaceState(null, '', `/${defaultRoute}`);
+        window.history.replaceState(null, '', `/${defaultRoute}${window.location.search}`);
       }
     }
     return () => window.removeEventListener('popstate', syncPath);
