@@ -22,6 +22,7 @@ export function AppShell({
   pendingOfflineCount = 0,
   showBranchSelector = true,
   showNodeSwitcher = false,
+  allowPasswordChange = false,
   topbarExtra,
   children,
 }: {
@@ -34,11 +35,13 @@ export function AppShell({
   pendingOfflineCount?: number;
   showBranchSelector?: boolean;
   showNodeSwitcher?: boolean;
+  allowPasswordChange?: boolean;
   topbarExtra?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const { api, user, branches, activeBranchId, setActiveBranchId, nodeMode, setNodeMode, logout } = useAuth();
   const { pushToast } = useToast();
+  const canChangePassword = Boolean(allowPasswordChange && user?.activeRole === 'HOTEL_ADMIN');
   const [pwOpen, setPwOpen] = useState(false);
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [pwSaving, setPwSaving] = useState(false);
@@ -193,19 +196,21 @@ export function AppShell({
             className={collapsed ? 'k-sidebar-user-actions-col' : 'k-row'}
             style={{ gap: 6, marginTop: collapsed ? 0 : 10 }}
           >
-            <button
-              type="button"
-              title="Change Password"
-              aria-label="Change Password"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                setPwOpen(true);
-              }}
-              className="k-btn k-btn-sm"
-              style={collapsed ? { width: '100%', padding: '7px' } : { flex: 1 }}
-            >
-              <Lock size={13} /> {!collapsed && 'Password'}
-            </button>
+            {canChangePassword && (
+              <button
+                type="button"
+                title="Change Password"
+                aria-label="Change Password"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setPwOpen(true);
+                }}
+                className="k-btn k-btn-sm"
+                style={collapsed ? { width: '100%', padding: '7px' } : { flex: 1 }}
+              >
+                <Lock size={13} /> {!collapsed && 'Password'}
+              </button>
+            )}
             <button
               type="button"
               title="Sign Out"
@@ -325,48 +330,50 @@ export function AppShell({
         </AnimatePresence>
       </div>
 
-      <Modal open={pwOpen} title="Change Account Password" onClose={() => setPwOpen(false)}>
-        <form onSubmit={handleChangePassword}>
-          <div className="k-field">
-            <label className="k-label">Current Password</label>
-            <input
-              className="k-input"
-              type="password"
-              required
-              value={pwForm.currentPassword}
-              onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })}
-            />
-          </div>
-          <div className="k-field">
-            <label className="k-label">New Password (min 6 chars)</label>
-            <input
-              className="k-input"
-              type="password"
-              required
-              minLength={6}
-              value={pwForm.newPassword}
-              onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })}
-            />
-          </div>
-          <div className="k-field">
-            <label className="k-label">Confirm New Password</label>
-            <input
-              className="k-input"
-              type="password"
-              required
-              minLength={6}
-              value={pwForm.confirmPassword}
-              onChange={(e) => setPwForm({ ...pwForm, confirmPassword: e.target.value })}
-            />
-          </div>
-          <div className="k-row" style={{ justifyContent: 'flex-end' }}>
-            <button type="button" className="k-btn" onClick={() => setPwOpen(false)}>Cancel</button>
-            <button type="submit" className="k-btn k-btn-primary" disabled={pwSaving}>
-              {pwSaving ? 'Updating...' : 'Update Password'}
-            </button>
-          </div>
-        </form>
-      </Modal>
+      {canChangePassword && (
+        <Modal open={pwOpen} title="Change Account Password" onClose={() => setPwOpen(false)}>
+          <form onSubmit={handleChangePassword}>
+            <div className="k-field">
+              <label className="k-label">Current Password</label>
+              <input
+                className="k-input"
+                type="password"
+                required
+                value={pwForm.currentPassword}
+                onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })}
+              />
+            </div>
+            <div className="k-field">
+              <label className="k-label">New Password (min 6 chars)</label>
+              <input
+                className="k-input"
+                type="password"
+                required
+                minLength={6}
+                value={pwForm.newPassword}
+                onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })}
+              />
+            </div>
+            <div className="k-field">
+              <label className="k-label">Confirm New Password</label>
+              <input
+                className="k-input"
+                type="password"
+                required
+                minLength={6}
+                value={pwForm.confirmPassword}
+                onChange={(e) => setPwForm({ ...pwForm, confirmPassword: e.target.value })}
+              />
+            </div>
+            <div className="k-row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="k-btn" onClick={() => setPwOpen(false)}>Cancel</button>
+              <button type="submit" className="k-btn k-btn-primary" disabled={pwSaving}>
+                {pwSaving ? 'Updating...' : 'Update Password'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </div>
   );
 }

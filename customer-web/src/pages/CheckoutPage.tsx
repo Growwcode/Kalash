@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, MapPin } from 'lucide-react';
 import { PageHeader } from '../core/ui';
 import { formatMoneyMinor } from '../core/permissions';
 import type { CartQuoteResponse, OrderType, UserProfileDto } from '../core/contracts';
@@ -8,6 +9,7 @@ export function CheckoutPage({
   orderType,
   selectedSeatLabel,
   cartEmpty,
+  cartCount,
   quote,
   onPlaceOrder,
 }: {
@@ -15,54 +17,118 @@ export function CheckoutPage({
   orderType: OrderType;
   selectedSeatLabel?: string;
   cartEmpty: boolean;
+  cartCount?: number;
   quote: CartQuoteResponse | null;
-  onPlaceOrder: (info: { guestName: string; guestPhone: string; paymentMethod: 'GATEWAY' | 'PAY_AT_PICKUP' | 'PAY_AT_COUNTER' }) => Promise<void>;
+  onPlaceOrder: (info: { guestName: string; guestPhone?: string; paymentMethod: 'GATEWAY' | 'PAY_AT_PICKUP' | 'PAY_AT_COUNTER' }) => Promise<void>;
 }) {
   const [guestName, setGuestName] = useState('');
-  const [guestPhone, setGuestPhone] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'GATEWAY' | 'PAY_AT_PICKUP' | 'PAY_AT_COUNTER'>('GATEWAY');
+  const [paymentMethod, setPaymentMethod] = useState<'GATEWAY' | 'PAY_AT_PICKUP' | 'PAY_AT_COUNTER'>(
+    orderType === 'TAKEAWAY' ? 'PAY_AT_COUNTER' : 'PAY_AT_COUNTER'
+  );
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (orderType === 'TAKEAWAY') {
+      setPaymentMethod('PAY_AT_COUNTER');
+    }
+  }, [orderType]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setSubmitting(true);
     try {
-      await onPlaceOrder({ guestName, guestPhone, paymentMethod });
+      await onPlaceOrder({ guestName, paymentMethod });
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <>
-      <PageHeader title="Checkout" subtitle={user ? `Ordering as ${user.fullName}` : 'Guest Checkout (no account required)'} />
-      <form className="k-card" style={{ maxWidth: 520 }} onSubmit={handleSubmit}>
-        {orderType === 'DINE_IN' && (
-          <div className="k-banner k-banner-info" style={{ marginBottom: 12 }}>
-            <span>Dine-In Seat: <strong>{selectedSeatLabel || 'Walk-In (NA)'}</strong></span>
+    <div style={{ maxWidth: 520, margin: '0 auto' }}>
+      <PageHeader title="Confirm Order" subtitle={user ? `Ordering as ${user.fullName}` : 'Enter your name and place your order'} />
+      <form className="k-card" onSubmit={handleSubmit}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            padding: '10px 12px',
+            borderRadius: 12,
+            background: 'var(--surface-muted)',
+            marginBottom: 14,
+            fontSize: 13.5,
+          }}
+        >
+          <span>
+            <strong>{orderType === 'TAKEAWAY' ? 'Take Away' : selectedSeatLabel || 'Dine In'}</strong>
+            {cartCount ? ` · ${cartCount} item${cartCount === 1 ? '' : 's'}` : ''}
+          </span>
+          {quote && <strong style={{ fontSize: 16 }}>{formatMoneyMinor(quote.totalMinor, quote.currency)}</strong>}
+        </div>
+
+        {orderType === 'TAKEAWAY' && (
+          <div className="k-banner k-banner-warning" style={{ marginBottom: 14, display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+            <MapPin size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+            <span>Your location near the restaurant will be checked, and payment is collected at the counter to confirm.</span>
           </div>
         )}
+
         {!user && (
-          <>
-            <div className="k-field"><label className="k-label">Your Name</label><input className="k-input" required value={guestName} onChange={(e) => setGuestName(e.target.value)} /></div>
-            <div className="k-field"><label className="k-label">Phone</label><input className="k-input" required value={guestPhone} onChange={(e) => setGuestPhone(e.target.value)} /></div>
-          </>
+          <div className="k-field">
+            <label className="k-label">Your Name</label>
+            <input
+              className="k-input"
+              required
+              placeholder="Enter your name"
+              value={guestName}
+              onChange={(e) => setGuestName(e.target.value)}
+            />
+          </div>
         )}
+
         <div className="k-field">
-          <label className="k-label">Payment Method</label>
-          <select className="k-select" value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as 'GATEWAY' | 'PAY_AT_PICKUP' | 'PAY_AT_COUNTER')}>
-            <option value="GATEWAY">Online Payment Gateway (Server-Verified)</option>
-            <option value={orderType === 'DINE_IN' ? 'PAY_AT_COUNTER' : 'PAY_AT_PICKUP'}>
-              {orderType === 'DINE_IN' ? 'Pay at Table / Counter' : 'Pay at Pickup Counter'}
-            </option>
-          </select>
+          <label className="k-label">Payment Option</label>
+          {orderType === 'TAKEAWAY' ? (
+            <div
+              style={{
+                padding: '12px 14px',
+                borderRadius: 10,
+                border: '1px solid var(--border)',
+                background: 'var(--surface-muted)',
+                fontWeight: 600,
+                fontSize: 14,
+              }}
+            >
+              Pay at Counter (when Cashier confirms your order)
+            </div>
+          ) : (
+            <select
+              className="k-select"
+              value={paymentMethod}
+              onChange={(e) => setPaymentMethod(e.target.value as 'GATEWAY' | 'PAY_AT_PICKUP' | 'PAY_AT_COUNTER')}
+            >
+              <option value="PAY_AT_COUNTER">Pay at Table / Counter</option>
+              <option value="GATEWAY">Pay Online</option>
+            </select>
+          )}
         </div>
-        {quote && <div style={{ marginBottom: 14, fontSize: 17 }}>Total Payable: <strong>{formatMoneyMinor(quote.totalMinor, quote.currency)}</strong></div>}
-        <button type="submit" className="k-btn k-btn-success" style={{ width: '100%', padding: 12 }} disabled={cartEmpty || submitting}>
-          {submitting ? 'Verifying Location & Placing Order...' : 'Confirm & Place Order'}
+
+        <button
+          type="submit"
+          className="k-btn k-btn-success"
+          style={{ width: '100%', padding: '13px 16px', fontSize: 15.5, fontWeight: 700, marginTop: 6 }}
+          disabled={cartEmpty || submitting}
+        >
+          <CheckCircle2 size={17} />
+          {submitting
+            ? 'Checking Location & Placing Order...'
+            : quote
+              ? `Place Order · ${formatMoneyMinor(quote.totalMinor, quote.currency)}`
+              : 'Place Order'}
         </button>
       </form>
-    </>
+    </div>
   );
 }

@@ -128,7 +128,12 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const [dayCloses, setDayCloses] = useState<DayCloseRecordDto[]>([]);
   const [gstr1, setGstr1] = useState<Gstr1SummaryDto | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
+  const [initialLoaded, setInitialLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setInitialLoaded(false);
+  }, [activeBranchId, user?.id]);
 
   const bQuery = activeBranchId ? `?branchId=${encodeURIComponent(activeBranchId)}` : '';
   const scopedQuery = bQuery;
@@ -177,6 +182,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     pick<KitchenTicketDto[]>(primary[10], setTickets);
     pick<FeedbackDto[]>(primary[11], setFeedbacks);
     pick<WaiterCallDto[]>(primary[12], setWaiterCalls);
+    setInitialLoaded(true);
     setDataLoading(false);
 
     // Phase 2: Secondary tabs & heavy reports in parallel without blocking initial screen
@@ -230,7 +236,9 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     onEvent: () => void loadData(),
   });
 
-  if (loading) return <PanelLoader title="Hotel Admin" subtitle="Loading owner console..." />;
+  if (loading || (user && activeBranchId && !initialLoaded)) {
+    return <PanelLoader title="Hotel Admin" subtitle="Loading owner console..." />;
+  }
   if (!user) {
     return (
       <LoginView
@@ -264,6 +272,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       onSelectSection={(id) => setSection(id as HotelAdminRoute)}
       wsConnected={connected}
       showBranchSelector={false}
+      allowPasswordChange={true}
       topbarExtra={panelSwitcher}
     >
       {loadError && (

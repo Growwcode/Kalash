@@ -27,13 +27,13 @@ export function SettingsPage({
   const [geoEnabled, setGeoEnabled] = useState(Boolean(activeBranch?.qrGeofenceEnabled));
   const [geoLat, setGeoLat] = useState(activeBranch?.latitude !== undefined && activeBranch?.latitude !== null ? String(activeBranch.latitude) : '');
   const [geoLng, setGeoLng] = useState(activeBranch?.longitude !== undefined && activeBranch?.longitude !== null ? String(activeBranch.longitude) : '');
-  const [geoRadius, setGeoRadius] = useState(String(activeBranch?.qrRadiusMeters ?? 100));
+  const [geoRadius, setGeoRadius] = useState(String(activeBranch?.qrRadiusMeters ?? 50));
 
   useEffect(() => {
     setGeoEnabled(Boolean(activeBranch?.qrGeofenceEnabled));
     setGeoLat(activeBranch?.latitude !== undefined && activeBranch?.latitude !== null ? String(activeBranch.latitude) : '');
     setGeoLng(activeBranch?.longitude !== undefined && activeBranch?.longitude !== null ? String(activeBranch.longitude) : '');
-    setGeoRadius(String(activeBranch?.qrRadiusMeters ?? 100));
+    setGeoRadius(String(activeBranch?.qrRadiusMeters ?? 50));
   }, [activeBranch?.id, activeBranch?.qrGeofenceEnabled, activeBranch?.latitude, activeBranch?.longitude, activeBranch?.qrRadiusMeters]);
 
   const handleUseCurrentLocation = () => {

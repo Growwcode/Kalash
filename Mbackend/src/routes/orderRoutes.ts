@@ -14,7 +14,7 @@ import { recordAudit } from '../services/auditService.js';
 
 export const orderRouter = Router();
 
-async function createKotTicketsForLines(order: any, lines: any[], actor: TenantPrincipal) {
+export async function createKotTicketsForLines(order: any, lines: any[], actor: TenantPrincipal) {
   if (!lines || lines.length === 0) return [];
   const byStation = new Map<string, any[]>();
   for (const line of lines) {
@@ -734,6 +734,20 @@ orderRouter.get(['/orders/live', '/orders/active'], asyncHandler(async (req, res
   sendOk(res, toDtoList(list), req);
 }));
 
+async function enrichOrdersWithTableNumbers(tenantId: string, orders: any[]) {
+  const missingTableIds = Array.from(
+    new Set(orders.filter((o) => o.tableId && !o.tableNumber).map((o) => String(o.tableId)))
+  );
+  if (missingTableIds.length === 0) return orders;
+  const tables = await col(COLLECTIONS.tables)
+    .find({ tenantId, _id: { $in: missingTableIds } }, { projection: { _id: 1, tableNumber: 1 } })
+    .toArray();
+  const tableNumMap = new Map(tables.map((t) => [String(t._id), t.tableNumber]));
+  return orders.map((o) =>
+    o.tableId && !o.tableNumber ? { ...o, tableNumber: tableNumMap.get(String(o.tableId)) ?? null } : o
+  );
+}
+
 // All orders
 orderRouter.get('/orders', asyncHandler(async (req, res) => {
   const actor = await requireAnyTenantPermission(req, 'orders.read_branch', 'orders.read_all', 'orders.read_assigned');
@@ -744,7 +758,8 @@ orderRouter.get('/orders', asyncHandler(async (req, res) => {
     filter.branchId = resolveBranchId(actor, branchIdParam);
   }
   const list = await col(COLLECTIONS.orders).find(filter).sort({ createdAt: -1 }).limit(500).toArray();
-  sendOk(res, toDtoList(list), req);
+  const enriched = await enrichOrdersWithTableNumbers(actor.tenantId!, list);
+  sendOk(res, toDtoList(enriched), req);
 }));
 
 // Assigned orders (waiter)
@@ -759,7 +774,8 @@ orderRouter.get('/orders/assigned', asyncHandler(async (req, res) => {
     })
     .sort({ createdAt: -1 })
     .toArray();
-  sendOk(res, toDtoList(list), req);
+  const enriched = await enrichOrdersWithTableNumbers(actor.tenantId!, list);
+  sendOk(res, toDtoList(enriched), req);
 }));
 
 // Order detail

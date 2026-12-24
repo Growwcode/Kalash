@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { Bell, LayoutGrid, Lock, LogOut, Search, UserCircle2, Wifi, WifiOff, X } from 'lucide-react';
+import { Bell, LayoutGrid, LogOut, Search, UserCircle2, Wifi, WifiOff, X } from 'lucide-react';
 import { type NodeTargetMode, useAuth } from './AuthContext';
-import { Modal, useToast } from './components';
 
 export interface NavSectionItem {
   id: string;
   label: string;
+  shortLabel?: string;
   icon?: React.ReactNode;
   badge?: string | number;
 }
@@ -51,12 +51,8 @@ export function AppShell({
   topbarExtra?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const { api, user, branches, activeBranchId, setActiveBranchId, nodeMode, setNodeMode, logout } = useAuth();
-  const { pushToast } = useToast();
-  const [pwOpen, setPwOpen] = useState(false);
+  const { user, branches, activeBranchId, setActiveBranchId, nodeMode, setNodeMode, logout } = useAuth();
   const [moreOpen, setMoreOpen] = useState(false);
-  const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
-  const [pwSaving, setPwSaving] = useState(false);
 
   const primaryOrder = mobilePrimaryIds && mobilePrimaryIds.length > 0 ? mobilePrimaryIds : navItems.slice(0, 4).map((i) => i.id);
   const primarySet = new Set(primaryOrder);
@@ -71,32 +67,6 @@ export function AppShell({
   const handleMobileSelect = (id: string) => {
     onSelectSection(id);
     setMoreOpen(false);
-  };
-
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (pwForm.newPassword.trim().length < 6) {
-      pushToast('New password must be at least 6 characters', 'error');
-      return;
-    }
-    if (pwForm.newPassword !== pwForm.confirmPassword) {
-      pushToast('New passwords do not match', 'error');
-      return;
-    }
-    setPwSaving(true);
-    try {
-      await api.post('/api/v1/auth/change-password', {
-        currentPassword: pwForm.currentPassword,
-        newPassword: pwForm.newPassword,
-      });
-      pushToast('Password changed successfully', 'success');
-      setPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
-      setPwOpen(false);
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to change password', 'error');
-    } finally {
-      setPwSaving(false);
-    }
   };
 
   return (
@@ -128,17 +98,9 @@ export function AppShell({
             <div style={{ color: '#9ca3af', marginTop: 2 }}>{user.activeRole.replace(/_/g, ' ')}</div>
             <button
               type="button"
-              onClick={() => setPwOpen(true)}
-              className="k-btn k-btn-sm"
-              style={{ marginTop: 10, width: '100%', background: 'rgba(255,255,255,0.08)', color: '#fff', borderColor: 'rgba(255,255,255,0.16)' }}
-            >
-              <Lock size={14} /> Change Password
-            </button>
-            <button
-              type="button"
               onClick={() => void logout()}
               className="k-btn k-btn-sm"
-              style={{ marginTop: 6, width: '100%', background: 'rgba(255,255,255,0.08)', color: '#fff', borderColor: 'rgba(255,255,255,0.16)' }}
+              style={{ marginTop: 10, width: '100%', background: 'rgba(255,255,255,0.08)', color: '#fff', borderColor: 'rgba(255,255,255,0.16)' }}
             >
               <LogOut size={14} /> Sign Out
             </button>
@@ -269,7 +231,7 @@ export function AppShell({
                   <span className="k-bottom-nav-badge">{badgeNum > 99 ? '99+' : badgeNum}</span>
                 )}
               </span>
-              <span className="k-bottom-nav-label">{item.label}</span>
+              <span className="k-bottom-nav-label">{item.shortLabel ?? item.label}</span>
             </button>
           );
         })}
@@ -346,17 +308,6 @@ export function AppShell({
               <div className="k-row" style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
                 <button
                   type="button"
-                  className="k-btn"
-                  style={{ flex: 1 }}
-                  onClick={() => {
-                    setMoreOpen(false);
-                    setPwOpen(true);
-                  }}
-                >
-                  <Lock size={14} /> Change Password
-                </button>
-                <button
-                  type="button"
                   className="k-btn k-btn-danger"
                   style={{ flex: 1 }}
                   onClick={() => {
@@ -371,49 +322,6 @@ export function AppShell({
           </div>
         </div>
       )}
-
-      <Modal open={pwOpen} title="Change Account Password" onClose={() => setPwOpen(false)}>
-        <form onSubmit={handleChangePassword}>
-          <div className="k-field">
-            <label className="k-label">Current Password</label>
-            <input
-              className="k-input"
-              type="password"
-              required
-              value={pwForm.currentPassword}
-              onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })}
-            />
-          </div>
-          <div className="k-field">
-            <label className="k-label">New Password (min 6 chars)</label>
-            <input
-              className="k-input"
-              type="password"
-              required
-              minLength={6}
-              value={pwForm.newPassword}
-              onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })}
-            />
-          </div>
-          <div className="k-field">
-            <label className="k-label">Confirm New Password</label>
-            <input
-              className="k-input"
-              type="password"
-              required
-              minLength={6}
-              value={pwForm.confirmPassword}
-              onChange={(e) => setPwForm({ ...pwForm, confirmPassword: e.target.value })}
-            />
-          </div>
-          <div className="k-row" style={{ justifyContent: 'flex-end' }}>
-            <button type="button" className="k-btn" onClick={() => setPwOpen(false)}>Cancel</button>
-            <button type="submit" className="k-btn k-btn-primary" disabled={pwSaving}>
-              {pwSaving ? 'Updating...' : 'Update Password'}
-            </button>
-          </div>
-        </form>
-      </Modal>
     </div>
   );
 }

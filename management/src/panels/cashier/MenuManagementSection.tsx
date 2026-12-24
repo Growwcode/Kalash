@@ -73,6 +73,16 @@ function itemToForm(item: MenuItemDto): ItemFormState {
   };
 }
 
+function resolveMediaUrl(url: string | undefined | null, baseUrl: string): string {
+  const raw = (url ?? '').trim();
+  if (!raw) return '';
+  if (raw.startsWith('/')) {
+    const clean = baseUrl.replace(/\/+$/, '');
+    return clean ? `${clean}${raw}` : raw;
+  }
+  return raw;
+}
+
 export function MenuManagementSection({
   api,
   categories,
@@ -387,7 +397,7 @@ export function MenuManagementSection({
                     }}
                   >
                     {form.imageUrl ? (
-                      <img src={form.imageUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <img src={resolveMediaUrl(form.imageUrl, api.getBaseUrl())} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                     ) : (
                       <ImagePlus size={28} color="#9ca3af" />
                     )}
@@ -556,7 +566,7 @@ export function MenuManagementSection({
                   <td>
                     {m.imageUrl ? (
                       <img
-                        src={m.imageUrl}
+                        src={resolveMediaUrl(m.imageUrl, api.getBaseUrl())}
                         alt=""
                         style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 8, display: 'block' }}
                       />

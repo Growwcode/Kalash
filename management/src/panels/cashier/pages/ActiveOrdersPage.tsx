@@ -16,6 +16,7 @@ export function ActiveOrdersPage({
   tables,
   waiterCalls = [],
   onOpenOrder,
+  onConfirmTakeaway,
   onOpenSplitPayment,
   onPrintTarget,
   onDiscardOrder,
@@ -29,6 +30,7 @@ export function ActiveOrdersPage({
   tables: DiningTableDto[];
   waiterCalls?: WaiterCallDto[];
   onOpenOrder: (order: OrderDto) => void;
+  onConfirmTakeaway?: (order: OrderDto) => void;
   onOpenSplitPayment: (invoice: InvoiceDto) => void;
   onPrintTarget: (target: PrintPreviewTarget) => void;
   onDiscardOrder: (order: OrderDto, reason: string) => Promise<void>;
@@ -264,6 +266,18 @@ export function ActiveOrdersPage({
                       <td className="k-muted">{new Date(o.createdAt).toLocaleTimeString()}</td>
                       <td>
                         <div className="k-row" style={{ gap: 6 }}>
+                          {(o.orderType === 'TAKEAWAY' || o.orderType === 'ONLINE_PICKUP') &&
+                            o.status === 'PENDING_WAITER' &&
+                            onConfirmTakeaway && (
+                              <button
+                                type="button"
+                                className="pp-btn-red"
+                                style={{ padding: '5px 10px', fontSize: 12, background: '#ea580c' }}
+                                onClick={() => onConfirmTakeaway(o)}
+                              >
+                                Confirm &amp; Pay
+                              </button>
+                            )}
                           {!['PAID', 'CANCELLED'].includes(o.status) && (
                             <button type="button" className="pp-btn-outline" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => onOpenOrder(o)}>
                               Open in POS

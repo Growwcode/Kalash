@@ -34,6 +34,11 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const [tickets, setTickets] = useState<KitchenTicketDto[]>([]);
   const [stations, setStations] = useState<KitchenStationDto[]>([]);
   const [nowMs, setNowMs] = useState(Date.now());
+  const [initialLoaded, setInitialLoaded] = useState(false);
+
+  useEffect(() => {
+    setInitialLoaded(false);
+  }, [activeBranchId, user?.id]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -51,6 +56,8 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       setStations(sts);
     } catch {
       // keep existing state on transient error
+    } finally {
+      setInitialLoaded(true);
     }
   }, [activeBranchId, api, user]);
 
@@ -70,7 +77,9 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     },
   });
 
-  if (loading) return <PanelLoader title="Kitchen Display (KDS)" subtitle="Loading live station tickets..." />;
+  if (loading || (user && activeBranchId && !initialLoaded)) {
+    return <PanelLoader title="Kitchen Display (KDS)" subtitle="Loading live station tickets..." />;
+  }
   if (!user) {
     return (
       <LoginView
