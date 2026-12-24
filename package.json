@@ -2,7 +2,7 @@
   "name": "kalas-hospitality-platform",
   "version": "1.0.0",
   "private": true,
-  "description": "Multi-tenant hospitality web platform (1 unified Spring Boot backend + 4 React web apps including unified Management portal for Hotel Admin, Manager, Cashier POS & Kitchen Display)",
+  "description": "Single-outlet hospitality platform (Node.js/MongoDB backend + Management portal for Hotel Admin, Manager, Cashier POS & Kitchen Display + Waiter & Customer apps)",
   "packageManager": "pnpm@10.33.0",
   "scripts": {
     "dev:backend": ".\\mvnw.cmd -f backend\\pom.xml spring-boot:run",
@@ -11,7 +11,6 @@
     "build:mbackend": "pnpm --filter @kalas/mbackend build",
     "start:mbackend": "pnpm --filter @kalas/mbackend start",
     "typecheck:mbackend": "pnpm --filter @kalas/mbackend typecheck",
-    "dev:super-admin": "pnpm --filter @kalas/super-admin-web dev",
     "dev:management": "pnpm --filter @kalas/management dev",
     "dev:hotel-admin": "pnpm --filter @kalas/management dev",
     "dev:manager": "pnpm --filter @kalas/management dev",

@@ -11,6 +11,7 @@ import { issueAccessToken } from '../security/jwt.js';
 import { defaultPermissionsForRole, ROLES } from '../security/permissions.js';
 import { currentPrincipal, optionalPrincipal } from '../security/tenantGuard.js';
 import { recordAudit } from '../services/auditService.js';
+import { publicCache } from '../services/cacheService.js';
 import {
   checkLoginLockout,
   clearLoginFailures,
@@ -123,6 +124,158 @@ authRouter.get('/health', (_req, res) => {
     timestamp: nowIso(),
   });
 });
+
+// One-time first-run hotel setup (permanently locked once a hotel exists)
+authRouter.get(
+  '/setup/status',
+  asyncHandler(async (_req, res) => {
+    const tenantCount = await col(COLLECTIONS.tenants).countDocuments();
+    sendOk(res, { needsSetup: tenantCount === 0 });
+  })
+);
+
+authRouter.post(
+  '/setup/initialize',
+  asyncHandler(async (req, res) => {
+    const existingCount = await col(COLLECTIONS.tenants).countDocuments();
+    if (existingCount > 0) {
+      throw ApiException.forbidden(
+        'SETUP_ALREADY_COMPLETED',
+        'Hotel setup is already completed. Please sign in with your Hotel Admin account.'
+      );
+    }
+
+    const hotelName = String(req.body?.hotelName ?? '').trim();
+    const address = String(req.body?.address ?? '').trim();
+    const phone = String(req.body?.phone ?? '').trim();
+    const ownerName = String(req.body?.ownerName ?? '').trim();
+    const ownerEmail = String(req.body?.ownerEmail ?? '').trim().toLowerCase();
+    const ownerPassword = String(req.body?.ownerPassword ?? '');
+
+    if (!hotelName) throw ApiException.badRequest('NAME_REQUIRED', 'Hotel name is required.');
+    if (!ownerName) throw ApiException.badRequest('OWNER_NAME_REQUIRED', 'Admin name is required.');
+    if (!ownerEmail || !ownerEmail.includes('@')) {
+      throw ApiException.badRequest('EMAIL_INVALID', 'A valid admin email is required.');
+    }
+    if (ownerPassword.length < 6) {
+      throw ApiException.badRequest('WEAK_PASSWORD', 'Password must be at least 6 characters.');
+    }
+    if (await col(COLLECTIONS.users).findOne({ emailNormalized: ownerEmail })) {
+      throw ApiException.conflict('EMAIL_IN_USE', 'This email is already registered.');
+    }
+
+    const slug =
+      hotelName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'hotel';
+    const now = nowIso();
+    const tenantId = newId();
+    const branchId = newId();
+    const userId = newId();
+    const membershipId = newId();
+    const kitchenStations = ['HOT_KITCHEN', 'COLD_BAR'];
+
+    const tenant = {
+      _id: tenantId,
+      name: hotelName,
+      slug,
+      category: 'RESTAURANT',
+      region: 'IN',
+      status: 'ACTIVE',
+      ownerEmail,
+      ownerName,
+      planId: 'SELF_HOSTED',
+      branchCount: 1,
+      deviceCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await col(COLLECTIONS.tenants).insertOne(tenant);
+
+    await col(COLLECTIONS.hotels).insertOne({
+      _id: newId(),
+      tenantId,
+      businessName: hotelName,
+      legalName: hotelName,
+      receiptHeader: hotelName,
+      receiptFooter: 'Thank you for dining with us!',
+      defaultTaxRateBps: 500,
+      serviceChargeBps: 0,
+      currency: 'INR',
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await col(COLLECTIONS.branches).insertOne({
+      _id: branchId,
+      tenantId,
+      code: `${slug.slice(0, 4).toUpperCase()}-01`,
+      name: hotelName,
+      address: address || 'Main Street',
+      phone: phone || '',
+      businessHours: '09:00 - 23:00',
+      status: 'OPEN',
+      taxRateBps: 500,
+      serviceChargeBps: 0,
+      onlineOrderingEnabled: true,
+      deliveryEnabled: true,
+      pickupEnabled: true,
+      kitchenStations,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    for (const st of kitchenStations) {
+      await col(COLLECTIONS.kitchenStations).insertOne({
+        _id: newId(),
+        tenantId,
+        branchId,
+        code: st,
+        name: st.replace(/_/g, ' '),
+        active: true,
+        paused: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    const user = {
+      _id: userId,
+      emailNormalized: ownerEmail,
+      fullName: ownerName,
+      phone,
+      passwordHash: await bcrypt.hash(ownerPassword, 10),
+      status: 'ACTIVE',
+      platformUser: false,
+      mfaEnabled: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await col(COLLECTIONS.users).insertOne(user);
+
+    const membership = {
+      _id: membershipId,
+      userId,
+      tenantId,
+      branchIds: [branchId],
+      defaultBranchId: branchId,
+      role: ROLES.HOTEL_ADMIN,
+      permissions: defaultPermissionsForRole(ROLES.HOTEL_ADMIN),
+      maxDiscountPercent: 100,
+      maxRefundMinor: 0,
+      status: 'ACTIVE',
+      onDuty: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await col(COLLECTIONS.memberships).insertOne(membership);
+
+    publicCache.invalidatePrefix('public:');
+    const tokens = await issueTokens(user, membership, [membership], 'first-time-setup');
+    sendOk(res, { ...tokens, hotelName, slug, branchId }, req);
+  })
+);
 
 // Login
 authRouter.post(

@@ -1,5 +1,4 @@
 packages:
-  - "super-admin-web"
   - "management"
   - "waiter-web"
   - "customer-web"

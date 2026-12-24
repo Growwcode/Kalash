@@ -25,7 +25,6 @@ import { billingRouter } from './routes/billingRoutes.js';
 import { inventoryRouter } from './routes/inventoryRoutes.js';
 import { managerRouter } from './routes/managerRoutes.js';
 import { customerRouter } from './routes/customerRoutes.js';
-import { platformRouter } from './routes/platformRoutes.js';
 import { syncRouter } from './routes/syncRoutes.js';
 import { mediaRouter } from './routes/mediaRoutes.js';
 
@@ -108,6 +107,7 @@ app.use('/api/v1', globalApiLimiter);
 app.use('/api/v1/auth/login', authLimiter);
 app.use('/api/v1/auth/customer-register', authLimiter);
 app.use('/api/v1/auth/refresh', authLimiter);
+app.use('/api/v1/setup/initialize', authLimiter);
 app.use('/api/v1/customer/orders/guest', guestWriteLimiter);
 app.use('/api/v1/customer/tables/book/guest', guestWriteLimiter);
 app.use('/api/v1/customer/waiter-calls/guest', guestWriteLimiter);
@@ -124,7 +124,6 @@ app.use('/api/v1', billingRouter);
 app.use('/api/v1', inventoryRouter);
 app.use('/api/v1', managerRouter);
 app.use('/api/v1', customerRouter);
-app.use('/api/v1/platform', platformRouter);
 app.use('/api/v1/sync', syncRouter);
 app.use('/api/v1/media', mediaRouter);
 

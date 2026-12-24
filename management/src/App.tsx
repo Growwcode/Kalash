@@ -48,13 +48,160 @@ function PanelSwitcher({
   );
 }
 
+function FirstTimeSetupView({ onComplete }: { onComplete: (email: string, password: string) => Promise<void> }) {
+  const { api } = useAuth();
+  const [form, setForm] = useState({
+    hotelName: '',
+    address: '',
+    phone: '',
+    ownerName: '',
+    ownerEmail: '',
+    ownerPassword: '',
+  });
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (form.ownerPassword.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await api.post('/api/v1/setup/initialize', form);
+      await onComplete(form.ownerEmail.trim().toLowerCase(), form.ownerPassword);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to complete hotel setup.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      style={{
+        minHeight: '100vh',
+        display: 'grid',
+        placeItems: 'center',
+        padding: 20,
+        background: 'var(--bg)',
+      }}
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="k-card"
+        style={{ width: '100%', maxWidth: 460, padding: 28, display: 'flex', flexDirection: 'column', gap: 14 }}
+      >
+        <div>
+          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800 }}>First-Time Hotel Setup</h1>
+          <p className="k-muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
+            Create your hotel profile and Hotel Admin login. This screen disappears once setup is done.
+          </p>
+        </div>
+        {error && <div className="k-banner k-banner-danger">{error}</div>}
+        <div className="k-field" style={{ margin: 0 }}>
+          <label className="k-label">Hotel Name *</label>
+          <input
+            className="k-input"
+            required
+            placeholder="e.g. Hotel Royal Spice"
+            value={form.hotelName}
+            onChange={(e) => setForm({ ...form, hotelName: e.target.value })}
+          />
+        </div>
+        <div className="k-grid k-grid-2" style={{ gap: 10 }}>
+          <div className="k-field" style={{ margin: 0 }}>
+            <label className="k-label">Phone</label>
+            <input
+              className="k-input"
+              placeholder="+91..."
+              value={form.phone}
+              onChange={(e) => setForm({ ...form, phone: e.target.value })}
+            />
+          </div>
+          <div className="k-field" style={{ margin: 0 }}>
+            <label className="k-label">Address</label>
+            <input
+              className="k-input"
+              placeholder="City / Area"
+              value={form.address}
+              onChange={(e) => setForm({ ...form, address: e.target.value })}
+            />
+          </div>
+        </div>
+        <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="k-field" style={{ margin: 0 }}>
+            <label className="k-label">Admin Full Name *</label>
+            <input
+              className="k-input"
+              required
+              placeholder="Owner Name"
+              value={form.ownerName}
+              onChange={(e) => setForm({ ...form, ownerName: e.target.value })}
+            />
+          </div>
+          <div className="k-field" style={{ margin: 0 }}>
+            <label className="k-label">Admin Email *</label>
+            <input
+              className="k-input"
+              type="email"
+              required
+              placeholder="owner@hotel.com"
+              value={form.ownerEmail}
+              onChange={(e) => setForm({ ...form, ownerEmail: e.target.value })}
+            />
+          </div>
+          <div className="k-field" style={{ margin: 0 }}>
+            <label className="k-label">Admin Password (min 6 chars) *</label>
+            <input
+              className="k-input"
+              type="password"
+              required
+              minLength={6}
+              placeholder="Create password"
+              value={form.ownerPassword}
+              onChange={(e) => setForm({ ...form, ownerPassword: e.target.value })}
+            />
+          </div>
+        </div>
+        <button type="submit" className="k-btn k-btn-primary" disabled={submitting} style={{ justifyContent: 'center', padding: '10px 14px' }}>
+          {submitting ? 'Setting up hotel...' : 'Create Hotel & Sign In'}
+        </button>
+      </form>
+    </div>
+  );
+}
+
 export default function App() {
-  const { user, loading } = useAuth();
+  const { api, user, loading, login } = useAuth();
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [setupChecked, setSetupChecked] = useState(false);
   const [selectedPanelId, setSelectedPanelId] = useState<ManagementPanelId>(() => {
     const fromUrl = typeof window !== 'undefined' ? resolvePanelFromPathname(window.location.pathname) : null;
     if (fromUrl) return fromUrl;
     return getStoredPanelId() ?? 'hotel-admin';
   });
+
+  useEffect(() => {
+    if (user || setupChecked) return;
+    let active = true;
+    api
+      .get<{ needsSetup: boolean }>('/api/v1/setup/status')
+      .then((res) => {
+        if (active) setNeedsSetup(Boolean(res?.needsSetup));
+      })
+      .catch(() => {
+        if (active) setNeedsSetup(false);
+      })
+      .finally(() => {
+        if (active) setSetupChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, setupChecked, user]);
 
   const switchPanel = useCallback((nextPanelId: ManagementPanelId, replace = false) => {
     const panel = getPanelById(nextPanelId);
@@ -143,6 +290,17 @@ export default function App() {
   }
 
   if (!user) {
+    if (needsSetup) {
+      return (
+        <FirstTimeSetupView
+          onComplete={async (email, password) => {
+            setNeedsSetup(false);
+            const profile = await login(email, password, 'HOTEL_ADMIN');
+            handleAuthenticated('hotel-admin', profile.activeRole);
+          }}
+        />
+      );
+    }
     return (
       <LoginView
         panelTitle="Kalas Management"
