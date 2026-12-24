@@ -1,6 +1,6 @@
 import type { Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
-import { env } from '../config/env.js';
+import { env, isOriginAllowed } from '../config/env.js';
 import { parseAccessToken } from '../security/jwt.js';
 import { resolvePrincipal } from '../security/authMiddleware.js';
 import { principalCanAccessBranch, type TenantPrincipal } from '../security/permissions.js';
@@ -58,7 +58,7 @@ export function attachStompServer(server: Server): WebSocketServer {
         return;
       }
       const origin = info.origin;
-      if (origin && env.nodeEnv === 'production' && !env.corsAllowedOrigins.includes(origin)) {
+      if (origin && env.nodeEnv === 'production' && !isOriginAllowed(origin, env.corsAllowedOrigins)) {
         cb(false, 403, 'Origin not allowed');
         return;
       }

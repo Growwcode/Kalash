@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowRight, Check, RefreshCw, X } from 'lucide-react';
-import { EmptyState, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
+import { DashboardSkeleton, EmptyState, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
 import { formatElapsedSeconds, formatMoneyMinor } from '../../../core/permissions';
 import type {
@@ -60,8 +60,8 @@ export function DashboardPage({
   if (dataLoading && !dashboard) {
     return (
       <>
-        <PageHeader title="Operations Dashboard" subtitle="Loading live branch operations..." />
-        <div className="k-card">Fetching floor, kitchen, inventory, and approval queues...</div>
+        <PageHeader title="Operations Dashboard" subtitle="Live floor, kitchen workload, stock alerts, and pending approvals." />
+        <DashboardSkeleton />
       </>
     );
   }

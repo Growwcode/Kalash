@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiClientError } from './core/api';
-import { useAuth, usePanelRoute, useToast } from './core/ui';
+import { PanelLoader, useAuth, usePanelRoute, useToast } from './core/ui';
 import { createIdempotencyKey } from './core/permissions';
 import { useCustomerTheme } from './core/theme';
 import { getChannelBasePriceMinor, type CustomerSelectedLine } from './VariationAddonModal';
@@ -26,7 +26,7 @@ import { OrderTrackingPage } from './pages/OrderTrackingPage';
 
 const ROUTES = ['home', 'tables', 'menu', 'cart', 'checkout', 'tracking'] as const;
 const QR_TABLE_STORAGE_KEY = 'kalas:customer:qrSession';
-const DEFAULT_QR_SESSION_TTL_MS = 15 * 60 * 1000;
+const DEFAULT_QR_SESSION_TTL_MS = 120 * 60 * 1000;
 
 type CustomerRoute = (typeof ROUTES)[number];
 
@@ -115,6 +115,7 @@ export default function App() {
   const [qrSectionName, setQrSectionName] = useState('');
   const [qrCapacity, setQrCapacity] = useState<number | undefined>(undefined);
   const [qrBound, setQrBound] = useState(false);
+  const [qrGeofenceEnabled, setQrGeofenceEnabled] = useState(false);
   const [qrExpiresAt, setQrExpiresAt] = useState<number | null>(null);
   const [qrMinutesLeft, setQrMinutesLeft] = useState<number | null>(null);
   const [qrExpired, setQrExpired] = useState(false);
@@ -135,22 +136,41 @@ export default function App() {
   const clearQrSessionState = useCallback(async (markExpired: boolean) => {
     sessionStorage.removeItem(QR_TABLE_STORAGE_KEY);
     setQrBound(false);
+    setQrGeofenceEnabled(false);
     setQrExpiresAt(null);
     setQrMinutesLeft(null);
+    setSelectedRestaurant(null);
+    setSections([]);
+    setPublicTables([]);
+    setCategories([]);
+    setMenuItems([]);
     setSelectedTableId('');
     setSelectedChairNumbers([]);
     setQrTableNumber('');
     setQrSectionName('');
     setQrCapacity(undefined);
+    setBookedTable(null);
+    setCouponCode('');
+    setRedeemPoints(0);
     setCart([]);
     setQuote(null);
     setTrackedOrder(null);
+    setLoyalty(null);
+    setPendingQrTableId('');
+    setQrError(null);
     setOrderType('ONLINE_PICKUP');
+    if (typeof document !== 'undefined') {
+      document.title = 'Scan Table QR';
+    }
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', '/home');
+    }
+    setSection('home');
     if (markExpired) {
       setQrExpired(true);
     }
     await logout();
-  }, [logout]);
+  }, [logout, setSection]);
 
   const bindTableFromQr = useCallback(async (tableId: string, existingExpiresAt?: number | null) => {
     if (!tableId) return;
@@ -159,12 +179,8 @@ export default function App() {
     setQrExpired(false);
     setPendingQrTableId(tableId);
     try {
-      const coords = await getCurrentCoordinates();
-      const qs = coords
-        ? `?lat=${encodeURIComponent(coords.lat)}&lng=${encodeURIComponent(coords.lng)}`
-        : '';
       const resolved = await api.get<PublicTableQrDto>(
-        `/api/v1/public/table-qr/${encodeURIComponent(tableId)}${qs}`
+        `/api/v1/public/table-qr/${encodeURIComponent(tableId)}`
       );
       const restaurant: PublicRestaurantDto = {
         tenantId: resolved.tenantId,
@@ -178,7 +194,7 @@ export default function App() {
         deliveryEnabled: resolved.deliveryEnabled,
         pickupEnabled: resolved.pickupEnabled,
       };
-      const ttlMs = (resolved.qrSessionTtlMinutes ?? 15) * 60 * 1000 || DEFAULT_QR_SESSION_TTL_MS;
+      const ttlMs = (resolved.qrSessionTtlMinutes ?? 120) * 60 * 1000 || DEFAULT_QR_SESSION_TTL_MS;
       const nextExpiresAt = existingExpiresAt && existingExpiresAt > Date.now()
         ? existingExpiresAt
         : Date.now() + ttlMs;
@@ -189,6 +205,7 @@ export default function App() {
       setQrTableNumber(resolved.tableNumber);
       setQrSectionName(resolved.sectionName || '');
       setQrCapacity(resolved.capacity);
+      setQrGeofenceEnabled(Boolean(resolved.qrGeofenceEnabled));
       setOrderType('DINE_IN');
       setQrBound(true);
       setQrExpiresAt(nextExpiresAt);
@@ -214,6 +231,7 @@ export default function App() {
       setQrBound(false);
       setQrExpiresAt(null);
       setQrMinutesLeft(null);
+      setSelectedRestaurant(null);
       setSelectedTableId('');
       setQrTableNumber('');
       setQrSectionName('');
@@ -262,7 +280,7 @@ export default function App() {
       if (remainingMs <= 0) {
         setQrMinutesLeft(0);
         void clearQrSessionState(true);
-        pushToast('Your 15-minute table QR session expired. Please scan the table QR again.', 'error');
+        pushToast('Your 2-hour table QR session expired. Please scan the table QR again.', 'error');
         return false;
       }
       setQrMinutesLeft(Math.max(1, Math.ceil(remainingMs / 60000)));
@@ -271,7 +289,7 @@ export default function App() {
     if (!updateRemaining()) return;
     const timeoutId = window.setTimeout(() => {
       void clearQrSessionState(true);
-      pushToast('Your 15-minute table QR session expired. Please scan the table QR again.', 'error');
+      pushToast('Your 2-hour table QR session expired. Please scan the table QR again.', 'error');
     }, Math.max(0, qrExpiresAt - Date.now()));
     const intervalId = window.setInterval(updateRemaining, 30_000);
     return () => {
@@ -279,17 +297,6 @@ export default function App() {
       window.clearInterval(intervalId);
     };
   }, [clearQrSessionState, pushToast, qrBound, qrExpiresAt]);
-
-  const loadDiscovery = useCallback(async () => {
-    try {
-      const list = await api.get<PublicRestaurantDto[]>('/api/v1/public/restaurants');
-      if (list.length > 0 && !selectedRestaurant) {
-        setSelectedRestaurant(list[0]);
-      }
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to load restaurants', 'error');
-    }
-  }, [api, pushToast, selectedRestaurant]);
 
   const loadRestaurantTables = useCallback(async (rest: PublicRestaurantDto) => {
     try {
@@ -341,17 +348,17 @@ export default function App() {
   }, [api, logout, user]);
 
   useEffect(() => {
-    void loadDiscovery();
-  }, [loadDiscovery]);
-
-  useEffect(() => {
     if (selectedRestaurant) {
       document.title = selectedRestaurant.branchName
         ? `${selectedRestaurant.tenantName} — ${selectedRestaurant.branchName}`
         : selectedRestaurant.tenantName;
       void loadRestaurantMenu(selectedRestaurant);
     } else {
-      document.title = 'Menu & Ordering';
+      setCategories([]);
+      setMenuItems([]);
+      setSections([]);
+      setPublicTables([]);
+      document.title = 'Scan Table QR';
     }
   }, [loadRestaurantMenu, selectedRestaurant]);
 
@@ -417,30 +424,49 @@ export default function App() {
     if (!selectedRestaurant || cart.length === 0) return;
     try {
       const endpoint = user ? '/api/v1/customer/orders' : '/api/v1/customer/orders/guest';
-      const order = await api.post<OrderDto>(
-        endpoint,
-        {
-          tenantId: selectedRestaurant.tenantId,
-          branchId: selectedRestaurant.branchId,
-          orderType,
-          tableId: orderType === 'DINE_IN' ? selectedTableId || null : null,
-          chairNumbers: orderType === 'DINE_IN' && selectedTableId ? selectedChairNumbers : [],
-          couponCode: couponCode.trim() || null,
-          redeemPoints: user ? redeemPoints : 0,
-          customerName: user ? user.fullName : info.guestName,
-          customerPhone: info.guestPhone,
-          paymentMethod: info.paymentMethod,
-          paymentGatewayToken: info.paymentMethod === 'GATEWAY' ? 'GW_VERIFIED_SANDBOX_OK' : null,
-          items: cart.map((c) => ({
-            menuItemId: c.item.id,
-            variantId: c.variantId,
-            modifierIds: c.modifierIds,
-            quantity: c.quantity,
-            notes: c.notes,
-          })),
-        },
-        createIdempotencyKey('cust-ord')
-      );
+      const basePayload = {
+        tenantId: selectedRestaurant.tenantId,
+        branchId: selectedRestaurant.branchId,
+        orderType,
+        tableId: orderType === 'DINE_IN' ? selectedTableId || null : null,
+        chairNumbers: orderType === 'DINE_IN' && selectedTableId ? selectedChairNumbers : [],
+        couponCode: couponCode.trim() || null,
+        redeemPoints: user ? redeemPoints : 0,
+        customerName: user ? user.fullName : info.guestName,
+        customerPhone: info.guestPhone,
+        paymentMethod: info.paymentMethod,
+        paymentGatewayToken: info.paymentMethod === 'GATEWAY' ? 'GW_VERIFIED_SANDBOX_OK' : null,
+        items: cart.map((c) => ({
+          menuItemId: c.item.id,
+          variantId: c.variantId,
+          modifierIds: c.modifierIds,
+          quantity: c.quantity,
+          notes: c.notes,
+        })),
+      };
+      const idempotencyKey = createIdempotencyKey('cust-ord');
+      let coords = qrGeofenceEnabled ? await getCurrentCoordinates() : null;
+      let order: OrderDto;
+      try {
+        order = await api.post<OrderDto>(
+          endpoint,
+          { ...basePayload, lat: coords?.lat ?? null, lng: coords?.lng ?? null },
+          idempotencyKey
+        );
+      } catch (err) {
+        if (err instanceof ApiClientError && err.code === 'LOCATION_REQUIRED' && !coords) {
+          setQrGeofenceEnabled(true);
+          coords = await getCurrentCoordinates();
+          if (!coords) throw err;
+          order = await api.post<OrderDto>(
+            endpoint,
+            { ...basePayload, lat: coords.lat, lng: coords.lng },
+            idempotencyKey
+          );
+        } else {
+          throw err;
+        }
+      }
       setCart([]);
       // Keep QR-bound table so Call Waiter still routes to the same seat.
       if (!qrBound) {
@@ -472,14 +498,17 @@ export default function App() {
       : `Table ${tableNumberLabel}`
     : '';
 
-  if (loading) return <div style={{ padding: 40 }}>Loading...</div>;
+  if (loading) return <PanelLoader title="Kalas Dining" subtitle="Restoring your session..." />;
 
-  if (qrResolving || qrExpired || qrError) {
+  if (qrResolving || qrExpired || qrError || !qrBound || !selectedRestaurant) {
     return (
       <TableQrScanPage
         resolving={qrResolving}
         expired={qrExpired}
         errorMessage={qrError}
+        onScanTableId={(tableId) => {
+          void bindTableFromQr(tableId, null).catch(() => undefined);
+        }}
         onRetry={
           pendingQrTableId
             ? () => {

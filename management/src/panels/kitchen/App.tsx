@@ -4,7 +4,7 @@ import {
   History,
   Settings,
 } from 'lucide-react';
-import { AppShell, LoginView, useAuth, usePanelRoute, useRealtimeBranch, useToast } from '../../core/ui';
+import { AppShell, LoginView, PanelLoader, useAuth, usePanelRoute, useRealtimeBranch, useToast } from '../../core/ui';
 import { hasAnyPermission, PERMISSIONS } from '../../core/permissions';
 import type { KitchenTicketDto } from '../../core/contracts';
 import type { KitchenStationDto } from './components/KitchenTicketBoard';
@@ -70,7 +70,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     },
   });
 
-  if (loading) return <div style={{ padding: 40 }}>Loading Kitchen Display...</div>;
+  if (loading) return <PanelLoader title="Kitchen Display (KDS)" subtitle="Loading live station tickets..." />;
   if (!user) {
     return (
       <LoginView

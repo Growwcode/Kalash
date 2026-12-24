@@ -14,7 +14,7 @@ import {
   Users,
   UtensilsCrossed,
 } from 'lucide-react';
-import { AppShell, LoginView, type NavSectionItem, useAuth, usePanelRoute, useRealtimeBranch, useToast } from '../../core/ui';
+import { AppShell, LoginView, type NavSectionItem, PanelLoader, useAuth, usePanelRoute, useRealtimeBranch, useToast } from '../../core/ui';
 import type {
   ApprovalRequestDto,
   AuditLogDto,
@@ -137,29 +137,59 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     if (!user || !activeBranchId) return;
     setDataLoading(true);
     setLoadError(null);
-    const results = await Promise.allSettled([
+    const errors: string[] = [];
+    const pick = <T,>(res: PromiseSettledResult<unknown>, apply: (val: T) => void) => {
+      if (res.status === 'fulfilled') {
+        apply(res.value as T);
+      } else {
+        const msg = res.reason instanceof Error ? res.reason.message : 'Request failed';
+        errors.push(msg);
+      }
+    };
+
+    // Phase 1: Critical operational data needed for immediate Dashboard / Floor / Order render
+    const primary = await Promise.allSettled([
       api.get<Record<string, unknown>>(`/api/v1/business/dashboard${bQuery}`),
       api.get<HotelSettingsDto>('/api/v1/business/settings'),
       api.get<StaffMemberDto[]>(`/api/v1/staff${bQuery}`),
-      api.get<MenuCategoryDto[]>('/api/v1/menu/categories'),
       api.get<MenuItemDto[]>('/api/v1/menu/items'),
-      api.get<FloorSectionDto[]>(`/api/v1/tables/sections${scopedQuery}`),
       api.get<DiningTableDto[]>(`/api/v1/tables${scopedQuery}`),
       api.get<OrderDto[]>(`/api/v1/orders${scopedQuery}`),
-      api.get<InvoiceDto[]>(`/api/v1/bills${scopedQuery}`),
-      api.get<PaymentDto[]>(`/api/v1/payments${scopedQuery}`),
       api.get<ApprovalRequestDto[]>(`/api/v1/approvals${scopedQuery}`),
       api.get<IngredientDto[]>(`/api/v1/inventory/summary${scopedQuery}`),
       api.get<ExpenseDto[]>(`/api/v1/expenses${scopedQuery}`),
+      api.get<CashShiftDto[]>(`/api/v1/cash-shifts${scopedQuery}`),
+      api.get<KitchenTicketDto[]>(`/api/v1/kitchen/tickets${scopedQuery}`),
+      api.get<FeedbackDto[]>(`/api/v1/feedback${scopedQuery}`),
+      api.get<WaiterCallDto[]>(`/api/v1/waiter/calls?branchId=${encodeURIComponent(activeBranchId)}`),
+    ]);
+
+    pick<Record<string, unknown>>(primary[0], setDashboard);
+    pick<HotelSettingsDto>(primary[1], setSettings);
+    pick<StaffMemberDto[]>(primary[2], setStaff);
+    pick<MenuItemDto[]>(primary[3], setMenuItems);
+    pick<DiningTableDto[]>(primary[4], setTables);
+    pick<OrderDto[]>(primary[5], setOrders);
+    pick<ApprovalRequestDto[]>(primary[6], setApprovals);
+    pick<IngredientDto[]>(primary[7], setIngredients);
+    pick<ExpenseDto[]>(primary[8], setExpenses);
+    pick<CashShiftDto[]>(primary[9], setCashShifts);
+    pick<KitchenTicketDto[]>(primary[10], setTickets);
+    pick<FeedbackDto[]>(primary[11], setFeedbacks);
+    pick<WaiterCallDto[]>(primary[12], setWaiterCalls);
+    setDataLoading(false);
+
+    // Phase 2: Secondary tabs & heavy reports in parallel without blocking initial screen
+    const secondary = await Promise.allSettled([
+      api.get<MenuCategoryDto[]>('/api/v1/menu/categories'),
+      api.get<FloorSectionDto[]>(`/api/v1/tables/sections${scopedQuery}`),
+      api.get<InvoiceDto[]>(`/api/v1/bills${scopedQuery}`),
+      api.get<PaymentDto[]>(`/api/v1/payments${scopedQuery}`),
       api.get<Record<string, unknown>>(`/api/v1/finance/summary${bQuery}`),
       api.get<CustomerProfileDto[]>('/api/v1/customers'),
       api.get<AuditLogDto[]>(`/api/v1/business/audit-logs${bQuery}`),
       api.get<StockMovementDto[]>(`/api/v1/inventory/movements${scopedQuery}`),
-      api.get<CashShiftDto[]>(`/api/v1/cash-shifts${scopedQuery}`),
-      api.get<KitchenTicketDto[]>(`/api/v1/kitchen/tickets${scopedQuery}`),
       api.get<KitchenStationDto[]>(`/api/v1/kitchen/stations?branchId=${encodeURIComponent(activeBranchId)}`),
-      api.get<FeedbackDto[]>(`/api/v1/feedback${scopedQuery}`),
-      api.get<WaiterCallDto[]>(`/api/v1/waiter/calls?branchId=${encodeURIComponent(activeBranchId)}`),
       api.get<PromoCouponDto[]>('/api/v1/business/coupons'),
       api.get<CampaignRecordDto[]>('/api/v1/business/campaigns'),
       api.get<StaffShiftLogDto[]>(`/api/v1/staff/shifts${bQuery}`),
@@ -168,50 +198,25 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       api.get<Gstr1SummaryDto>(`/api/v1/reports/gstr1${bQuery}`),
     ]);
 
-    const errors: string[] = [];
-    const pick = <T,>(idx: number, apply: (val: T) => void) => {
-      const r = results[idx];
-      if (r.status === 'fulfilled') {
-        apply(r.value as T);
-      } else {
-        const msg = r.reason instanceof Error ? r.reason.message : 'Request failed';
-        errors.push(msg);
-      }
-    };
-
-    pick<Record<string, unknown>>(0, setDashboard);
-    pick<HotelSettingsDto>(1, setSettings);
-    pick<StaffMemberDto[]>(2, setStaff);
-    pick<MenuCategoryDto[]>(3, setCategories);
-    pick<MenuItemDto[]>(4, setMenuItems);
-    pick<FloorSectionDto[]>(5, setSections);
-    pick<DiningTableDto[]>(6, setTables);
-    pick<OrderDto[]>(7, setOrders);
-    pick<InvoiceDto[]>(8, setInvoices);
-    pick<PaymentDto[]>(9, setPayments);
-    pick<ApprovalRequestDto[]>(10, setApprovals);
-    pick<IngredientDto[]>(11, setIngredients);
-    pick<ExpenseDto[]>(12, setExpenses);
-    pick<Record<string, unknown>>(13, setFinance);
-    pick<CustomerProfileDto[]>(14, setCustomers);
-    pick<AuditLogDto[]>(15, setAuditLogs);
-    pick<StockMovementDto[]>(16, setStockMovements);
-    pick<CashShiftDto[]>(17, setCashShifts);
-    pick<KitchenTicketDto[]>(18, setTickets);
-    pick<KitchenStationDto[]>(19, setStations);
-    pick<FeedbackDto[]>(20, setFeedbacks);
-    pick<WaiterCallDto[]>(21, setWaiterCalls);
-    pick<PromoCouponDto[]>(22, setCoupons);
-    pick<CampaignRecordDto[]>(23, setCampaigns);
-    pick<StaffShiftLogDto[]>(24, setStaffShifts);
-    pick<ZReportDto>(25, setZReport);
-    pick<DayCloseRecordDto[]>(26, setDayCloses);
-    pick<Gstr1SummaryDto>(27, setGstr1);
+    pick<MenuCategoryDto[]>(secondary[0], setCategories);
+    pick<FloorSectionDto[]>(secondary[1], setSections);
+    pick<InvoiceDto[]>(secondary[2], setInvoices);
+    pick<PaymentDto[]>(secondary[3], setPayments);
+    pick<Record<string, unknown>>(secondary[4], setFinance);
+    pick<CustomerProfileDto[]>(secondary[5], setCustomers);
+    pick<AuditLogDto[]>(secondary[6], setAuditLogs);
+    pick<StockMovementDto[]>(secondary[7], setStockMovements);
+    pick<KitchenStationDto[]>(secondary[8], setStations);
+    pick<PromoCouponDto[]>(secondary[9], setCoupons);
+    pick<CampaignRecordDto[]>(secondary[10], setCampaigns);
+    pick<StaffShiftLogDto[]>(secondary[11], setStaffShifts);
+    pick<ZReportDto>(secondary[12], setZReport);
+    pick<DayCloseRecordDto[]>(secondary[13], setDayCloses);
+    pick<Gstr1SummaryDto>(secondary[14], setGstr1);
 
     if (errors.length > 0) {
       setLoadError(`${errors.length} data feed(s) failed (${errors[0]})`);
     }
-    setDataLoading(false);
   }, [activeBranchId, api, bQuery, scopedQuery, user]);
 
   useEffect(() => {
@@ -225,7 +230,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     onEvent: () => void loadData(),
   });
 
-  if (loading) return <div style={{ padding: 40 }}>Loading Owner Console...</div>;
+  if (loading) return <PanelLoader title="Hotel Admin" subtitle="Loading owner console..." />;
   if (!user) {
     return (
       <LoginView

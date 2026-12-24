@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import './core/styles.css';
-import { AuthProvider, fetchPanelConfig, type PanelEnvConfig, ToastProvider } from './core/ui';
+import { AuthProvider, fetchPanelConfig, getPanelEnv, type PanelEnvConfig, ToastProvider } from './core/ui';
 import App from './App';
 
 const CUSTOMER_PANEL_DEFAULTS = {
@@ -14,7 +14,7 @@ const CUSTOMER_PANEL_DEFAULTS = {
 };
 
 function CustomerBootstrap() {
-  const [panelEnv, setPanelEnv] = useState<PanelEnvConfig | null>(null);
+  const [panelEnv, setPanelEnv] = useState<PanelEnvConfig>(() => getPanelEnv(CUSTOMER_PANEL_DEFAULTS));
 
   useEffect(() => {
     let active = true;
@@ -25,10 +25,6 @@ function CustomerBootstrap() {
       active = false;
     };
   }, []);
-
-  if (!panelEnv) {
-    return <div style={{ padding: 40 }}>Loading...</div>;
-  }
 
   return (
     <ToastProvider>

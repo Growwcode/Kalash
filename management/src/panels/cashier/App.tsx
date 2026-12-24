@@ -27,6 +27,7 @@ import './posStyles.css';
 import {
   LoginView,
   Modal,
+  PanelLoader,
   useAuth,
   useOfflineQueue,
   usePanelRoute,
@@ -646,7 +647,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     return () => window.removeEventListener('keydown', onGlobalKeyDown);
   });
 
-  if (loading) return <div style={{ padding: 40 }}>Loading Kalas POS...</div>;
+  if (loading) return <PanelLoader title="Kalas POS Terminal" subtitle="Preparing billing register..." />;
   if (!user) {
     return (
       <LoginView

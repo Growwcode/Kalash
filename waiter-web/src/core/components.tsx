@@ -128,6 +128,24 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
+export function PanelLoader({
+  title = 'Kalas Waiter Service',
+  subtitle = 'Preparing your workspace...',
+}: {
+  title?: string;
+  subtitle?: string;
+}) {
+  return (
+    <div className="k-panel-loader" role="status" aria-live="polite">
+      <div className="k-panel-loader-card">
+        <div className="k-loader-ring" aria-hidden="true" />
+        <div className="k-panel-loader-title">{title}</div>
+        <div className="k-panel-loader-sub">{subtitle}</div>
+      </div>
+    </div>
+  );
+}
+
 export function useToast() {
   const ctx = useContext(ToastContext);
   if (!ctx) throw new Error('useToast must be used within ToastProvider');

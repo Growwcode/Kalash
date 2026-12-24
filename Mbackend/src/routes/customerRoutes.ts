@@ -205,6 +205,33 @@ function haversineDistanceMeters(lat1: number, lng1: number, lat2: number, lng2:
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+function assertBranchOrderGeofence(
+  branch: any,
+  fallbackName: string,
+  rawLat: unknown,
+  rawLng: unknown
+) {
+  if (!branch?.qrGeofenceEnabled || typeof branch.latitude !== 'number' || typeof branch.longitude !== 'number') {
+    return;
+  }
+  const radiusMeters = Math.max(10, Number(branch.qrRadiusMeters ?? 100));
+  const userLat = rawLat !== undefined && rawLat !== null && rawLat !== '' ? Number(rawLat) : NaN;
+  const userLng = rawLng !== undefined && rawLng !== null && rawLng !== '' ? Number(rawLng) : NaN;
+  if (!Number.isFinite(userLat) || !Number.isFinite(userLng)) {
+    throw ApiException.forbidden(
+      'LOCATION_REQUIRED',
+      `Please allow location access to verify you are within ${radiusMeters}m of ${branch.name || fallbackName} before placing your order.`
+    );
+  }
+  const distanceMeters = haversineDistanceMeters(userLat, userLng, branch.latitude, branch.longitude);
+  if (distanceMeters > radiusMeters) {
+    throw ApiException.forbidden(
+      'OUTSIDE_RESTAURANT_RADIUS',
+      `You are ${Math.round(distanceMeters)}m away from ${branch.name || fallbackName}. Please order from inside the restaurant (within ${radiusMeters}m).`
+    );
+  }
+}
+
 customerRouter.get('/public/table-qr/:tableId', asyncHandler(async (req, res) => {
   const table = await col(COLLECTIONS.tables).findOne({ _id: req.params.tableId });
   if (!table) throw ApiException.notFound('TABLE_NOT_FOUND', 'Table QR is invalid or expired.');
@@ -213,26 +240,6 @@ customerRouter.get('/public/table-qr/:tableId', asyncHandler(async (req, res) =>
     throw ApiException.forbidden('RESTAURANT_UNAVAILABLE', 'Restaurant is currently unavailable.');
   }
   const branch = await col(COLLECTIONS.branches).findOne({ _id: table.branchId, tenantId: table.tenantId });
-  if (branch?.qrGeofenceEnabled && typeof branch.latitude === 'number' && typeof branch.longitude === 'number') {
-    const rawLat = req.query.lat;
-    const rawLng = req.query.lng;
-    const userLat = rawLat !== undefined && rawLat !== '' ? Number(rawLat) : NaN;
-    const userLng = rawLng !== undefined && rawLng !== '' ? Number(rawLng) : NaN;
-    if (!Number.isFinite(userLat) || !Number.isFinite(userLng)) {
-      throw ApiException.forbidden(
-        'LOCATION_REQUIRED',
-        `Please allow location access to verify you are within ${Math.max(10, Number(branch.qrRadiusMeters ?? 100))}m of ${branch.name || tenant.name}.`
-      );
-    }
-    const distanceMeters = haversineDistanceMeters(userLat, userLng, branch.latitude, branch.longitude);
-    const radiusMeters = Math.max(10, Number(branch.qrRadiusMeters ?? 100));
-    if (distanceMeters > radiusMeters) {
-      throw ApiException.forbidden(
-        'OUTSIDE_RESTAURANT_RADIUS',
-        `You are ${Math.round(distanceMeters)}m away from ${branch.name || tenant.name}. Please scan the QR inside the restaurant (within ${radiusMeters}m).`
-      );
-    }
-  }
   const section = table.sectionId
     ? await col(COLLECTIONS.floorSections).findOne({ _id: table.sectionId, tenantId: table.tenantId })
     : null;
@@ -254,7 +261,7 @@ customerRouter.get('/public/table-qr/:tableId', asyncHandler(async (req, res) =>
     status: table.status,
     qrGeofenceEnabled: Boolean(branch?.qrGeofenceEnabled),
     qrRadiusMeters: Number(branch?.qrRadiusMeters ?? 100),
-    qrSessionTtlMinutes: 15,
+    qrSessionTtlMinutes: 120,
   }, req);
 }));
 
@@ -321,6 +328,8 @@ async function placeCustomerOrder(body: any, customerId: string | null, customer
   if (!tenant || tenant.status === 'SUSPENDED') {
     throw ApiException.forbidden('RESTAURANT_UNAVAILABLE', 'Restaurant is currently unavailable.');
   }
+  const branch = branchId ? await col(COLLECTIONS.branches).findOne({ _id: branchId, tenantId }) : null;
+  assertBranchOrderGeofence(branch, tenant.name, body?.lat, body?.lng);
   const rawItems = Array.isArray(body?.items) ? body.items : [];
   if (rawItems.length === 0) {
     throw ApiException.badRequest('ITEMS_REQUIRED', 'Please add at least one item to your order.');

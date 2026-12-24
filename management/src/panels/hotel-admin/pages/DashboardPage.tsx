@@ -9,7 +9,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
-import { EmptyState, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
+import { DashboardSkeleton, EmptyState, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
 import { formatElapsedSeconds, formatMoneyMinor } from '../../../core/permissions';
 import type {
@@ -305,8 +305,8 @@ export function DashboardPage({
   if (dataLoading && !dashboard && orders.length === 0) {
     return (
       <>
-        <PageHeader title="Dashboard" subtitle="Loading data..." />
-        <div className="k-card">Fetching live sales, orders, and tables...</div>
+        <PageHeader title="Dashboard" subtitle="Overview" />
+        <DashboardSkeleton />
       </>
     );
   }

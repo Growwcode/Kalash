@@ -1614,3 +1614,67 @@ button, input, select, textarea { font-family: inherit; }
   line-height: 1.4;
   color: var(--lux-muted);
 }
+
+.cust-qr-scanner {
+  margin-top: 18px;
+}
+
+.cust-qr-video {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 14px;
+  border: 1px solid var(--lux-border);
+  background: #000;
+  display: block;
+}
+
+/* ── Branded Panel Loader ─────────────────────────────────────────────────── */
+@keyframes k-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.k-panel-loader {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--lux-bg, var(--bg));
+}
+
+.k-panel-loader-card {
+  width: min(100%, 340px);
+  padding: 28px 24px;
+  border-radius: 18px;
+  background: var(--lux-surface, var(--surface));
+  border: 1px solid var(--lux-border, var(--border));
+  box-shadow: var(--shadow-md, 0 12px 32px rgba(15, 23, 42, 0.08));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.k-loader-ring {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 3px solid rgba(217, 43, 43, 0.16);
+  border-top-color: var(--lux-gold-1, var(--primary));
+  animation: k-spin 0.75s linear infinite;
+}
+
+.k-panel-loader-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--lux-ink, var(--text));
+  letter-spacing: -0.01em;
+}
+
+.k-panel-loader-sub {
+  font-size: 13px;
+  color: var(--lux-muted, var(--text-muted));
+}

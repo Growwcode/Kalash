@@ -21,10 +21,17 @@ export function CheckoutPage({
   const [guestName, setGuestName] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'GATEWAY' | 'PAY_AT_PICKUP' | 'PAY_AT_COUNTER'>('GATEWAY');
+  const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onPlaceOrder({ guestName, guestPhone, paymentMethod });
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await onPlaceOrder({ guestName, guestPhone, paymentMethod });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -52,8 +59,8 @@ export function CheckoutPage({
           </select>
         </div>
         {quote && <div style={{ marginBottom: 14, fontSize: 17 }}>Total Payable: <strong>{formatMoneyMinor(quote.totalMinor, quote.currency)}</strong></div>}
-        <button type="submit" className="k-btn k-btn-success" style={{ width: '100%', padding: 12 }} disabled={cartEmpty}>
-          Confirm & Place Order
+        <button type="submit" className="k-btn k-btn-success" style={{ width: '100%', padding: 12 }} disabled={cartEmpty || submitting}>
+          {submitting ? 'Verifying Location & Placing Order...' : 'Confirm & Place Order'}
         </button>
       </form>
     </>
