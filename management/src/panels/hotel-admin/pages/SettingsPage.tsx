@@ -449,7 +449,7 @@ export function SettingsPage({
               </button>
             </div>
             <p className="k-muted" style={{ margin: '0 0 12px' }}>
-              Restrict table QR scans so guests must be physically within your configured radius of the restaurant. Table sessions expire after 15 minutes.
+              Restrict order placement so guests must be physically within your configured radius of the restaurant. Table sessions expire after 2 hours.
             </p>
             <label className="k-row" style={{ gap: 8, cursor: 'pointer', fontSize: 13.5, fontWeight: 600, marginBottom: 12 }}>
               <input
@@ -457,7 +457,7 @@ export function SettingsPage({
                 checked={geoEnabled}
                 onChange={(e) => setGeoEnabled(e.target.checked)}
               />
-              Enable QR Location &amp; Radius Verification
+              Enable Order Location &amp; Radius Verification
             </label>
             <div className="k-grid k-grid-3" style={{ gap: 10 }}>
               <div className="k-field">

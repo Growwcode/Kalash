@@ -8,8 +8,21 @@ function parseAllowedOrigins(raw?: string): string[] {
     'http://localhost:5171,http://localhost:5172,http://localhost:5173,http://localhost:5174,http://localhost:5175,http://localhost:5176,http://localhost:5177';
   return (raw || fallback)
     .split(',')
-    .map((s) => s.trim())
+    .map((s) => s.trim().replace(/\/+$/, ''))
     .filter(Boolean);
+}
+
+export function isOriginAllowed(origin: string | undefined, allowedOrigins: string[]): boolean {
+  if (!origin) return true;
+  const normalized = origin.trim().replace(/\/+$/, '');
+  return allowedOrigins.some((entry) => {
+    if (entry === '*') return true;
+    if (entry.includes('*')) {
+      const escaped = entry.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^.]+');
+      return new RegExp(`^${escaped}$`, 'i').test(normalized);
+    }
+    return entry === normalized;
+  });
 }
 
 const DEFAULT_DEV_SECRET = 'kalas-hospitality-dev-secret-key-change-in-production-2026-32bytes';

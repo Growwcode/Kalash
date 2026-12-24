@@ -4,7 +4,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import compression from 'compression';
-import { env } from './config/env.js';
+import { env, isOriginAllowed } from './config/env.js';
 import { closeDb, connectDb, pingDb } from './config/db.js';
 import { errorHandler, requestIdMiddleware, sendError, sendOk } from './common/response.js';
 import { authMiddleware } from './security/authMiddleware.js';
@@ -49,7 +49,7 @@ app.use(compression({ threshold: 1024 }));
 app.use(
   cors({
     origin: (origin, cb) => {
-      if (!origin || env.corsAllowedOrigins.includes(origin)) {
+      if (isOriginAllowed(origin, env.corsAllowedOrigins)) {
         cb(null, true);
         return;
       }

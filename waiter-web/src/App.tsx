@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ClipboardList,
   Flame,
@@ -10,6 +10,7 @@ import {
 import {
   AppShell,
   LoginView,
+  PanelLoader,
   useAuth,
   useOfflineQueue,
   usePanelRoute,
@@ -111,15 +112,8 @@ export default function App() {
     void loadData();
   }, [loadData]);
 
-  useEffect(() => {
-    if (!user || !activeBranchId) return;
-    const id = window.setInterval(() => {
-      void loadData();
-    }, 8000);
-    return () => window.clearInterval(id);
-  }, [activeBranchId, loadData, user]);
-
   const { connected } = useRealtimeBranch({
+    baseUrl: api.getBaseUrl(),
     accessToken,
     branchId: activeBranchId || null,
     topics: ['orders', 'kitchen'],
@@ -149,7 +143,16 @@ export default function App() {
     },
   });
 
-  if (loading) return <div style={{ padding: 40 }}>Loading Waiter Terminal...</div>;
+  // Catch up once whenever the WebSocket transitions from disconnected -> connected
+  const prevConnectedRef = useRef(false);
+  useEffect(() => {
+    if (connected && !prevConnectedRef.current && user && activeBranchId) {
+      void loadData();
+    }
+    prevConnectedRef.current = connected;
+  }, [activeBranchId, connected, loadData, user]);
+
+  if (loading) return <PanelLoader title="Kalas Waiter Service" subtitle="Loading tables, orders & shift..." />;
   if (!user) {
     return (
       <LoginView

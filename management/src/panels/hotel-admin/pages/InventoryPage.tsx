@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, Plus, Search, Trash2 } from 'lucide-react';
-import { EmptyState, Modal, PageHeader, StatCard } from '../../../core/ui';
+import { DashboardSkeleton, EmptyState, Modal, PageHeader, StatCard } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
 import { formatMoneyMinor } from '../../../core/permissions';
 import type { IngredientDto } from '../../../core/contracts';
@@ -283,7 +283,9 @@ export function InventoryPage({
         </div>
 
         {loading && !summary ? (
-          <div className="k-muted" style={{ padding: 20 }}>Loading stock register...</div>
+          <div style={{ padding: 16 }}>
+            <DashboardSkeleton cards={3} />
+          </div>
         ) : tab === 'summary' ? (
           filteredItems.length === 0 ? (
             <EmptyState

@@ -370,6 +370,54 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
+export function PanelLoader({
+  title = 'Kalas Hospitality',
+  subtitle = 'Preparing your workspace...',
+}: {
+  title?: string;
+  subtitle?: string;
+}) {
+  return (
+    <div className="k-panel-loader" role="status" aria-live="polite">
+      <div className="k-panel-loader-card">
+        <div className="k-loader-ring" aria-hidden="true" />
+        <div className="k-panel-loader-title">{title}</div>
+        <div className="k-panel-loader-sub">{subtitle}</div>
+      </div>
+    </div>
+  );
+}
+
+export function DashboardSkeleton({ cards = 4 }: { cards?: number }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} aria-busy="true">
+      <div className="k-grid k-grid-4">
+        {Array.from({ length: cards }).map((_, i) => (
+          <div key={i} className="k-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="k-skeleton" style={{ width: '48%', height: 12 }} />
+            <div className="k-skeleton" style={{ width: '68%', height: 24 }} />
+            <div className="k-skeleton" style={{ width: '55%', height: 11 }} />
+          </div>
+        ))}
+      </div>
+      <div className="k-grid k-grid-2">
+        <div className="k-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="k-skeleton" style={{ width: '36%', height: 16 }} />
+          <div className="k-skeleton" style={{ width: '100%', height: 14 }} />
+          <div className="k-skeleton" style={{ width: '90%', height: 14 }} />
+          <div className="k-skeleton" style={{ width: '78%', height: 14 }} />
+        </div>
+        <div className="k-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="k-skeleton" style={{ width: '40%', height: 16 }} />
+          <div className="k-skeleton" style={{ width: '100%', height: 14 }} />
+          <div className="k-skeleton" style={{ width: '85%', height: 14 }} />
+          <div className="k-skeleton" style={{ width: '72%', height: 14 }} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function useToast() {
   const ctx = useContext(ToastContext);
   if (!ctx) throw new Error('useToast must be used within ToastProvider');

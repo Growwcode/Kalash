@@ -3,6 +3,7 @@ import {
   LoginView,
   MANAGEMENT_PANELS,
   type ManagementPanelId,
+  PanelLoader,
   RouteBasePathProvider,
   canAccessPanel,
   getAccessiblePanels,
@@ -14,10 +15,22 @@ import {
   useAuth,
 } from './core/ui';
 
-const HotelAdminApp = React.lazy(() => import('./panels/hotel-admin/App'));
-const ManagerApp = React.lazy(() => import('./panels/manager/App'));
-const CashierApp = React.lazy(() => import('./panels/cashier/App'));
-const KitchenApp = React.lazy(() => import('./panels/kitchen/App'));
+const loadHotelAdminApp = () => import('./panels/hotel-admin/App');
+const loadManagerApp = () => import('./panels/manager/App');
+const loadCashierApp = () => import('./panels/cashier/App');
+const loadKitchenApp = () => import('./panels/kitchen/App');
+
+const HotelAdminApp = React.lazy(loadHotelAdminApp);
+const ManagerApp = React.lazy(loadManagerApp);
+const CashierApp = React.lazy(loadCashierApp);
+const KitchenApp = React.lazy(loadKitchenApp);
+
+function preloadPanelChunk(panelId: ManagementPanelId) {
+  if (panelId === 'hotel-admin') void loadHotelAdminApp();
+  else if (panelId === 'manager') void loadManagerApp();
+  else if (panelId === 'cashier') void loadCashierApp();
+  else if (panelId === 'kitchen') void loadKitchenApp();
+}
 
 function PanelSwitcher({
   activePanelId,
@@ -185,6 +198,10 @@ export default function App() {
   });
 
   useEffect(() => {
+    preloadPanelChunk(selectedPanelId);
+  }, [selectedPanelId]);
+
+  useEffect(() => {
     if (user || setupChecked) return;
     let active = true;
     api
@@ -282,11 +299,7 @@ export default function App() {
   }, [switchPanel]);
 
   if (loading) {
-    return (
-      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', color: 'var(--text-muted)' }}>
-        Loading Kalas Management...
-      </div>
-    );
+    return <PanelLoader title="Kalas Management" subtitle="Verifying your session..." />;
   }
 
   if (!user) {
@@ -329,11 +342,7 @@ export default function App() {
   return (
     <RouteBasePathProvider basePath={activePanel.routePrefix}>
       <Suspense
-        fallback={
-          <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', color: 'var(--text-muted)' }}>
-            Loading {activePanel.label}...
-          </div>
-        }
+        fallback={<PanelLoader title={activePanel.label} subtitle="Opening panel..." />}
       >
         {effectivePanelId === 'hotel-admin' && <HotelAdminApp panelSwitcher={panelSwitcher} />}
         {effectivePanelId === 'manager' && <ManagerApp panelSwitcher={panelSwitcher} />}

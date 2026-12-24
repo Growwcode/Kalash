@@ -11,7 +11,7 @@ import {
   ScrollText,
   Users,
 } from 'lucide-react';
-import { AppShell, LoginView, useAuth, usePanelRoute, useRealtimeBranch, useToast } from '../../core/ui';
+import { AppShell, LoginView, PanelLoader, useAuth, usePanelRoute, useRealtimeBranch, useToast } from '../../core/ui';
 import type {
   ApprovalRequestDto,
   AuditLogDto,
@@ -146,7 +146,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     onEvent: () => void loadData(),
   });
 
-  if (loading) return <div style={{ padding: 40 }}>Loading Manager Console...</div>;
+  if (loading) return <PanelLoader title="Manager Console" subtitle="Loading branch operations..." />;
   if (!user) {
     return (
       <LoginView

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { getApiBaseUrl } from './env';
 
 export interface RealtimeMessage {
   eventId: string;
@@ -28,9 +29,10 @@ export function useRealtimeBranch(options: {
       return;
     }
 
+    const effectiveBase = (baseUrl || getApiBaseUrl()).trim();
     let wsUrl: string;
-    if (baseUrl && baseUrl.startsWith('http')) {
-      wsUrl = baseUrl.replace(/^http/, 'ws').replace(/\/$/, '') + '/ws';
+    if (effectiveBase && effectiveBase.startsWith('http')) {
+      wsUrl = effectiveBase.replace(/^http/, 'ws').replace(/\/$/, '') + '/ws';
     } else {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       wsUrl = `${proto}//${window.location.host}/ws`;

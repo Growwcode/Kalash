@@ -173,7 +173,11 @@ export function HomePage({
                   {seatLabel}
                   {sectionName ? ` · ${sectionName}` : ''}
                   {tableCapacity ? ` · ${tableCapacity} seats` : ''}
-                  {typeof qrMinutesLeft === 'number' && qrMinutesLeft > 0 ? ` · ${qrMinutesLeft}m left` : ''}
+                  {typeof qrMinutesLeft === 'number' && qrMinutesLeft > 0
+                    ? ` · ${qrMinutesLeft >= 60
+                        ? `${Math.floor(qrMinutesLeft / 60)}h${qrMinutesLeft % 60 ? ` ${qrMinutesLeft % 60}m` : ''}`
+                        : `${qrMinutesLeft}m`} left`
+                    : ''}
                 </span>
               </div>
             )}

@@ -214,10 +214,10 @@ export function AppShell({
               <span className={`k-badge ${wsConnected && nodeMode !== 'OFFLINE_SIM' ? 'k-badge-success' : 'k-badge-warning'}`}>
                 {wsConnected && nodeMode !== 'OFFLINE_SIM' ? <Wifi size={13} /> : <WifiOff size={13} />}
                 <span className="k-hide-xs">
-                  {nodeMode === 'OFFLINE_SIM' ? 'Offline Mode' : wsConnected ? (nodeMode === 'EDGE' ? 'LAN Live' : 'Live Sync') : 'Polling / Reconnecting'}
+                  {nodeMode === 'OFFLINE_SIM' ? 'Offline Mode' : wsConnected ? (nodeMode === 'EDGE' ? 'LAN Live' : 'Live Sync') : 'Reconnecting'}
                 </span>
                 <span className="k-show-xs">
-                  {nodeMode === 'OFFLINE_SIM' ? 'Offline' : wsConnected ? 'Live' : 'Syncing'}
+                  {nodeMode === 'OFFLINE_SIM' ? 'Offline' : wsConnected ? 'Live' : 'Offline'}
                 </span>
               </span>
             )}

@@ -14,6 +14,7 @@ import {
 } from '../security/tenantGuard.js';
 import { recordAudit } from '../services/auditService.js';
 import { publicCache } from '../services/cacheService.js';
+import { recordAndBroadcast } from '../services/outboxService.js';
 
 export const businessRouter = Router();
 
@@ -722,7 +723,9 @@ businessRouter.post('/tables', asyncHandler(async (req, res) => {
   };
   if (!doc.tableNumber) throw ApiException.badRequest('TABLE_NUMBER_REQUIRED', 'Table number is required.');
   await col(COLLECTIONS.tables).insertOne(doc);
-  sendOk(res, toDto(doc), req);
+  const dto = toDto(doc)!;
+  await recordAndBroadcast(actor.tenantId!, branchId, 'Table', doc._id, 1, 'TableCreated', 'orders', dto);
+  sendOk(res, dto, req);
 }));
 
 businessRouter.patch('/tables/:tableId', asyncHandler(async (req, res) => {
@@ -742,7 +745,9 @@ businessRouter.patch('/tables/:tableId', asyncHandler(async (req, res) => {
     }
   }
   await col(COLLECTIONS.tables).updateOne({ _id: existing._id }, { $set: patch });
-  sendOk(res, toDto(await col(COLLECTIONS.tables).findOne({ _id: existing._id })), req);
+  const updated = toDto(await col(COLLECTIONS.tables).findOne({ _id: existing._id }))!;
+  await recordAndBroadcast(actor.tenantId!, existing.branchId, 'Table', String(existing._id), 1, 'TableUpdated', 'orders', updated);
+  sendOk(res, updated, req);
 }));
 
 businessRouter.delete('/tables/:tableId', asyncHandler(async (req, res) => {
@@ -750,6 +755,7 @@ businessRouter.delete('/tables/:tableId', asyncHandler(async (req, res) => {
   const existing = await col(COLLECTIONS.tables).findOne({ _id: req.params.tableId, tenantId: actor.tenantId });
   if (!existing) throw ApiException.notFound('TABLE_NOT_FOUND', 'Table not found.');
   await col(COLLECTIONS.tables).deleteOne({ _id: existing._id });
+  await recordAndBroadcast(actor.tenantId!, existing.branchId, 'Table', String(existing._id), 1, 'TableDeleted', 'orders', { id: req.params.tableId });
   sendOk(res, { deleted: true, id: req.params.tableId }, req);
 }));
 
@@ -763,7 +769,9 @@ businessRouter.post('/tables/:tableId/assign', asyncHandler(async (req, res) => 
     { _id: existing._id },
     { $set: { assignedWaiterId: waiterId, assignedWaiterName: waiterName, updatedAt: nowIso() } }
   );
-  sendOk(res, toDto(await col(COLLECTIONS.tables).findOne({ _id: existing._id })), req);
+  const updated = toDto(await col(COLLECTIONS.tables).findOne({ _id: existing._id }))!;
+  await recordAndBroadcast(actor.tenantId!, existing.branchId, 'Table', String(existing._id), 1, 'TableUpdated', 'orders', updated);
+  sendOk(res, updated, req);
 }));
 
 businessRouter.post('/tables/reservations/:reservationId/cancel', asyncHandler(async (req, res) => {
@@ -771,6 +779,7 @@ businessRouter.post('/tables/reservations/:reservationId/cancel', asyncHandler(a
   const r = await col(COLLECTIONS.tableReservations).findOne({ _id: req.params.reservationId, tenantId: actor.tenantId });
   if (!r) throw ApiException.notFound('RESERVATION_NOT_FOUND', 'Reservation not found.');
   await col(COLLECTIONS.tableReservations).updateOne({ _id: r._id }, { $set: { status: 'CANCELLED', updatedAt: nowIso() } });
+  await recordAndBroadcast(actor.tenantId!, r.branchId, 'Reservation', String(r._id), 1, 'ReservationUpdated', 'orders', { id: String(r._id), status: 'CANCELLED' });
   sendOk(res, { cancelled: true }, req);
 }));
 
@@ -783,6 +792,7 @@ businessRouter.post('/tables/reservations/:reservationId/seat', asyncHandler(asy
   if (r.tableId) {
     await col(COLLECTIONS.tables).updateOne({ _id: r.tableId, tenantId: actor.tenantId }, { $set: { status: 'OCCUPIED', updatedAt: now } });
   }
+  await recordAndBroadcast(actor.tenantId!, r.branchId, 'Reservation', String(r._id), 1, 'ReservationUpdated', 'orders', { id: String(r._id), status: 'SEATED', tableId: r.tableId ?? null });
   sendOk(res, { seated: true }, req);
 }));
 
