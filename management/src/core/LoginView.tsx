@@ -16,6 +16,8 @@ const PANEL_ICONS: Record<ManagementPanelId, React.ReactNode> = {
   kitchen: <Flame size={14} />,
 };
 
+type AuthMode = 'PASSWORD' | 'OTP' | 'RESET';
+
 export function LoginView({
   panelTitle,
   panelDescription,
@@ -31,23 +33,54 @@ export function LoginView({
   onSelectPanel?: (panelId: ManagementPanelId) => void;
   onAuthenticated?: (panelId: ManagementPanelId, activeRole: string) => void;
 }) {
-  const { login } = useAuth();
+  const { api, login, loginWithOtp } = useAuth();
   const hasPanelSelector = Boolean(panels && panels.length > 0 && selectedPanelId && onSelectPanel);
   const activePanel = hasPanelSelector ? getPanelById(selectedPanelId!) : null;
+  const allowEmailOtp = activePanel?.id === 'hotel-admin';
 
+  const [mode, setMode] = useState<AuthMode>('PASSWORD');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [otp, setOtp] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+  const [sendingOtp, setSendingOtp] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setError(null);
-  }, [activePanel?.id]);
+    if (!allowEmailOtp && mode !== 'PASSWORD') {
+      setMode('PASSWORD');
+      setNotice(null);
+      setOtp('');
+      setOtpSent(false);
+      setNewPassword('');
+    }
+  }, [activePanel?.id, allowEmailOtp, mode]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = window.setTimeout(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [cooldown]);
+
+  const switchMode = (next: AuthMode) => {
+    setMode(next);
+    setError(null);
+    setNotice(null);
+    setOtp('');
+    setOtpSent(false);
+    setNewPassword('');
+  };
+
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
+    setNotice(null);
     try {
       const user = await login(
         email.trim(),
@@ -65,8 +98,96 @@ export function LoginView({
     }
   };
 
-  const displayTitle = activePanel ? `${panelTitle} · ${activePanel.label}` : panelTitle;
-  const displayDesc = activePanel ? activePanel.description : panelDescription;
+  const handleSendOtp = async (purpose: 'LOGIN' | 'RESET_PASSWORD') => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setError('Please enter your registered email address first.');
+      return;
+    }
+    setSendingOtp(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.post<{ sent: boolean; delivery?: string }>('/api/v1/auth/otp/request', {
+        email: cleanEmail,
+        purpose,
+      });
+      setOtpSent(true);
+      setCooldown(60);
+      setNotice(
+        res?.delivery === 'console'
+          ? 'OTP generated! Check Mbackend terminal (SMTP not configured yet).'
+          : `OTP sent to ${cleanEmail}. Check your inbox (valid 10 minutes).`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send OTP.');
+    } finally {
+      setSendingOtp(false);
+    }
+  };
+
+  const handleOtpLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const user = await loginWithOtp(
+        email.trim().toLowerCase(),
+        otp.trim(),
+        activePanel?.preferredRole,
+        activePanel?.allowedRoles
+      );
+      if (activePanel && onAuthenticated) {
+        onAuthenticated(activePanel.id, user.activeRole);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Invalid or expired OTP.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword.length < 6) {
+      setError('New password must be at least 6 characters.');
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.post('/api/v1/auth/password/reset-otp', {
+        email: email.trim().toLowerCase(),
+        otp: otp.trim(),
+        newPassword,
+      });
+      setMode('PASSWORD');
+      setPassword('');
+      setOtp('');
+      setNewPassword('');
+      setOtpSent(false);
+      setNotice('Password reset successfully. Sign in with your new password.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reset password.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const displayTitle =
+    mode === 'RESET'
+      ? 'Reset Password'
+      : activePanel
+        ? `${panelTitle} · ${activePanel.label}`
+        : panelTitle;
+  const displayDesc =
+    mode === 'RESET'
+      ? 'Verify your email with OTP to set a new password'
+      : activePanel
+        ? activePanel.description
+        : panelDescription;
 
   return (
     <div className="k-login-page">
@@ -106,8 +227,8 @@ export function LoginView({
           </div>
         </div>
 
-        {hasPanelSelector && (
-          <div className="k-field" style={{ marginBottom: 14 }}>
+        {hasPanelSelector && mode !== 'RESET' && (
+          <div className="k-field" style={{ marginBottom: 12 }}>
             <div className="k-label" style={{ marginBottom: 6 }}>Panel</div>
             <div className="k-panel-segmented" role="radiogroup" aria-label="Select panel to sign in">
               {(panels ?? MANAGEMENT_PANELS).map((panel) => {
@@ -140,6 +261,25 @@ export function LoginView({
           </div>
         )}
 
+        {allowEmailOtp && mode !== 'RESET' && (
+          <div className="k-tabs" style={{ marginBottom: 14, display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
+            <button
+              type="button"
+              className={`k-tab${mode === 'PASSWORD' ? ' active' : ''}`}
+              onClick={() => switchMode('PASSWORD')}
+            >
+              Password
+            </button>
+            <button
+              type="button"
+              className={`k-tab${mode === 'OTP' ? ' active' : ''}`}
+              onClick={() => switchMode('OTP')}
+            >
+              Email OTP
+            </button>
+          </div>
+        )}
+
         <AnimatePresence mode="wait">
           {error && (
             <motion.div
@@ -156,48 +296,219 @@ export function LoginView({
           )}
         </AnimatePresence>
 
-        <form onSubmit={handleSubmit}>
-          <div className="k-field">
-            <label className="k-label" htmlFor="login-email">Work Email</label>
-            <input
-              id="login-email"
-              className="k-input"
-              type="email"
-              required
-              autoComplete="email"
-              placeholder="Enter your assigned email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
+        {notice && (
+          <div className="k-banner k-banner-success" style={{ marginBottom: 12 }}>
+            <span>{notice}</span>
           </div>
-          <div className="k-field">
-            <label className="k-label" htmlFor="login-password">Password</label>
-            <input
-              id="login-password"
-              className="k-input"
-              type="password"
-              required
-              autoComplete="current-password"
-              placeholder="Enter your password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </div>
-          <motion.button
-            type="submit"
-            className="k-btn k-btn-primary"
-            style={{ width: '100%', padding: '10px 14px' }}
-            disabled={submitting}
-            whileHover={submitting ? undefined : { y: -1 }}
-            whileTap={submitting ? undefined : { scale: 0.98 }}
-          >
-            {submitting
-              ? 'Signing in...'
-              : activePanel
-                ? `Sign In to ${activePanel.label}`
-                : 'Sign In'}
-          </motion.button>
-        </form>
+        )}
+
+        {mode === 'PASSWORD' && (
+          <form onSubmit={handlePasswordSubmit}>
+            <div className="k-field">
+              <label className="k-label" htmlFor="login-email">Work Email</label>
+              <input
+                id="login-email"
+                className="k-input"
+                type="email"
+                required
+                autoComplete="email"
+                placeholder="Enter your assigned email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+            <div className="k-field">
+              <div className="k-between" style={{ marginBottom: 4 }}>
+                <label className="k-label" htmlFor="login-password" style={{ margin: 0 }}>Password</label>
+                {allowEmailOtp && (
+                  <button
+                    type="button"
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      fontSize: 12,
+                      color: 'var(--primary)',
+                      cursor: 'pointer',
+                      fontWeight: 600,
+                    }}
+                    onClick={() => switchMode('RESET')}
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </div>
+              <input
+                id="login-password"
+                className="k-input"
+                type="password"
+                required
+                autoComplete="current-password"
+                placeholder="Enter your password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
+            <motion.button
+              type="submit"
+              className="k-btn k-btn-primary"
+              style={{ width: '100%', padding: '10px 14px' }}
+              disabled={submitting}
+              whileHover={submitting ? undefined : { y: -1 }}
+              whileTap={submitting ? undefined : { scale: 0.98 }}
+            >
+              {submitting
+                ? 'Signing in...'
+                : activePanel
+                  ? `Sign In to ${activePanel.label}`
+                  : 'Sign In'}
+            </motion.button>
+          </form>
+        )}
+
+        {mode === 'OTP' && (
+          <form onSubmit={handleOtpLoginSubmit}>
+            <div className="k-field">
+              <label className="k-label" htmlFor="otp-email">Registered Email</label>
+              <div className="k-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                <input
+                  id="otp-email"
+                  className="k-input"
+                  style={{ flex: 1, minWidth: 0 }}
+                  type="email"
+                  required
+                  autoComplete="email"
+                  placeholder="Enter your email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="k-btn"
+                  style={{ whiteSpace: 'nowrap' }}
+                  disabled={sendingOtp || cooldown > 0}
+                  onClick={() => void handleSendOtp('LOGIN')}
+                >
+                  {sendingOtp ? 'Sending...' : cooldown > 0 ? `${cooldown}s` : otpSent ? 'Resend OTP' : 'Send OTP'}
+                </button>
+              </div>
+            </div>
+
+            {otpSent && (
+              <>
+                <div className="k-field">
+                  <label className="k-label" htmlFor="otp-code">6-Digit OTP</label>
+                  <input
+                    id="otp-code"
+                    className="k-input k-mono"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="\d{6}"
+                    maxLength={6}
+                    required
+                    placeholder="Enter 6-digit OTP"
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  />
+                </div>
+                <motion.button
+                  type="submit"
+                  className="k-btn k-btn-primary"
+                  style={{ width: '100%', padding: '10px 14px' }}
+                  disabled={submitting || otp.length !== 6}
+                  whileTap={submitting ? undefined : { scale: 0.98 }}
+                >
+                  {submitting
+                    ? 'Verifying...'
+                    : activePanel
+                      ? `Verify & Sign In to ${activePanel.label}`
+                      : 'Verify & Sign In'}
+                </motion.button>
+              </>
+            )}
+          </form>
+        )}
+
+        {mode === 'RESET' && (
+          <form onSubmit={handleResetPasswordSubmit}>
+            <div className="k-field">
+              <label className="k-label" htmlFor="reset-email">Registered Email</label>
+              <div className="k-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                <input
+                  id="reset-email"
+                  className="k-input"
+                  style={{ flex: 1, minWidth: 0 }}
+                  type="email"
+                  required
+                  autoComplete="email"
+                  placeholder="Enter your email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="k-btn"
+                  style={{ whiteSpace: 'nowrap' }}
+                  disabled={sendingOtp || cooldown > 0}
+                  onClick={() => void handleSendOtp('RESET_PASSWORD')}
+                >
+                  {sendingOtp ? 'Sending...' : cooldown > 0 ? `${cooldown}s` : otpSent ? 'Resend OTP' : 'Send OTP'}
+                </button>
+              </div>
+            </div>
+
+            {otpSent && (
+              <>
+                <div className="k-field">
+                  <label className="k-label" htmlFor="reset-otp">6-Digit OTP</label>
+                  <input
+                    id="reset-otp"
+                    className="k-input k-mono"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="\d{6}"
+                    maxLength={6}
+                    required
+                    placeholder="Enter 6-digit OTP"
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  />
+                </div>
+                <div className="k-field">
+                  <label className="k-label" htmlFor="reset-new-pw">New Password (min 6 chars)</label>
+                  <input
+                    id="reset-new-pw"
+                    className="k-input"
+                    type="password"
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    placeholder="Enter new password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="k-btn k-btn-primary"
+                  style={{ width: '100%', padding: '10px 14px', marginBottom: 10 }}
+                  disabled={submitting || otp.length !== 6}
+                >
+                  {submitting ? 'Resetting...' : 'Reset Password'}
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              className="k-btn"
+              style={{ width: '100%', justifyContent: 'center' }}
+              onClick={() => switchMode('PASSWORD')}
+            >
+              Back to Sign In
+            </button>
+          </form>
+        )}
       </motion.div>
     </div>
   );

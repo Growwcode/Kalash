@@ -95,9 +95,9 @@ function FirstTimeSetupView({ onComplete }: { onComplete: (email: string, passwo
         style={{ width: '100%', maxWidth: 460, padding: 28, display: 'flex', flexDirection: 'column', gap: 14 }}
       >
         <div>
-          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800 }}>First-Time Hotel Setup</h1>
+          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800 }}>Register Your Hotel</h1>
           <p className="k-muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-            Create your hotel profile and Hotel Admin login. This screen disappears once setup is done.
+            First-time setup only. Once registered, this page will never appear again.
           </p>
         </div>
         {error && <div className="k-banner k-banner-danger">{error}</div>}

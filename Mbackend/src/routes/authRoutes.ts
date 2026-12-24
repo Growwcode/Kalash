@@ -12,6 +12,7 @@ import { defaultPermissionsForRole, ROLES } from '../security/permissions.js';
 import { currentPrincipal, optionalPrincipal } from '../security/tenantGuard.js';
 import { recordAudit } from '../services/auditService.js';
 import { publicCache } from '../services/cacheService.js';
+import { sendOtpEmail, type OtpPurpose } from '../services/emailService.js';
 import {
   checkLoginLockout,
   clearLoginFailures,
@@ -331,6 +332,220 @@ authRouter.post(
     }
 
     sendOk(res, await issueTokens(user, primary, memberships, deviceId), req);
+  })
+);
+
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+
+async function ensureHotelAdminOtpAccess(userId: string) {
+  const adminMembership = await col(COLLECTIONS.memberships).findOne({
+    userId,
+    role: ROLES.HOTEL_ADMIN,
+    status: 'ACTIVE',
+  });
+  if (!adminMembership) {
+    throw ApiException.forbidden(
+      'OTP_ADMIN_ONLY',
+      'Email OTP and password reset are available only for Hotel Admin. Contact your Hotel Admin for login credentials.'
+    );
+  }
+}
+
+async function verifyAndConsumeOtp(email: string, otp: string, purpose: OtpPurpose) {
+  const cleanOtp = otp.trim();
+  if (!/^\d{6}$/.test(cleanOtp)) {
+    throw ApiException.badRequest('INVALID_OTP', 'Please enter a valid 6-digit OTP.');
+  }
+  const record = await col(COLLECTIONS.emailOtps).findOne(
+    { emailNormalized: email, purpose, used: false },
+    { sort: { createdAt: -1 } }
+  );
+  if (!record) {
+    throw ApiException.unauthorized('OTP_INVALID_OR_EXPIRED', 'Invalid or expired OTP. Please request a new one.');
+  }
+  if (new Date(record.expiresAt).getTime() < Date.now()) {
+    await col(COLLECTIONS.emailOtps).updateOne({ _id: record._id }, { $set: { used: true } });
+    throw ApiException.unauthorized('OTP_EXPIRED', 'OTP has expired. Please request a new one.');
+  }
+  const attempts = Number(record.attempts ?? 0);
+  if (attempts >= OTP_MAX_ATTEMPTS) {
+    await col(COLLECTIONS.emailOtps).updateOne({ _id: record._id }, { $set: { used: true } });
+    throw ApiException.unauthorized('OTP_TOO_MANY_ATTEMPTS', 'Too many wrong attempts. Please request a new OTP.');
+  }
+
+  const submittedHash = sha256Base64Url(cleanOtp);
+  const storedHash = String(record.otpHash || '');
+  const match =
+    submittedHash.length === storedHash.length &&
+    crypto.timingSafeEqual(Buffer.from(submittedHash), Buffer.from(storedHash));
+
+  if (!match) {
+    const nextAttempts = attempts + 1;
+    await col(COLLECTIONS.emailOtps).updateOne(
+      { _id: record._id },
+      { $set: { attempts: nextAttempts, ...(nextAttempts >= OTP_MAX_ATTEMPTS ? { used: true } : {}) } }
+    );
+    throw ApiException.unauthorized('OTP_MISMATCH', 'Incorrect OTP. Please try again.');
+  }
+
+  await col(COLLECTIONS.emailOtps).updateOne(
+    { _id: record._id },
+    { $set: { used: true, usedAt: new Date() } }
+  );
+}
+
+// Request Email OTP (for Login or Password Reset)
+authRouter.post(
+  '/auth/otp/request',
+  asyncHandler(async (req, res) => {
+    const email = String(req.body?.email ?? '').trim().toLowerCase();
+    const purposeRaw = String(req.body?.purpose ?? 'LOGIN').toUpperCase();
+    const purpose: OtpPurpose = purposeRaw === 'RESET_PASSWORD' ? 'RESET_PASSWORD' : 'LOGIN';
+
+    if (!email || !email.includes('@')) {
+      throw ApiException.badRequest('EMAIL_INVALID', 'Please enter a valid email address.');
+    }
+
+    const user = await col(COLLECTIONS.users).findOne({ emailNormalized: email });
+    if (!user) {
+      throw ApiException.notFound('USER_NOT_FOUND', 'No account found with this email.');
+    }
+    if (user.status !== 'ACTIVE') {
+      throw ApiException.forbidden('USER_DEACTIVATED', 'Account is deactivated.');
+    }
+    await ensureHotelAdminOtpAccess(String(user._id));
+
+    const latest = await col(COLLECTIONS.emailOtps).findOne(
+      { emailNormalized: email, purpose },
+      { sort: { createdAt: -1 } }
+    );
+    if (latest) {
+      const elapsed = Date.now() - new Date(latest.createdAt).getTime();
+      if (elapsed < OTP_RESEND_COOLDOWN_MS) {
+        const waitSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - elapsed) / 1000);
+        res.setHeader('Retry-After', String(waitSec));
+        throw new ApiException(429, 'OTP_COOLDOWN', `Please wait ${waitSec}s before requesting another OTP.`);
+      }
+    }
+
+    const otp = String(crypto.randomInt(100000, 1000000));
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + OTP_TTL_MS);
+
+    await col(COLLECTIONS.emailOtps).updateMany(
+      { emailNormalized: email, purpose, used: false },
+      { $set: { used: true } }
+    );
+    await col(COLLECTIONS.emailOtps).insertOne({
+      _id: newId(),
+      emailNormalized: email,
+      purpose,
+      otpHash: sha256Base64Url(otp),
+      attempts: 0,
+      used: false,
+      expiresAt,
+      createdAt: now,
+    });
+
+    const delivery = await sendOtpEmail({
+      to: email,
+      otp,
+      purpose,
+      recipientName: user.fullName || undefined,
+    });
+
+    sendOk(res, { sent: true, delivery: delivery.delivery, expiresInSeconds: 600 }, req);
+  })
+);
+
+// Verify OTP & Sign In
+authRouter.post(
+  '/auth/otp/login',
+  asyncHandler(async (req, res) => {
+    const email = String(req.body?.email ?? '').trim().toLowerCase();
+    const otp = String(req.body?.otp ?? '').trim();
+    const deviceId = req.body?.deviceId ? String(req.body.deviceId) : 'web-browser';
+    const preferredRole = req.body?.preferredRole ? String(req.body.preferredRole) : null;
+
+    if (!email || !otp) {
+      throw ApiException.badRequest('MISSING_FIELDS', 'Email and OTP are required.');
+    }
+
+    const user = await col(COLLECTIONS.users).findOne({ emailNormalized: email });
+    if (!user) {
+      throw ApiException.unauthorized('INVALID_CREDENTIALS', 'Invalid email or OTP.');
+    }
+    if (user.status !== 'ACTIVE') {
+      throw ApiException.forbidden('USER_DEACTIVATED', 'Account is deactivated.');
+    }
+    await ensureHotelAdminOtpAccess(String(user._id));
+
+    await verifyAndConsumeOtp(email, otp, 'LOGIN');
+    clearLoginFailures(email);
+
+    const memberships = await col(COLLECTIONS.memberships)
+      .find({ userId: String(user._id), status: 'ACTIVE' })
+      .toArray();
+    if (memberships.length === 0) {
+      throw ApiException.forbidden('NO_ACTIVE_MEMBERSHIP', 'User has no active membership.');
+    }
+
+    const primary =
+      memberships.find((m) => !preferredRole || m.role === preferredRole) ?? memberships[0];
+
+    if (primary.tenantId) {
+      const tenant = await col(COLLECTIONS.tenants).findOne({ _id: primary.tenantId });
+      if (tenant && (tenant.status === 'SUSPENDED' || tenant.status === 'CLOSED')) {
+        throw ApiException.forbidden(
+          'TENANT_SUSPENDED',
+          `Business account is currently ${String(tenant.status).toLowerCase()}.`
+        );
+      }
+    }
+
+    sendOk(res, await issueTokens(user, primary, memberships, deviceId), req);
+  })
+);
+
+// Reset Password with Email OTP
+authRouter.post(
+  '/auth/password/reset-otp',
+  asyncHandler(async (req, res) => {
+    const email = String(req.body?.email ?? '').trim().toLowerCase();
+    const otp = String(req.body?.otp ?? '').trim();
+    const newPassword = String(req.body?.newPassword ?? '');
+
+    if (!email || !otp) {
+      throw ApiException.badRequest('MISSING_FIELDS', 'Email and OTP are required.');
+    }
+    if (newPassword.length < 6) {
+      throw ApiException.badRequest('WEAK_PASSWORD', 'New password must be at least 6 characters.');
+    }
+
+    const user = await col(COLLECTIONS.users).findOne({ emailNormalized: email });
+    if (!user) {
+      throw ApiException.notFound('USER_NOT_FOUND', 'No account found with this email.');
+    }
+    if (user.status !== 'ACTIVE') {
+      throw ApiException.forbidden('USER_DEACTIVATED', 'Account is deactivated.');
+    }
+    await ensureHotelAdminOtpAccess(String(user._id));
+
+    await verifyAndConsumeOtp(email, otp, 'RESET_PASSWORD');
+    clearLoginFailures(email);
+
+    await col(COLLECTIONS.users).updateOne(
+      { _id: user._id },
+      { $set: { passwordHash: await bcrypt.hash(newPassword, 10), updatedAt: nowIso() } }
+    );
+    await col(COLLECTIONS.sessions).updateMany(
+      { userId: String(user._id) },
+      { $set: { revoked: true } }
+    );
+
+    sendOk(res, { reset: true }, req);
   })
 );
 

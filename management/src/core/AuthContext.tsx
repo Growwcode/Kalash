@@ -21,6 +21,12 @@ interface AuthContextValue {
     preferredRole?: string,
     requiredRoles?: readonly string[]
   ) => Promise<UserProfileDto>;
+  loginWithOtp: (
+    email: string,
+    otp: string,
+    preferredRole?: string,
+    requiredRoles?: readonly string[]
+  ) => Promise<UserProfileDto>;
   registerCustomer: (input: {
     fullName: string;
     email: string;
@@ -172,6 +178,32 @@ export function AuthProvider({
     return tokens.user;
   }, [allowedRoles, api, appId, loadBranches, tokenStorage]);
 
+  const loginWithOtp = useCallback(async (
+    email: string,
+    otp: string,
+    preferredRole?: string,
+    requiredRoles?: readonly string[]
+  ): Promise<UserProfileDto> => {
+    const tokens = await api.post<AuthTokensDto>('/api/v1/auth/otp/login', {
+      email,
+      otp,
+      deviceId: `${appId}-web`,
+      preferredRole,
+    });
+    const effectiveAllowed = requiredRoles && requiredRoles.length > 0 ? requiredRoles : allowedRoles;
+    if (effectiveAllowed && effectiveAllowed.length > 0 && !effectiveAllowed.includes(tokens.user.activeRole)) {
+      throw new ApiClientError(
+        `Account role ${tokens.user.activeRole.replace(/_/g, ' ')} is not authorized for the selected panel.`,
+        { status: 403, code: 'PANEL_ROLE_MISMATCH' }
+      );
+    }
+    tokenStorage.setTokens(tokens.accessToken, tokens.refreshToken);
+    setAccessToken(tokens.accessToken);
+    setUser(tokens.user);
+    await loadBranches(tokens.user);
+    return tokens.user;
+  }, [allowedRoles, api, appId, loadBranches, tokenStorage]);
+
   const registerCustomer = useCallback(async (input: {
     fullName: string;
     email: string;
@@ -231,6 +263,7 @@ export function AuthProvider({
         setNodeMode,
         accessToken,
         login,
+        loginWithOtp,
         registerCustomer,
         logout,
         refreshProfile,

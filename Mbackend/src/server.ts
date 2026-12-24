@@ -105,6 +105,9 @@ app.get('/ready', async (_req, res) => {
 // Rate limiting layers
 app.use('/api/v1', globalApiLimiter);
 app.use('/api/v1/auth/login', authLimiter);
+app.use('/api/v1/auth/otp/request', authLimiter);
+app.use('/api/v1/auth/otp/login', authLimiter);
+app.use('/api/v1/auth/password/reset-otp', authLimiter);
 app.use('/api/v1/auth/customer-register', authLimiter);
 app.use('/api/v1/auth/refresh', authLimiter);
 app.use('/api/v1/setup/initialize', authLimiter);

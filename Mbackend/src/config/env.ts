@@ -36,6 +36,14 @@ export const env = {
   jwtRefreshTtlDays: Number(process.env.JWT_REFRESH_TTL_DAYS || 14),
   corsAllowedOrigins: parseAllowedOrigins(process.env.CORS_ALLOWED_ORIGINS),
   uploadDir: path.resolve(process.cwd(), process.env.APP_UPLOAD_DIR || 'uploads'),
+  smtp: {
+    host: process.env.SMTP_HOST || '',
+    port: Number(process.env.SMTP_PORT || 587),
+    secure: process.env.SMTP_SECURE === 'true' || process.env.SMTP_PORT === '465',
+    user: process.env.SMTP_USER || '',
+    pass: process.env.SMTP_PASS || '',
+    from: process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@kalas.local',
+  },
   customerPanel: {
     panelId: process.env.APP_CUSTOMER_PANEL_ID || 'customer',
     panelName: process.env.APP_CUSTOMER_PANEL_NAME || 'Kalas Customer Portal',

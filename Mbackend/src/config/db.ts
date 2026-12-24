@@ -80,6 +80,7 @@ export const COLLECTIONS = {
   cashShifts: 'cash_shifts',
   customers: 'customers',
   dayCloseRecords: 'day_close_records',
+  emailOtps: 'email_otps',
   tables: 'tables',
   expenses: 'expenses',
   featureFlags: 'feature_flags',
@@ -150,6 +151,8 @@ async function ensureIndexes(db: Db): Promise<void> {
   await safeIndex(COLLECTIONS.sessions, { tokenHash: 1 }, { unique: true });
   await safeIndex(COLLECTIONS.sessions, { userId: 1 });
   await safeIndex(COLLECTIONS.sessions, { expiresAt: 1 }, { expireAfterSeconds: 0 });
+  await safeIndex(COLLECTIONS.emailOtps, { emailNormalized: 1, purpose: 1, createdAt: -1 });
+  await safeIndex(COLLECTIONS.emailOtps, { expiresAt: 1 }, { expireAfterSeconds: 0 });
   await safeIndex(COLLECTIONS.orders, { tenantId: 1, branchId: 1, createdAt: -1 });
   await safeIndex(COLLECTIONS.orders, { tenantId: 1, branchId: 1, tableId: 1, status: 1 });
   await safeIndex(COLLECTIONS.orders, { customerId: 1, createdAt: -1 });
