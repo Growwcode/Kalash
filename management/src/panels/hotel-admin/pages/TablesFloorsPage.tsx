@@ -19,8 +19,7 @@ import type { KalasApiClient } from '../../../core/api';
 import type { DiningTableDto, FloorSectionDto, ReservationSummaryDto, WaiterCallDto } from '../../../core/contracts';
 
 function customerPortalBase(): string {
-  const fromEnv = (import.meta.env.VITE_CUSTOMER_PORTAL_URL as string | undefined)?.trim();
-  return (fromEnv || 'http://localhost:5177').replace(/\/$/, '');
+  return 'http://localhost:5177';
 }
 
 function tableQrUrl(tableId: string): string {
