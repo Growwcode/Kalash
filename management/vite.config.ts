@@ -3,8 +3,8 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
-  const port = Number(env.VITE_APP_PORT) || 5172;
-  const backendTarget = env.BACKEND_PROXY_TARGET || 'http://localhost:8080';
+  const port = 5172;
+  const backendTarget = (env.VITE_API_BASE_URL || '').trim() || 'http://localhost:8080';
   const wsTarget = backendTarget.replace(/^http/, 'ws');
 
   const securityHeaders = {

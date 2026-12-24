@@ -28,11 +28,8 @@ export function useRealtimeBranch(options: {
       return;
     }
 
-    const envWs = (import.meta.env.VITE_WS_URL as string | undefined)?.trim();
     let wsUrl: string;
-    if (envWs) {
-      wsUrl = envWs;
-    } else if (baseUrl && baseUrl.startsWith('http')) {
+    if (baseUrl && baseUrl.startsWith('http')) {
       wsUrl = baseUrl.replace(/^http/, 'ws').replace(/\/$/, '') + '/ws';
     } else {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
