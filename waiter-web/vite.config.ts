@@ -17,6 +17,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react()],
     server: {
+      host: true,
       port,
       strictPort: true,
       headers: securityHeaders,

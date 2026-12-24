@@ -264,19 +264,55 @@ export function MenuPage({
       )}
 
       <div className="cust-menu-body">
-        {sections.length === 0 && (
-          <div className="cust-menu-panel">
-            <p className="cust-menu-muted">
-              {!selectedRestaurant
-                ? 'Unable to load restaurant menu. Check that your backend is running and VITE_API_BASE_URL is configured.'
-                : query
-                  ? 'No dishes match your search.'
-                  : activeFilter === 'specials'
-                    ? 'No special dishes marked yet — tap All to browse the full menu.'
-                    : 'No menu items available yet.'}
-            </p>
-          </div>
-        )}
+        {sections.length === 0 && (() => {
+          const hasQuery = Boolean(query.trim());
+          const dietLabel = dietFilter === 'NON_VEG' ? 'Non-Veg' : dietFilter === 'VEG' ? 'Veg' : '';
+          const canResetDiet = dietFilter !== 'ALL' && Boolean(onChangeDietFilter);
+          const canResetFilter = activeFilter !== 'all';
+          const showResetButton =
+            Boolean(selectedRestaurant) &&
+            menuItems.length > 0 &&
+            (hasQuery || canResetFilter || canResetDiet);
+
+          let message = 'No menu items available yet.';
+          if (!selectedRestaurant) {
+            message = 'Unable to load restaurant menu. Check that your backend is running and VITE_API_BASE_URL is configured.';
+          } else if (menuItems.length > 0) {
+            if (hasQuery) {
+              message = `No${dietLabel ? ` ${dietLabel}` : ''} dishes match your search.`;
+            } else if (activeFilter === 'specials') {
+              message = dietLabel
+                ? `No ${dietLabel} special dishes found.`
+                : 'No special dishes marked yet.';
+            } else if (dietLabel) {
+              message = `No ${dietLabel} dishes found.`;
+            } else if (canResetFilter) {
+              message = 'No dishes found in this category.';
+            }
+          }
+
+          return (
+            <div
+              className="cust-menu-panel"
+              style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, textAlign: 'center' }}
+            >
+              <p className="cust-menu-muted">{message}</p>
+              {showResetButton && (
+                <button
+                  type="button"
+                  className="cust-menu-add"
+                  onClick={() => {
+                    if (hasQuery) setQuery('');
+                    if (canResetFilter) setActiveFilter('all');
+                    if (canResetDiet) onChangeDietFilter?.('ALL');
+                  }}
+                >
+                  Show All Dishes
+                </button>
+              )}
+            </div>
+          );
+        })()}
 
         {sections.map(({ cat, items }) => (
             <section key={cat.id} className="cust-menu-section">

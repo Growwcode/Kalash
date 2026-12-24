@@ -132,6 +132,11 @@ customerRouter.get('/public/restaurants/:slug/tables', asyncHandler(async (req, 
     resByTable.set(r.tableId, arr);
   }
 
+  const sectionNameById = new Map<string, string>();
+  for (const s of sections) {
+    sectionNameById.set(String(s._id), String(s.name ?? '').trim());
+  }
+
   const tableDtos = tables.map((t) => {
     const cap = Math.max(1, Number(t.capacity ?? 4));
     const active = ordersByTable.get(String(t._id)) ?? [];
@@ -164,7 +169,7 @@ customerRouter.get('/public/restaurants/:slug/tables', asyncHandler(async (req, 
     return {
       id: String(t._id),
       sectionId: t.sectionId ?? null,
-      sectionName: t.sectionName ?? null,
+      sectionName: (t.sectionId ? sectionNameById.get(String(t.sectionId)) : null) || t.sectionName || null,
       tableNumber: t.tableNumber,
       capacity: cap,
       status: t.status,

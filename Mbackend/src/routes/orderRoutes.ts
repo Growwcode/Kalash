@@ -904,8 +904,38 @@ orderRouter.post('/orders/:orderId/transfer-table', asyncHandler(async (req, res
 orderRouter.get('/waiter/tables', asyncHandler(async (req, res) => {
   const actor = await requireAnyTenantPermission(req, 'tables.read_assigned', 'tables.manage', 'tables.assign');
   const branchId = resolveBranchId(actor, req.query.branchId ? String(req.query.branchId) : null);
-  const tables = await col(COLLECTIONS.tables).find({ tenantId: actor.tenantId, branchId }).sort({ tableNumber: 1 }).toArray();
-  sendOk(res, toDtoList(tables), req);
+  const [sections, tables] = await Promise.all([
+    col(COLLECTIONS.floorSections)
+      .find({ tenantId: actor.tenantId, branchId })
+      .sort({ sortOrder: 1, name: 1 })
+      .toArray(),
+    col(COLLECTIONS.tables)
+      .find({ tenantId: actor.tenantId, branchId })
+      .sort({ tableNumber: 1 })
+      .toArray(),
+  ]);
+  const sectionMap = new Map<string, { name: string; sortOrder: number }>();
+  for (const s of sections) {
+    sectionMap.set(String(s._id), { name: String(s.name ?? '').trim(), sortOrder: Number(s.sortOrder ?? 0) });
+  }
+  const enriched = tables
+    .map((t) => {
+      const sec = t.sectionId ? sectionMap.get(String(t.sectionId)) : undefined;
+      return {
+        ...toDto(t),
+        sectionName: sec?.name || (t.sectionName ? String(t.sectionName).trim() : null),
+        _sortOrder: sec?.sortOrder ?? Number.MAX_SAFE_INTEGER,
+      };
+    })
+    .sort((a, b) => {
+      if (a._sortOrder !== b._sortOrder) return a._sortOrder - b._sortOrder;
+      const sa = String(a.sectionName ?? '');
+      const sb = String(b.sectionName ?? '');
+      if (sa !== sb) return sa.localeCompare(sb, undefined, { numeric: true });
+      return String(a.tableNumber ?? '').localeCompare(String(b.tableNumber ?? ''), undefined, { numeric: true });
+    })
+    .map(({ _sortOrder, ...rest }) => rest);
+  sendOk(res, enriched, req);
 }));
 
 orderRouter.get('/waiter/calls', asyncHandler(async (req, res) => {

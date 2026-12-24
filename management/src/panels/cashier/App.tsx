@@ -50,7 +50,6 @@ import type {
   PaymentDto,
   PosCheckoutResultDto,
   StaffMemberDto,
-  SyncStatusDto,
   WaiterCallDto,
 } from '../../core/contracts';
 import {
@@ -72,7 +71,6 @@ import { ActiveOrdersPage } from './pages/ActiveOrdersPage';
 import { CashDrawerPage } from './pages/CashDrawerPage';
 import { ShiftControlPage } from './pages/ShiftControlPage';
 import { InvoicesRefundsPage } from './pages/InvoicesRefundsPage';
-import { SyncQueuePage } from './pages/SyncQueuePage';
 import { KitchenKotsPage } from './pages/KitchenKotsPage';
 import { MenuManagementPage } from './pages/MenuManagementPage';
 import { DaySummaryPage } from './pages/DaySummaryPage';
@@ -88,7 +86,6 @@ const POS_ROUTES = [
   'day-summary',
   'drawer',
   'shift',
-  'sync',
 ] as const;
 
 type PosScreenView = (typeof POS_ROUTES)[number];
@@ -286,7 +283,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const [tickets, setTickets] = useState<KitchenTicketDto[]>([]);
   const [waiterCalls, setWaiterCalls] = useState<WaiterCallDto[]>([]);
   const [kotLoadError, setKotLoadError] = useState<string | null>(null);
-  const [syncStatus, setSyncStatus] = useState<SyncStatusDto | null>(null);
   const [staffList, setStaffList] = useState<StaffMemberDto[]>([]);
   const [hotelSettings, setHotelSettings] = useState<HotelSettingsDto | null>(null);
 
@@ -367,13 +363,12 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     }
     liveFetchInFlightRef.current = true;
     try {
-      const [tbls, ords, invs, pays, shs, sync, kts, calls] = await Promise.all([
+      const [tbls, ords, invs, pays, shs, kts, calls] = await Promise.all([
         api.get<DiningTableDto[]>(`/api/v1/tables?branchId=${activeBranchId}`),
         api.get<OrderDto[]>(`/api/v1/orders?branchId=${activeBranchId}`),
         api.get<InvoiceDto[]>(`/api/v1/bills?branchId=${activeBranchId}`),
         api.get<PaymentDto[]>(`/api/v1/payments?branchId=${activeBranchId}`),
         api.get<CashShiftDto[]>(`/api/v1/cash-shifts?branchId=${activeBranchId}`),
-        api.get<SyncStatusDto>('/api/v1/pos/sync-status'),
         api.get<KitchenTicketDto[]>(`/api/v1/kitchen/tickets?branchId=${activeBranchId}`)
           .then((rows) => {
             setKotLoadError(null);
@@ -390,7 +385,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       setInvoices(invs);
       setPayments(pays);
       setShifts(shs);
-      setSyncStatus(sync);
       setTickets(kts);
       setWaiterCalls(calls);
 
@@ -1282,7 +1276,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     { id: 'day-summary', label: 'Day Summary (Z-Report)', icon: <BarChart3 size={18} /> },
     { id: 'drawer', label: 'Cash Drawer', icon: <Banknote size={18} /> },
     { id: 'shift', label: 'Shift Open / Close', icon: <Clock size={18} /> },
-    { id: 'sync', label: 'Offline Sync Queue', icon: <RefreshCw size={18} /> },
   ];
 
   const showFullNav = sidebarExpanded || mobileDrawerOpen;
@@ -1888,16 +1881,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
             setSelectedInvoice(inv);
             setView('part-payment');
           }}
-          onReload={loadData}
-          pushToast={pushToast}
-        />
-      )}
-
-      {view === 'sync' && (
-        <SyncQueuePage
-          syncStatus={syncStatus}
-          queue={offline.queue}
-          onFlush={() => offline.flushQueue()}
           onReload={loadData}
           pushToast={pushToast}
         />

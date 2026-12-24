@@ -639,9 +639,15 @@ businessRouter.patch('/tables/sections/:sectionId', asyncHandler(async (req, res
   if (!existing) throw ApiException.notFound('SECTION_NOT_FOUND', 'Section not found.');
   const patch: Record<string, any> = { updatedAt: nowIso() };
   for (const k of ['name', 'code', 'sortOrder', 'active']) {
-    if (req.body?.[k] !== undefined) patch[k] = req.body[k];
+    if (req.body?.[k] !== undefined) patch[k] = k === 'name' ? String(req.body[k]).trim() : req.body[k];
   }
   await col(COLLECTIONS.floorSections).updateOne({ _id: existing._id }, { $set: patch });
+  if (patch.name && patch.name !== existing.name) {
+    await col(COLLECTIONS.tables).updateMany(
+      { tenantId: actor.tenantId, sectionId: String(existing._id) },
+      { $set: { sectionName: patch.name, updatedAt: patch.updatedAt } }
+    );
+  }
   sendOk(res, toDto(await col(COLLECTIONS.floorSections).findOne({ _id: existing._id })), req);
 }));
 
@@ -661,29 +667,50 @@ businessRouter.get('/tables', asyncHandler(async (req, res) => {
   if (!(allBranches && actor.role === ROLES.HOTEL_ADMIN && !branchIdParam)) {
     filter.branchId = resolveBranchId(actor, branchIdParam);
   }
-  const tables = await col(COLLECTIONS.tables).find(filter).sort({ tableNumber: 1 }).toArray();
-  const reservations = await col(COLLECTIONS.tableReservations)
-    .find({ ...filter, status: { $in: ['CONFIRMED', 'RESERVED', 'PENDING'] } })
-    .toArray();
+  const [sections, tables, reservations] = await Promise.all([
+    col(COLLECTIONS.floorSections).find(filter).toArray(),
+    col(COLLECTIONS.tables).find(filter).sort({ tableNumber: 1 }).toArray(),
+    col(COLLECTIONS.tableReservations)
+      .find({ ...filter, status: { $in: ['CONFIRMED', 'RESERVED', 'PENDING'] } })
+      .toArray(),
+  ]);
+  const sectionNameById = new Map<string, string>();
+  for (const s of sections) {
+    sectionNameById.set(String(s._id), String(s.name ?? '').trim());
+  }
   const resByTable = new Map<string, any[]>();
   for (const r of reservations) {
     const arr = resByTable.get(r.tableId) ?? [];
     arr.push(toDto(r));
     resByTable.set(r.tableId, arr);
   }
-  sendOk(res, tables.map((t) => ({ ...toDto(t), reservations: resByTable.get(String(t._id)) ?? [] })), req);
+  sendOk(
+    res,
+    tables.map((t) => ({
+      ...toDto(t),
+      sectionName: (t.sectionId ? sectionNameById.get(String(t.sectionId)) : null) || t.sectionName || null,
+      reservations: resByTable.get(String(t._id)) ?? [],
+    })),
+    req
+  );
 }));
 
 businessRouter.post('/tables', asyncHandler(async (req, res) => {
   const actor = await requireTenantPermission(req, 'tables.manage');
   const branchId = resolveBranchId(actor, req.body?.branchId ? String(req.body.branchId) : req.query.branchId ? String(req.query.branchId) : null);
   const now = nowIso();
+  const sectionId = req.body?.sectionId ? String(req.body.sectionId) : null;
+  let sectionName: string | null = req.body?.sectionName ? String(req.body.sectionName).trim() : null;
+  if (sectionId && !sectionName) {
+    const sec = await col(COLLECTIONS.floorSections).findOne({ _id: sectionId, tenantId: actor.tenantId });
+    sectionName = sec?.name ? String(sec.name).trim() : null;
+  }
   const doc = {
     _id: newId(),
     tenantId: actor.tenantId,
     branchId,
-    sectionId: req.body?.sectionId ?? null,
-    sectionName: req.body?.sectionName ?? null,
+    sectionId,
+    sectionName,
     tableNumber: String(req.body?.tableNumber ?? '').trim(),
     capacity: Math.max(1, Number(req.body?.capacity ?? 4)),
     status: req.body?.status || 'AVAILABLE',
@@ -705,6 +732,14 @@ businessRouter.patch('/tables/:tableId', asyncHandler(async (req, res) => {
   const patch: Record<string, any> = { updatedAt: nowIso() };
   for (const k of ['tableNumber', 'capacity', 'sectionId', 'sectionName', 'status', 'assignedWaiterId', 'assignedWaiterName', 'activeOrderId', 'reservationName', 'reservationPhone', 'reservationTime']) {
     if (req.body?.[k] !== undefined) patch[k] = req.body[k];
+  }
+  if (req.body?.sectionId !== undefined && req.body?.sectionName === undefined) {
+    if (req.body.sectionId) {
+      const sec = await col(COLLECTIONS.floorSections).findOne({ _id: String(req.body.sectionId), tenantId: actor.tenantId });
+      patch.sectionName = sec?.name ? String(sec.name).trim() : null;
+    } else {
+      patch.sectionName = null;
+    }
   }
   await col(COLLECTIONS.tables).updateOne({ _id: existing._id }, { $set: patch });
   sendOk(res, toDto(await col(COLLECTIONS.tables).findOne({ _id: existing._id })), req);
