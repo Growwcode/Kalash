@@ -137,7 +137,7 @@ function readStoredQrSession(): { session: StoredQrSession | null; wasExpired: b
 
 export interface CoordinatesResult {
   coords: { lat: number; lng: number } | null;
-  status: 'granted' | 'denied' | 'unavailable' | 'timeout' | 'unsupported';
+  status: 'granted' | 'denied' | 'unavailable' | 'timeout' | 'unsupported' | 'insecure';
 }
 
 function getPositionOnce(options: PositionOptions): Promise<{ pos?: GeolocationPosition; code?: number }> {
@@ -151,10 +151,13 @@ function getPositionOnce(options: PositionOptions): Promise<{ pos?: GeolocationP
 }
 
 async function getCurrentCoordinates(): Promise<CoordinatesResult> {
+  if (typeof window !== 'undefined' && !window.isSecureContext) {
+    return { coords: null, status: 'insecure' };
+  }
   if (typeof navigator === 'undefined' || !navigator.geolocation) {
     return { coords: null, status: 'unsupported' };
   }
-  const first = await getPositionOnce({ enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
+  const first = await getPositionOnce({ enableHighAccuracy: true, timeout: 5000, maximumAge: 30000 });
   if (first.pos) {
     return {
       coords: { lat: first.pos.coords.latitude, lng: first.pos.coords.longitude },
@@ -164,7 +167,7 @@ async function getCurrentCoordinates(): Promise<CoordinatesResult> {
   if (first.code === 1) {
     return { coords: null, status: 'denied' };
   }
-  const fallback = await getPositionOnce({ enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 });
+  const fallback = await getPositionOnce({ enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 });
   if (fallback.pos) {
     return {
       coords: { lat: fallback.pos.coords.latitude, lng: fallback.pos.coords.longitude },
@@ -838,11 +841,13 @@ export default function App() {
       const loc = await getCurrentCoordinates();
       if (!loc.coords) {
         const msg =
-          loc.status === 'denied'
-            ? 'Please allow Location access in your browser popup (or site settings) to place an order near the restaurant.'
-            : loc.status === 'unsupported'
-              ? 'Location is not supported in this browser.'
-              : 'Unable to fetch your location. Turn on GPS / location services and try again.';
+          loc.status === 'insecure'
+            ? 'Location access requires HTTPS or localhost. Open this site over HTTPS to place an order.'
+            : loc.status === 'denied'
+              ? 'Please allow Location access in your browser popup (or site settings) to place an order near the restaurant.'
+              : loc.status === 'unsupported'
+                ? 'Location is not supported in this browser.'
+                : 'Unable to fetch your location. Turn on GPS / location services and try again.';
         throw new Error(msg);
       }
       const coords = loc.coords;

@@ -28,8 +28,15 @@ export function CheckoutPage({
     orderType === 'TAKEAWAY' ? 'PAY_AT_COUNTER' : 'PAY_AT_COUNTER'
   );
   const [submitting, setSubmitting] = useState(false);
-  const [locStatus, setLocStatus] = useState<'checking' | 'granted' | 'prompt' | 'denied' | 'unavailable'>('checking');
+  const [locStatus, setLocStatus] = useState<'prompt' | 'granted' | 'denied' | 'unavailable' | 'insecure' | 'unsupported'>(() =>
+    typeof window !== 'undefined' && !window.isSecureContext
+      ? 'insecure'
+      : typeof navigator === 'undefined' || !navigator.geolocation
+        ? 'unsupported'
+        : 'prompt'
+  );
   const [requestingLoc, setRequestingLoc] = useState(false);
+  const [locAttempted, setLocAttempted] = useState(false);
 
   useEffect(() => {
     if (orderType === 'TAKEAWAY') {
@@ -40,12 +47,17 @@ export function CheckoutPage({
   const askForLocation = async () => {
     if (!onRequestLocation || requestingLoc) return;
     setRequestingLoc(true);
+    setLocAttempted(true);
     try {
       const res = await onRequestLocation();
       if (res.coords) {
         setLocStatus('granted');
       } else if (res.status === 'denied') {
         setLocStatus('denied');
+      } else if (res.status === 'insecure') {
+        setLocStatus('insecure');
+      } else if (res.status === 'unsupported') {
+        setLocStatus('unsupported');
       } else {
         setLocStatus('unavailable');
       }
@@ -56,40 +68,33 @@ export function CheckoutPage({
 
   useEffect(() => {
     let active = true;
-    const initPermission = async () => {
+    const checkPermission = async () => {
+      if (typeof window !== 'undefined' && !window.isSecureContext) {
+        setLocStatus('insecure');
+        return;
+      }
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        setLocStatus('unsupported');
+        return;
+      }
       try {
         if (navigator.permissions?.query) {
           const perm = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
           if (!active) return;
-          if (perm.state === 'granted') {
-            setLocStatus('granted');
-          } else if (perm.state === 'denied') {
-            setLocStatus('denied');
-          } else {
-            setLocStatus('prompt');
-            // Proactively trigger the browser's native Allow Location popup when opening Checkout
-            void askForLocation();
-          }
+          setLocStatus(perm.state === 'granted' ? 'granted' : perm.state === 'denied' ? 'denied' : 'prompt');
           perm.onchange = () => {
             if (!active) return;
             setLocStatus(perm.state === 'granted' ? 'granted' : perm.state === 'denied' ? 'denied' : 'prompt');
           };
-          return;
         }
       } catch {
-        // Permissions API unsupported; trigger prompt via geolocation directly
-      }
-      if (active) {
-        setLocStatus('prompt');
-        void askForLocation();
+        // Permissions API unsupported; keep 'prompt'
       }
     };
-    void initPermission();
+    void checkPermission();
     return () => {
       active = false;
     };
-    // Run once when Checkout opens so the browser permission popup appears proactively
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -147,19 +152,31 @@ export function CheckoutPage({
                 ? orderType === 'TAKEAWAY'
                   ? 'Location allowed · Payment collected at counter to confirm.'
                   : 'Location permission allowed.'
-                : locStatus === 'denied'
-                  ? 'Location permission is blocked in browser settings. Enable Location and tap Allow Location.'
-                  : 'Allow browser location permission to confirm you are near the restaurant.'}
+                : locStatus === 'insecure'
+                  ? 'Location requires HTTPS or localhost. Open this site over HTTPS to allow location.'
+                  : locStatus === 'unsupported'
+                    ? 'Location is not supported in this browser.'
+                    : locStatus === 'denied'
+                      ? 'Location is blocked in your browser. Tap the lock/settings icon in the address bar, set Location to Allow, then tap Check Again.'
+                      : locStatus === 'unavailable' && locAttempted
+                        ? 'Unable to read your location. Turn on device GPS / Location and tap Try Again.'
+                        : 'Allow browser location permission to confirm you are near the restaurant.'}
             </span>
           </span>
-          {locStatus !== 'granted' && onRequestLocation && (
+          {locStatus !== 'granted' && locStatus !== 'insecure' && locStatus !== 'unsupported' && onRequestLocation && (
             <button
               type="button"
               className="k-btn k-btn-sm k-btn-primary"
               disabled={requestingLoc}
               onClick={() => void askForLocation()}
             >
-              {requestingLoc ? 'Requesting…' : 'Allow Location'}
+              {requestingLoc
+                ? 'Requesting…'
+                : locStatus === 'denied'
+                  ? 'Check Again'
+                  : locStatus === 'unavailable' && locAttempted
+                    ? 'Try Again'
+                    : 'Allow Location'}
             </button>
           )}
         </div>
