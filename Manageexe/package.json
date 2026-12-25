@@ -1,0 +1,58 @@
+{
+  "name": "kalas-management-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Kalas Management (Hotel Admin, Manager, Cashier POS, Kitchen Display) Windows Desktop Application",
+  "main": "main.cjs",
+  "scripts": {
+    "prepare:web": "node scripts/prepare-web.mjs",
+    "dev": "node scripts/prepare-web.mjs && electron .",
+    "start": "electron .",
+    "build:exe": "node scripts/prepare-web.mjs && electron-builder --win nsis portable",
+    "build:dir": "node scripts/prepare-web.mjs && electron-builder --win --dir"
+  },
+  "devDependencies": {
+    "electron": "^35.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.kalas.management",
+    "productName": "Kalas Management",
+    "copyright": "Copyright © Kalas",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "server-settings.html",
+      "web/**/*",
+      "package.json"
+    ],
+    "win": {
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "${productName}-Portable-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "artifactName": "${productName}-Setup-${version}-${arch}.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Kalas Management"
+    }
+  }
+}
