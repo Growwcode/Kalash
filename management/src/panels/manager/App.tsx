@@ -8,13 +8,11 @@ import {
   LayoutDashboard,
   MessageSquareWarning,
   Package,
-  ScrollText,
   Users,
 } from 'lucide-react';
 import { AppShell, LoginView, PanelLoader, useAuth, usePanelRoute, useRealtimeBranch, useToast } from '../../core/ui';
 import type {
   ApprovalRequestDto,
-  AuditLogDto,
   CashShiftDto,
   DiningTableDto,
   ExpenseDto,
@@ -34,7 +32,6 @@ import { InventoryPage as StockRegisterPage } from '../hotel-admin/pages/Invento
 import { ApprovalsPage } from './pages/ApprovalsPage';
 import { CustomerIssuesPage } from './pages/CustomerIssuesPage';
 import { ShiftReportsPage } from './pages/ShiftReportsPage';
-import { ActivityLogPage } from './pages/ActivityLogPage';
 
 const ROUTES = [
   'dashboard',
@@ -46,7 +43,6 @@ const ROUTES = [
   'approvals',
   'issues',
   'shifts',
-  'activity',
 ] as const;
 
 type ManagerRoute = (typeof ROUTES)[number];
@@ -61,7 +57,6 @@ const NAV: { id: ManagerRoute; label: string; icon: React.ReactNode }[] = [
   { id: 'approvals', label: 'Order Approvals', icon: <CheckCircle2 size={16} /> },
   { id: 'issues', label: 'Customer Issues', icon: <MessageSquareWarning size={16} /> },
   { id: 'shifts', label: 'Shift Reports', icon: <Clock size={16} /> },
-  { id: 'activity', label: 'Activity Log', icon: <ScrollText size={16} /> },
 ];
 
 export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode } = {}) {
@@ -81,7 +76,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const [feedbacks, setFeedbacks] = useState<FeedbackDto[]>([]);
   const [shifts, setShifts] = useState<CashShiftDto[]>([]);
   const [expenses, setExpenses] = useState<ExpenseDto[]>([]);
-  const [audits, setAudits] = useState<AuditLogDto[]>([]);
   const [dataLoading, setDataLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -99,7 +93,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       api.get<ApprovalRequestDto[]>(`/api/v1/approvals?branchId=${activeBranchId}`),
       api.get<FeedbackDto[]>(`/api/v1/feedback?branchId=${activeBranchId}`),
       api.get<CashShiftDto[]>(`/api/v1/cash-shifts?branchId=${activeBranchId}`),
-      api.get<AuditLogDto[]>(`/api/v1/business/audit-logs?branchId=${activeBranchId}`),
       api.get<ExpenseDto[]>(`/api/v1/expenses?branchId=${activeBranchId}`),
       api.get<FloorSectionDto[]>(`/api/v1/tables/sections?branchId=${activeBranchId}`),
       api.get<OrderDto[]>(`/api/v1/orders?branchId=${activeBranchId}`),
@@ -124,10 +117,9 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     pick<ApprovalRequestDto[]>(6, setApprovals);
     pick<FeedbackDto[]>(7, setFeedbacks);
     pick<CashShiftDto[]>(8, setShifts);
-    pick<AuditLogDto[]>(9, setAudits);
-    pick<ExpenseDto[]>(10, setExpenses);
-    pick<FloorSectionDto[]>(11, setSections);
-    pick<OrderDto[]>(12, setAllOrders);
+    pick<ExpenseDto[]>(9, setExpenses);
+    pick<FloorSectionDto[]>(10, setSections);
+    pick<OrderDto[]>(11, setAllOrders);
 
     if (errors.length > 0) {
       setLoadError(`${errors.length} endpoint(s) failed (${errors[0]})`);
@@ -246,7 +238,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
           pushToast={pushToast}
         />
       )}
-      {section === 'activity' && <ActivityLogPage audits={audits} />}
     </AppShell>
   );
 }

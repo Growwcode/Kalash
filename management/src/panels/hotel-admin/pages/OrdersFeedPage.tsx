@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { BellRing, Check, Eye, Receipt, Search, Trash2 } from 'lucide-react';
-import { ConfirmModal, EmptyState, Modal, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
+import { ConfirmModal, EmptyState, Modal, PageHeader, StatusBadge } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
 import { formatMoneyMinor } from '../../../core/permissions';
 import type { OrderDto, WaiterCallDto } from '../../../core/contracts';
@@ -60,9 +60,6 @@ export function OrdersFeedPage({
         return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
       });
   }, [orders, search, statusFilter, channelFilter]);
-
-  const awaitingCount = useMemo(() => orders.filter((o) => o.status === 'PENDING_WAITER').length, [orders]);
-  const activeCount = useMemo(() => orders.filter((o) => !['PAID', 'CANCELLED', 'DRAFT'].includes(o.status)).length, [orders]);
 
   const handleDiscard = async () => {
     if (!discardTarget) return;
@@ -135,12 +132,6 @@ export function OrdersFeedPage({
           </div>
         </div>
       )}
-
-      <div className="k-grid k-grid-3" style={{ marginBottom: 16 }}>
-        <StatCard label="Awaiting Kitchen Confirm" value={awaitingCount} tone={awaitingCount > 0 ? 'warning' : 'neutral'} onClick={() => setStatusFilter('PENDING_WAITER')} />
-        <StatCard label="Active Orders" value={activeCount} tone="info" onClick={() => setStatusFilter('ACTIVE')} />
-        <StatCard label="Open Table Calls" value={openCalls.length} tone={openCalls.length > 0 ? 'danger' : 'success'} />
-      </div>
 
       {billRequestRecords.length > 0 && (
         <div className="k-card" style={{ marginBottom: 16 }}>

@@ -405,13 +405,15 @@ export function StaffManagementPage({
                       >
                         <Shield size={13} /> Edit / Password
                       </button>
-                      <button
-                        type="button"
-                        className={`k-btn k-btn-sm ${s.status === 'ACTIVE' ? 'k-btn-danger' : 'k-btn-success'}`}
-                        onClick={() => setConfirmToggleTarget(s)}
-                      >
-                        {s.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}
-                      </button>
+                      {s.role !== 'HOTEL_ADMIN' && (
+                        <button
+                          type="button"
+                          className={`k-btn k-btn-sm ${s.status === 'ACTIVE' ? 'k-btn-danger' : 'k-btn-success'}`}
+                          onClick={() => setConfirmToggleTarget(s)}
+                        >
+                          {s.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -499,42 +501,44 @@ export function StaffManagementPage({
       <Modal open={Boolean(editingStaff)} title={`Manage ${editingStaff?.fullName ?? 'Staff'}`} onClose={() => setEditingStaff(null)}>
         {editingStaff && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setSavingEdit(true);
-                try {
-                  await api.patch(`/api/v1/staff/${editingStaff.id}`, {
-                    role: editStaffForm.role,
-                    branchIds: editingStaff.branchIds?.length
-                      ? editingStaff.branchIds
-                      : (activeBranchId ? [activeBranchId] : []),
-                  });
-                  pushToast('Staff role updated', 'success');
-                  setEditingStaff(null);
-                  await onReload();
-                } catch (err) {
-                  pushToast(err instanceof Error ? err.message : 'Unable to update staff', 'error');
-                } finally {
-                  setSavingEdit(false);
-                }
-              }}
-            >
-              <div className="k-field">
-                <label className="k-label">Role</label>
-                <select className="k-select" value={editStaffForm.role} onChange={(e) => setEditStaffForm({ ...editStaffForm, role: e.target.value })}>
-                  {ROLE_OPTIONS.map((r) => (
-                    <option key={r.value} value={r.value}>{r.value.replace(/_/g, ' ')}</option>
-                  ))}
-                </select>
-              </div>
-              <button type="submit" className="k-btn k-btn-primary" disabled={savingEdit}>
-                {savingEdit ? 'Saving...' : 'Save Changes'}
-              </button>
-            </form>
+            {editingStaff.role !== 'HOTEL_ADMIN' && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setSavingEdit(true);
+                  try {
+                    await api.patch(`/api/v1/staff/${editingStaff.id}`, {
+                      role: editStaffForm.role,
+                      branchIds: editingStaff.branchIds?.length
+                        ? editingStaff.branchIds
+                        : (activeBranchId ? [activeBranchId] : []),
+                    });
+                    pushToast('Staff role updated', 'success');
+                    setEditingStaff(null);
+                    await onReload();
+                  } catch (err) {
+                    pushToast(err instanceof Error ? err.message : 'Unable to update staff', 'error');
+                  } finally {
+                    setSavingEdit(false);
+                  }
+                }}
+              >
+                <div className="k-field">
+                  <label className="k-label">Role</label>
+                  <select className="k-select" value={editStaffForm.role} onChange={(e) => setEditStaffForm({ ...editStaffForm, role: e.target.value })}>
+                    {ROLE_OPTIONS.map((r) => (
+                      <option key={r.value} value={r.value}>{r.value.replace(/_/g, ' ')}</option>
+                    ))}
+                  </select>
+                </div>
+                <button type="submit" className="k-btn k-btn-primary" disabled={savingEdit}>
+                  {savingEdit ? 'Saving...' : 'Save Changes'}
+                </button>
+              </form>
+            )}
 
             <form
-              style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}
+              style={editingStaff.role === 'HOTEL_ADMIN' ? undefined : { borderTop: '1px solid var(--border)', paddingTop: 14 }}
               onSubmit={async (e) => {
                 e.preventDefault();
                 try {

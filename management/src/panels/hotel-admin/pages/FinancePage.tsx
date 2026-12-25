@@ -3,7 +3,9 @@ import { Download, Eye, Lock, Plus, Printer, RefreshCw, Search } from 'lucide-re
 import { EmptyState, Modal, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
 import { formatMoneyMinor } from '../../../core/permissions';
-import type { CashShiftDto, DayCloseRecordDto, ExpenseDto, PaymentDto, ZReportDto } from '../../../core/contracts';
+import type { CashShiftDto, DayCloseRecordDto, ExpenseDto, InvoiceDto, OrderDto, PaymentDto, ZReportDto } from '../../../core/contracts';
+
+type DatePreset = 'TODAY' | '7D' | '30D' | 'ALL' | 'CUSTOM';
 
 const EXPENSE_CATEGORIES = [
   'SUPPLIES',
@@ -19,6 +21,8 @@ export function FinancePage({
   api,
   activeBranchId,
   finance,
+  orders = [],
+  invoices = [],
   expenses,
   payments,
   cashShifts,
@@ -30,6 +34,8 @@ export function FinancePage({
   api: KalasApiClient;
   activeBranchId: string;
   finance: Record<string, unknown> | null;
+  orders?: OrderDto[];
+  invoices?: InvoiceDto[];
   expenses: ExpenseDto[];
   payments: PaymentDto[];
   cashShifts: CashShiftDto[];
@@ -38,6 +44,9 @@ export function FinancePage({
   onReload: () => Promise<void>;
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
+  const [preset, setPreset] = useState<DatePreset>('ALL');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [zModalOpen, setZModalOpen] = useState(false);
   const [zCloseNotes, setZCloseNotes] = useState('');
@@ -53,72 +62,137 @@ export function FinancePage({
     amountRupees: '2500',
   });
 
-  const grossSalesMinor = Number(finance?.grossSalesMinor ?? 0);
-  const discountsMinor = Number(finance?.discountsMinor ?? 0);
-  const netSalesMinor = Number(finance?.netSalesMinor ?? grossSalesMinor - discountsMinor);
-  const taxMinor = Number(finance?.taxCollectedMinor ?? 0);
-  const serviceChargeMinor = Number(finance?.serviceChargeMinor ?? 0);
-  const billedTotalMinor = Number(finance?.billedTotalMinor ?? 0);
-  const pendingInvoiceBalanceMinor = Number(finance?.pendingInvoiceBalanceMinor ?? 0);
-  const unbilledOrdersMinor = Number(finance?.unbilledOrdersMinor ?? 0);
-  const grossCollectedMinor = Number(finance?.grossCollectedPaymentsMinor ?? finance?.collectedPaymentsMinor ?? 0);
-  const collectedPaymentsMinor = Number(finance?.collectedPaymentsMinor ?? 0);
-  const refundsMinor = Number(finance?.refundsMinor ?? 0);
-  const recordedExpensesMinor = Number(finance?.recordedExpensesMinor ?? 0);
-  const operatingSurplusMinor = Number(
-    finance?.operatingSurplusMinor ?? netSalesMinor - refundsMinor - recordedExpensesMinor
+  const isFiltered = preset !== 'ALL';
+
+  const inRange = (iso?: string | null): boolean => {
+    if (!isFiltered) return true;
+    if (!iso) return false;
+    const t = new Date(iso).getTime();
+    if (!Number.isFinite(t)) return false;
+    const now = new Date();
+    if (preset === 'TODAY') {
+      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      return t >= start;
+    }
+    if (preset === '7D') return t >= Date.now() - 7 * 24 * 60 * 60 * 1000;
+    if (preset === '30D') return t >= Date.now() - 30 * 24 * 60 * 60 * 1000;
+    if (preset === 'CUSTOM') {
+      if (fromDate && t < new Date(`${fromDate}T00:00:00`).getTime()) return false;
+      if (toDate && t > new Date(`${toDate}T23:59:59.999`).getTime()) return false;
+    }
+    return true;
+  };
+
+  const scopedOrders = useMemo(() => orders.filter((o) => inRange(o.createdAt)), [orders, preset, fromDate, toDate]);
+  const validOrders = useMemo(
+    () => scopedOrders.filter((o) => !['CANCELLED', 'DRAFT', 'HOLD'].includes(o.status)),
+    [scopedOrders]
   );
+  const scopedInvoices = useMemo(() => invoices.filter((i) => inRange(i.issuedAt)), [invoices, preset, fromDate, toDate]);
+  const scopedPayments = useMemo(() => payments.filter((p) => inRange(p.capturedAt)), [payments, preset, fromDate, toDate]);
+  const scopedExpenses = useMemo(() => expenses.filter((e) => inRange(e.incurredAt)), [expenses, preset, fromDate, toDate]);
+  const scopedShifts = useMemo(() => cashShifts.filter((s) => inRange(s.openedAt)), [cashShifts, preset, fromDate, toDate]);
+
+  const grossSalesMinor = isFiltered
+    ? validOrders.reduce((s, o) => s + (o.totals?.subtotalMinor ?? 0), 0)
+    : Number(finance?.grossSalesMinor ?? 0);
+  const discountsMinor = isFiltered
+    ? validOrders.reduce((s, o) => s + (o.totals?.discountMinor ?? 0), 0)
+    : Number(finance?.discountsMinor ?? 0);
+  const netSalesMinor = isFiltered
+    ? grossSalesMinor - discountsMinor
+    : Number(finance?.netSalesMinor ?? grossSalesMinor - discountsMinor);
+  const taxMinor = isFiltered
+    ? validOrders.reduce((s, o) => s + (o.totals?.taxMinor ?? 0), 0)
+    : Number(finance?.taxCollectedMinor ?? 0);
+  const serviceChargeMinor = isFiltered
+    ? validOrders.reduce((s, o) => s + (o.totals?.serviceChargeMinor ?? 0), 0)
+    : Number(finance?.serviceChargeMinor ?? 0);
+  const billedTotalMinor = isFiltered
+    ? scopedInvoices.reduce((s, inv) => s + (inv.totalMinor ?? 0), 0)
+    : Number(finance?.billedTotalMinor ?? 0);
+  const invoiceCount = isFiltered ? scopedInvoices.length : Number(finance?.invoiceCount ?? 0);
+  const pendingInvoiceBalanceMinor = isFiltered
+    ? scopedInvoices.reduce((s, inv) => {
+        const due = (inv.totalMinor ?? 0) - (inv.paidMinor ?? 0);
+        return s + (due > 0 ? due : 0);
+      }, 0)
+    : Number(finance?.pendingInvoiceBalanceMinor ?? 0);
+  const unbilledOrdersMinor = isFiltered
+    ? validOrders
+        .filter((o) => !['BILLED', 'PAID'].includes(o.status))
+        .reduce((s, o) => s + (o.totals?.totalMinor ?? 0), 0)
+    : Number(finance?.unbilledOrdersMinor ?? 0);
+  const grossCollectedMinor = isFiltered
+    ? scopedPayments.filter((p) => p.status === 'CAPTURED').reduce((s, p) => s + p.amountMinor, 0)
+    : Number(finance?.grossCollectedPaymentsMinor ?? finance?.collectedPaymentsMinor ?? 0);
+  const collectedPaymentsMinor = isFiltered
+    ? grossCollectedMinor
+    : Number(finance?.collectedPaymentsMinor ?? 0);
+  const refundsMinor = isFiltered ? 0 : Number(finance?.refundsMinor ?? 0);
+  const recordedExpensesMinor = isFiltered
+    ? scopedExpenses.reduce((s, e) => s + e.amountMinor, 0)
+    : Number(finance?.recordedExpensesMinor ?? 0);
+  const operatingSurplusMinor = isFiltered
+    ? netSalesMinor - recordedExpensesMinor
+    : Number(finance?.operatingSurplusMinor ?? netSalesMinor - refundsMinor - recordedExpensesMinor);
   const currency = String(finance?.currency ?? expenses[0]?.currency ?? 'INR');
 
   const paymentMethodEntries = useMemo(() => {
-    const raw = finance?.paymentMethodBreakdown as Record<string, number> | undefined;
-    if (raw && Object.keys(raw).length > 0) {
-      return Object.entries(raw);
+    if (!isFiltered) {
+      const raw = finance?.paymentMethodBreakdown as Record<string, number> | undefined;
+      if (raw && Object.keys(raw).length > 0) {
+        return Object.entries(raw);
+      }
     }
     const map = new Map<string, number>();
-    for (const p of payments) {
+    for (const p of scopedPayments) {
       if (p.status === 'CAPTURED') {
         map.set(p.method, (map.get(p.method) ?? 0) + p.amountMinor);
       }
     }
     return Array.from(map.entries());
-  }, [finance, payments]);
+  }, [isFiltered, finance, scopedPayments]);
 
   const expenseCategoryEntries = useMemo(() => {
-    const raw = finance?.expenseCategoryBreakdown as Record<string, number> | undefined;
-    if (raw && Object.keys(raw).length > 0) {
-      return Object.entries(raw).sort((a, b) => b[1] - a[1]);
+    if (!isFiltered) {
+      const raw = finance?.expenseCategoryBreakdown as Record<string, number> | undefined;
+      if (raw && Object.keys(raw).length > 0) {
+        return Object.entries(raw).sort((a, b) => b[1] - a[1]);
+      }
     }
     const map = new Map<string, number>();
-    for (const ex of expenses) {
+    for (const ex of scopedExpenses) {
       const k = (ex.category || 'OTHER').toUpperCase();
       map.set(k, (map.get(k) ?? 0) + ex.amountMinor);
     }
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
-  }, [finance, expenses]);
+  }, [isFiltered, finance, scopedExpenses]);
 
   const shiftStats = useMemo(() => {
-    const raw = finance?.cashShiftSummary as Record<string, number> | undefined;
-    if (raw) return raw;
+    if (!isFiltered) {
+      const raw = finance?.cashShiftSummary as Record<string, number> | undefined;
+      if (raw) return raw;
+    }
     return {
-      totalShifts: cashShifts.length,
-      openShifts: cashShifts.filter((s) => s.status === 'OPEN').length,
-      closedShifts: cashShifts.filter((s) => s.status === 'CLOSED').length,
-      openingFloatMinor: cashShifts.reduce((s, x) => s + x.openingFloatMinor, 0),
-      cashSalesMinor: cashShifts.reduce((s, x) => s + x.cashSalesMinor, 0),
-      cashOutMinor: cashShifts.reduce(
+      totalShifts: scopedShifts.length,
+      openShifts: scopedShifts.filter((s) => s.status === 'OPEN').length,
+      closedShifts: scopedShifts.filter((s) => s.status === 'CLOSED').length,
+      openingFloatMinor: scopedShifts.reduce((s, x) => s + x.openingFloatMinor, 0),
+      cashSalesMinor: scopedShifts.reduce((s, x) => s + x.cashSalesMinor, 0),
+      cashOutMinor: scopedShifts.reduce(
         (s, x) => s + (x.movements ?? []).filter((m) => m.type === 'CASH_OUT' || m.type === 'SAFE_DROP').reduce((a, m) => a + m.amountMinor, 0),
         0
       ),
-      expectedCashMinor: cashShifts.reduce((s, x) => s + x.expectedCashMinor, 0),
-      countedCashMinor: cashShifts.reduce((s, x) => s + (x.countedCashMinor ?? 0), 0),
-      varianceMinor: cashShifts.reduce((s, x) => s + (x.varianceMinor ?? 0), 0),
+      expectedCashMinor: scopedShifts.reduce((s, x) => s + x.expectedCashMinor, 0),
+      countedCashMinor: scopedShifts.reduce((s, x) => s + (x.countedCashMinor ?? 0), 0),
+      varianceMinor: scopedShifts.reduce((s, x) => s + (x.varianceMinor ?? 0), 0),
     };
-  }, [finance, cashShifts]);
+  }, [isFiltered, finance, scopedShifts]);
 
   const filteredExpenses = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return expenses.filter((ex) => {
+    return scopedExpenses.filter((ex) => {
       if (catFilter !== 'ALL' && (ex.category || 'OTHER').toUpperCase() !== catFilter) return false;
       if (!q) return true;
       return (
@@ -128,7 +202,7 @@ export function FinancePage({
         (ex.recordedBy ?? '').toLowerCase().includes(q)
       );
     });
-  }, [expenses, catFilter, search]);
+  }, [scopedExpenses, catFilter, search]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -180,10 +254,7 @@ export function FinancePage({
     <>
       <PageHeader
         title="Accounting"
-        subtitle={String(
-          finance?.operatingContributionNote ??
-            'Net sales (gross sales minus discounts) minus recorded expenses'
-        )}
+        subtitle="Total sales (after discounts) minus all expenses"
         actions={
           <>
             <button
@@ -202,17 +273,62 @@ export function FinancePage({
               <RefreshCw size={15} /> Refresh
             </button>
             <button type="button" className="k-btn" onClick={() => setZModalOpen(true)}>
-              <Lock size={15} /> Daily Z-Report ({zReport?.businessDate ?? 'Today'})
+              <Lock size={15} /> Day Summary ({zReport?.businessDate ?? 'Today'})
             </button>
             <button type="button" className="k-btn" onClick={exportCsv}>
-              <Download size={15} /> Export Expenses CSV
+              <Download size={15} /> Download CSV
             </button>
             <button type="button" className="k-btn k-btn-primary" onClick={() => setModalOpen(true)}>
-              <Plus size={15} /> Record Expense
+              <Plus size={15} /> Add Expense
             </button>
           </>
         }
       />
+
+      {/* Date Range Filter Bar */}
+      <div className="k-card" style={{ marginBottom: 16, padding: '12px 14px' }}>
+        <div className="k-between" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <div className="k-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+            {([
+              { id: 'TODAY', label: 'Today' },
+              { id: '7D', label: 'Last 7 Days' },
+              { id: '30D', label: 'Last 30 Days' },
+              { id: 'ALL', label: 'All Time' },
+              { id: 'CUSTOM', label: 'Custom Dates' },
+            ] as const).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={`k-btn k-btn-sm ${preset === p.id ? 'k-btn-primary' : ''}`}
+                onClick={() => setPreset(p.id)}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          {preset === 'CUSTOM' && (
+            <div className="k-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <input
+                className="k-input"
+                style={{ width: 150 }}
+                type="date"
+                aria-label="From date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+              />
+              <span className="k-muted">to</span>
+              <input
+                className="k-input"
+                style={{ width: 150 }}
+                type="date"
+                aria-label="To date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+              />
+            </div>
+          )}
+        </div>
+      </div>
 
       {!finance ? (
         <EmptyState
@@ -227,80 +343,73 @@ export function FinancePage({
       ) : (
         <>
           {/* Row 1: Complete P&L Summary */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-              gap: 14,
-              marginBottom: 16,
-            }}
-          >
+          <div className="k-grid k-kpi-grid" style={{ marginBottom: 16 }}>
             <StatCard
-              label="Net Sales (Excl. Tax)"
+              label="Total Sales (No Tax)"
               value={formatMoneyMinor(netSalesMinor, currency)}
-              hint={`Gross ${formatMoneyMinor(grossSalesMinor, currency)} - Disc ${formatMoneyMinor(discountsMinor, currency)}`}
+              hint={`Sales ${formatMoneyMinor(grossSalesMinor, currency)} − Discount ${formatMoneyMinor(discountsMinor, currency)}`}
             />
             <StatCard
-              label="Collected Payments"
+              label="Money Received"
               value={formatMoneyMinor(collectedPaymentsMinor, currency)}
-              hint={`Gross collected: ${formatMoneyMinor(grossCollectedMinor, currency)}`}
+              hint={`Total received: ${formatMoneyMinor(grossCollectedMinor, currency)}`}
               tone="success"
             />
             <StatCard
-              label="GST & Service Charge"
+              label="Tax & Service Charge"
               value={formatMoneyMinor(taxMinor + serviceChargeMinor, currency)}
               hint={`GST ${formatMoneyMinor(taxMinor, currency)} · Svc ${formatMoneyMinor(serviceChargeMinor, currency)}`}
               tone="info"
             />
             <StatCard
-              label="Recorded Expenses"
+              label="Total Expenses"
               value={formatMoneyMinor(recordedExpensesMinor, currency)}
-              hint="Manual expenses & stock purchases"
+              hint="Daily expenses & stock bills"
               tone="danger"
             />
             <StatCard
-              label="Operating Net Surplus"
+              label="Profit / Loss"
               value={formatMoneyMinor(operatingSurplusMinor, currency)}
-              hint="Net Sales - Expenses"
+              hint="Total Sales − Total Expenses"
               tone={operatingSurplusMinor >= 0 ? 'success' : 'danger'}
             />
           </div>
 
-          {/* Row 2: Sales vs Collection Reconciliation Strip */}
+          {/* Row 2: Bill & Payment Status */}
           <div className="k-card" style={{ marginBottom: 16 }}>
             <div className="k-between" style={{ marginBottom: 10 }}>
-              <h3 className="k-card-title" style={{ margin: 0 }}>Sales vs Payment Reconciliation</h3>
-              <span className="k-muted">Shows why Gross Sales may differ from Collected Payments</span>
+              <h3 className="k-card-title" style={{ margin: 0 }}>Bill &amp; Payment Status</h3>
+              <span className="k-muted">Why total sales and money received can be different</span>
             </div>
             <div className="k-grid k-grid-3">
               <div style={{ padding: 12, background: 'var(--surface-muted)', borderRadius: 8 }}>
-                <div className="k-stat-label">Billed Invoices</div>
+                <div className="k-stat-label">Bills Made</div>
                 <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4 }}>{formatMoneyMinor(billedTotalMinor, currency)}</div>
-                <div className="k-muted">{Number(finance.invoiceCount ?? 0)} total bills issued</div>
+                <div className="k-muted">{invoiceCount} total bills created</div>
               </div>
               <div style={{ padding: 12, background: 'var(--surface-muted)', borderRadius: 8 }}>
-                <div className="k-stat-label">Pending Invoice Balance Due</div>
+                <div className="k-stat-label">Unpaid Bills</div>
                 <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4, color: pendingInvoiceBalanceMinor > 0 ? 'var(--warning)' : 'var(--text)' }}>
                   {formatMoneyMinor(pendingInvoiceBalanceMinor, currency)}
                 </div>
-                <div className="k-muted">Bills issued but awaiting partial/full payment</div>
+                <div className="k-muted">Bills made, payment still pending</div>
               </div>
               <div style={{ padding: 12, background: 'var(--surface-muted)', borderRadius: 8 }}>
-                <div className="k-stat-label">Open / Unbilled Orders</div>
+                <div className="k-stat-label">Running Orders (No Bill Yet)</div>
                 <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4, color: unbilledOrdersMinor > 0 ? 'var(--info)' : 'var(--text)' }}>
                   {formatMoneyMinor(unbilledOrdersMinor, currency)}
                 </div>
-                <div className="k-muted">Active kitchen/running orders not billed yet</div>
+                <div className="k-muted">Orders in progress, bill not made yet</div>
               </div>
             </div>
           </div>
 
-          {/* Row 3: Payment Methods & Cash Register + Expense Breakdown */}
+          {/* Row 3: Payments & Cash Box + Expense Breakdown */}
           <div className="k-grid k-grid-2" style={{ marginBottom: 16 }}>
             <div className="k-card">
-              <h3 className="k-card-title">Payment Collection &amp; Cash Drawer Shifts</h3>
+              <h3 className="k-card-title">Payments &amp; Cash Box</h3>
               {paymentMethodEntries.length === 0 ? (
-                <div className="k-muted" style={{ marginBottom: 12 }}>No captured payments recorded yet.</div>
+                <div className="k-muted" style={{ marginBottom: 12 }}>No payments received yet.</div>
               ) : (
                 <div className="k-row" style={{ gap: 8, marginBottom: 14 }}>
                   {paymentMethodEntries.map(([method, amt]) => (
@@ -313,17 +422,17 @@ export function FinancePage({
 
               <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
                 <div className="k-between" style={{ marginBottom: 8 }}>
-                  <strong>Cash Drawer Summary</strong>
+                  <strong>Cash Box Summary</strong>
                   <span className="k-muted">
                     {Number(shiftStats.openShifts ?? 0)} Open · {Number(shiftStats.closedShifts ?? 0)} Closed
                   </span>
                 </div>
                 <div className="k-grid k-grid-2" style={{ fontSize: 13, gap: 8 }}>
-                  <div className="k-between"><span>Opening Float</span><strong>{formatMoneyMinor(Number(shiftStats.openingFloatMinor ?? 0), currency)}</strong></div>
-                  <div className="k-between"><span>Drawer Cash Sales</span><strong>{formatMoneyMinor(Number(shiftStats.cashSalesMinor ?? 0), currency)}</strong></div>
-                  <div className="k-between"><span>Cash Out / Safe Drops</span><strong>{formatMoneyMinor(Number(shiftStats.cashOutMinor ?? 0), currency)}</strong></div>
-                  <div className="k-between"><span>Expected Drawer Cash</span><strong>{formatMoneyMinor(Number(shiftStats.expectedCashMinor ?? 0), currency)}</strong></div>
-                  <div className="k-between"><span>Closed Counted Variance</span><strong style={{ color: Number(shiftStats.varianceMinor ?? 0) < 0 ? 'var(--danger)' : 'var(--success)' }}>{formatMoneyMinor(Number(shiftStats.varianceMinor ?? 0), currency)}</strong></div>
+                  <div className="k-between"><span>Starting Cash</span><strong>{formatMoneyMinor(Number(shiftStats.openingFloatMinor ?? 0), currency)}</strong></div>
+                  <div className="k-between"><span>Cash Sales</span><strong>{formatMoneyMinor(Number(shiftStats.cashSalesMinor ?? 0), currency)}</strong></div>
+                  <div className="k-between"><span>Cash Taken Out</span><strong>{formatMoneyMinor(Number(shiftStats.cashOutMinor ?? 0), currency)}</strong></div>
+                  <div className="k-between"><span>Cash Should Be</span><strong>{formatMoneyMinor(Number(shiftStats.expectedCashMinor ?? 0), currency)}</strong></div>
+                  <div className="k-between"><span>Short / Extra Cash</span><strong style={{ color: Number(shiftStats.varianceMinor ?? 0) < 0 ? 'var(--danger)' : 'var(--success)' }}>{formatMoneyMinor(Number(shiftStats.varianceMinor ?? 0), currency)}</strong></div>
                 </div>
               </div>
             </div>
@@ -355,12 +464,12 @@ export function FinancePage({
         </>
       )}
 
-      {/* Row 3b: Individual Cashier Shifts Audit */}
-      {cashShifts.length > 0 && (
+      {/* Row 3b: Cashier Shift Cash Log */}
+      {scopedShifts.length > 0 && (
         <div className="k-card" style={{ marginBottom: 16 }}>
           <div className="k-between" style={{ marginBottom: 10 }}>
-            <h3 className="k-card-title" style={{ margin: 0 }}>Cashier Shifts Drawer Log ({cashShifts.length})</h3>
-            <span className="k-muted">Inspect cash-in, safe drops, and drawer variance per shift</span>
+            <h3 className="k-card-title" style={{ margin: 0 }}>Cashier Shift Cash Log ({scopedShifts.length})</h3>
+            <span className="k-muted">Check starting cash, cash taken out, and short/extra cash</span>
           </div>
           <div className="k-table-wrap">
             <table className="k-table">
@@ -368,17 +477,17 @@ export function FinancePage({
                 <tr>
                   <th>Cashier</th>
                   <th>Opened</th>
-                  <th>Opening Float</th>
+                  <th>Starting Cash</th>
                   <th>Cash Sales</th>
-                  <th>Expected</th>
-                  <th>Counted</th>
-                  <th>Variance</th>
+                  <th>Should Be</th>
+                  <th>Actual Cash</th>
+                  <th>Short / Extra</th>
                   <th>Status</th>
-                  <th>Movements</th>
+                  <th>Details</th>
                 </tr>
               </thead>
               <tbody>
-                {cashShifts.slice(0, 12).map((sh) => (
+                {scopedShifts.slice(0, 12).map((sh) => (
                   <tr key={sh.id}>
                     <td><strong>{sh.cashierName}</strong></td>
                     <td className="k-muted">{new Date(sh.openedAt).toLocaleString()}</td>
@@ -403,12 +512,12 @@ export function FinancePage({
         </div>
       )}
 
-      {/* Row 4: Searchable & Filterable Expenses Ledger */}
+      {/* Row 4: Searchable & Filterable Expense List */}
       <div className="k-card">
         <div className="k-between" style={{ marginBottom: 12 }}>
           <div>
-            <h3 className="k-card-title" style={{ margin: 0 }}>Expenses Ledger ({filteredExpenses.length})</h3>
-            <div className="k-muted">Manual expenses and stock purchase entries</div>
+            <h3 className="k-card-title" style={{ margin: 0 }}>Expense List ({filteredExpenses.length})</h3>
+            <div className="k-muted">All daily expenses and stock purchases</div>
           </div>
           <div className="k-row" style={{ gap: 8 }}>
             <select
@@ -427,7 +536,7 @@ export function FinancePage({
               <input
                 className="k-input"
                 style={{ paddingLeft: 30, paddingTop: 6, paddingBottom: 6, fontSize: 13 }}
-                placeholder="Search description or PO..."
+                placeholder="Search expense name or ref..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -441,7 +550,7 @@ export function FinancePage({
             description="Record expenses such as utilities, rent, supplies, payroll, or maintenance."
             action={
               <button type="button" className="k-btn k-btn-primary" onClick={() => setModalOpen(true)}>
-                <Plus size={15} /> Record Expense
+                <Plus size={15} /> Add Expense
               </button>
             }
           />

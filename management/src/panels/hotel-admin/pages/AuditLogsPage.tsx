@@ -122,8 +122,8 @@ export function AuditLogsPage({ auditLogs }: { auditLogs: AuditLogDto[] }) {
                       <div className="k-muted">{a.actorRole}</div>
                     </td>
                     <td>
-                      <span>{a.resourceType}</span>
-                      <div className="k-mono k-muted">{a.resourceId.slice(0, 10)}</div>
+                      <span>{a.resourceType || '-'}</span>
+                      {a.resourceId && <div className="k-mono k-muted">{a.resourceId.slice(0, 10)}</div>}
                     </td>
                     <td>{a.reason ?? '-'}</td>
                   </tr>

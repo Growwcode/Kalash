@@ -24,6 +24,8 @@ export async function recordAudit(
       action,
       entityType,
       entityId: entityId ?? null,
+      resourceType: entityType,
+      resourceId: entityId ?? '',
       reason: reason ?? null,
       beforeValue: beforeValue ?? null,
       afterValue: afterValue ?? null,

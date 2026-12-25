@@ -347,14 +347,26 @@ inventoryRouter.get(
     const actor = await requireAnyTenantPermission(req, 'inventory.read', 'inventory.manage', 'purchases.request');
     const branchId = resolveBranchId(actor, req.query.branchId ? String(req.query.branchId) : null);
     const period = String(req.query.period ?? 'MONTH').toUpperCase();
+    const fromParam = req.query.from ? String(req.query.from).trim() : '';
+    const toParam = req.query.to ? String(req.query.to).trim() : '';
     const now = new Date();
-    let sinceIso: string | null = null;
+    let sinceMs: number | null = null;
+    let untilMs: number | null = null;
     if (period === 'WEEK') {
-      sinceIso = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+      sinceMs = now.getTime() - 7 * 24 * 60 * 60 * 1000;
     } else if (period === 'MONTH') {
-      sinceIso = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+      sinceMs = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
     } else if (period === 'YEAR') {
-      sinceIso = new Date(now.getFullYear(), 0, 1).toISOString();
+      sinceMs = new Date(now.getFullYear(), 0, 1).getTime();
+    } else if (period === 'CUSTOM') {
+      if (fromParam) {
+        const parsed = new Date(`${fromParam}T00:00:00`).getTime();
+        if (Number.isFinite(parsed)) sinceMs = parsed;
+      }
+      if (toParam) {
+        const parsed = new Date(`${toParam}T23:59:59.999`).getTime();
+        if (Number.isFinite(parsed)) untilMs = parsed;
+      }
     }
 
     const filter: Record<string, any> = {
@@ -363,9 +375,16 @@ inventoryRouter.get(
       movementType: { $in: ['RECEIPT', 'PURCHASE', 'OPENING_STOCK'] },
     };
     const docs = await col(COLLECTIONS.stockMovements).find(filter).sort({ purchasedAt: -1, createdAt: -1 }).toArray();
-    const scoped = sinceIso
-      ? docs.filter((d) => String(d.purchasedAt || d.createdAt || '') >= sinceIso!)
-      : docs;
+    const scoped =
+      sinceMs !== null || untilMs !== null
+        ? docs.filter((d) => {
+            const t = new Date(String(d.purchasedAt || d.createdAt || '')).getTime();
+            if (!Number.isFinite(t)) return false;
+            if (sinceMs !== null && t < sinceMs) return false;
+            if (untilMs !== null && t > untilMs) return false;
+            return true;
+          })
+        : docs;
 
     const itemMap = new Map<
       string,
@@ -708,6 +727,15 @@ inventoryRouter.post(
       createdAt: now,
     };
     await col(COLLECTIONS.expenses).insertOne(doc);
+    await recordAudit(
+      actor,
+      actor.tenantId,
+      branchId,
+      'EXPENSE_ADDED',
+      'Expense',
+      doc._id,
+      `${doc.category}: ${doc.description} (₹${(doc.amountMinor / 100).toFixed(2)})`
+    );
     sendOk(res, toDto(doc), req);
   })
 );

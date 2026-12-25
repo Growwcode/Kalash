@@ -92,6 +92,19 @@ button, input, select, textarea { font-family: inherit; }
 .k-grid-4 { grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
 .k-grid-3 { grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); }
 .k-grid-2 { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+.k-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+@media (max-width: 900px) {
+  .k-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+}
+
+@media (max-width: 480px) {
+  .k-kpi-grid { gap: 10px; }
+  .k-kpi-grid .k-card { padding: 12px; min-width: 0; }
+  .k-kpi-grid .k-stat-label { font-size: 11px; }
+  .k-kpi-grid .k-stat-value { font-size: 18px; overflow-wrap: anywhere; }
+  .k-kpi-grid .k-stat-hint { font-size: 11px; line-height: 1.35; }
+}
 
 .k-card {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);

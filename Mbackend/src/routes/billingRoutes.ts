@@ -146,6 +146,15 @@ async function createInvoiceForOrder(
     }
   }
 
+  await recordAudit(
+    actor,
+    order.tenantId,
+    order.branchId,
+    'INVOICE_CREATED',
+    'Invoice',
+    invoice._id,
+    `${invoice.invoiceNumber} for ${order.orderNumber} (₹${(Number(invoice.totalMinor ?? 0) / 100).toFixed(2)})`
+  );
   await recordAndBroadcast(order.tenantId, order.branchId, 'INVOICE', invoice._id, 1, 'InvoiceIssued', 'orders', {
     invoiceNumber: invoice.invoiceNumber,
     orderNumber: order.orderNumber,
@@ -255,6 +264,15 @@ async function capturePaymentForInvoice(
       );
     }
   }
+  await recordAudit(
+    actor,
+    invoice.tenantId,
+    invoice.branchId,
+    'PAYMENT_COLLECTED',
+    'Payment',
+    payment._id,
+    `${payment.method} ₹${(amt / 100).toFixed(2)} for ${invoice.invoiceNumber}`
+  );
   return payment;
 }
 
@@ -454,6 +472,7 @@ billingRouter.post('/cash-shifts/open', asyncHandler(async (req, res) => {
     closeNotes: null,
   };
   await col(COLLECTIONS.cashShifts).insertOne(doc);
+  await recordAudit(actor, actor.tenantId, branchId, 'SHIFT_OPENED', 'CashShift', doc._id, `Opening cash ₹${(openingFloatMinor / 100).toFixed(2)}`);
   sendOk(res, toDto(doc), req);
 }));
 
@@ -481,6 +500,7 @@ billingRouter.post('/cash-shifts/:shiftId/movements', asyncHandler(async (req, r
       $inc: { expectedCashMinor: delta },
     }
   );
+  await recordAudit(actor, actor.tenantId, shift.branchId, `SHIFT_${type}`, 'CashShift', String(shift._id), `₹${(amountMinor / 100).toFixed(2)}${movement.reason ? ` · ${movement.reason}` : ''}`);
   sendOk(res, toDto(await col(COLLECTIONS.cashShifts).findOne({ _id: shift._id })), req);
 }));
 
@@ -503,6 +523,7 @@ billingRouter.post('/cash-shifts/:shiftId/close', asyncHandler(async (req, res) 
       },
     }
   );
+  await recordAudit(actor, actor.tenantId, shift.branchId, 'SHIFT_CLOSED', 'CashShift', String(shift._id), `Counted ₹${(countedCashMinor / 100).toFixed(2)} (diff ₹${(varianceMinor / 100).toFixed(2)})`);
   sendOk(res, toDto(await col(COLLECTIONS.cashShifts).findOne({ _id: shift._id })), req);
 }));
 

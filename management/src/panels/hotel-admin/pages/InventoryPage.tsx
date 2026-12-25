@@ -5,7 +5,7 @@ import type { KalasApiClient } from '../../../core/api';
 import { formatMoneyMinor } from '../../../core/permissions';
 import type { IngredientDto } from '../../../core/contracts';
 
-type PeriodKey = 'WEEK' | 'MONTH' | 'YEAR' | 'ALL';
+type PeriodKey = 'WEEK' | 'MONTH' | 'YEAR' | 'ALL' | 'CUSTOM';
 type ViewTab = 'summary' | 'log';
 
 interface PurchaseSummaryItem {
@@ -71,6 +71,8 @@ export function InventoryPage({
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
   const [period, setPeriod] = useState<PeriodKey>('MONTH');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [tab, setTab] = useState<ViewTab>('summary');
   const [search, setSearch] = useState('');
   const [summary, setSummary] = useState<PurchaseSummaryResponse | null>(null);
@@ -93,8 +95,13 @@ export function InventoryPage({
     if (!activeBranchId) return;
     setLoading(true);
     try {
+      const params = new URLSearchParams({ branchId: activeBranchId, period });
+      if (period === 'CUSTOM') {
+        if (fromDate) params.set('from', fromDate);
+        if (toDate) params.set('to', toDate);
+      }
       const res = await api.get<PurchaseSummaryResponse>(
-        `/api/v1/inventory/purchase-summary?branchId=${encodeURIComponent(activeBranchId)}&period=${period}`
+        `/api/v1/inventory/purchase-summary?${params.toString()}`
       );
       setSummary(res);
     } catch (err) {
@@ -102,7 +109,7 @@ export function InventoryPage({
     } finally {
       setLoading(false);
     }
-  }, [activeBranchId, api, period, pushToast]);
+  }, [activeBranchId, api, period, fromDate, toDate, pushToast]);
 
   useEffect(() => {
     void loadSummary();
@@ -213,7 +220,17 @@ export function InventoryPage({
   };
 
   const periodLabel =
-    period === 'WEEK' ? 'Last 7 Days' : period === 'MONTH' ? 'This Month' : period === 'YEAR' ? 'This Year' : 'All Time';
+    period === 'WEEK'
+      ? 'Last 7 Days'
+      : period === 'MONTH'
+        ? 'This Month'
+        : period === 'YEAR'
+          ? 'This Year'
+          : period === 'CUSTOM'
+            ? fromDate || toDate
+              ? `${fromDate || 'Start'} to ${toDate || 'Today'}`
+              : 'Custom Dates'
+            : 'All Time';
 
   return (
     <>
@@ -232,22 +249,48 @@ export function InventoryPage({
         }
       />
 
-      <div className="k-row" style={{ gap: 6, marginBottom: 14 }}>
-        {([
-          { id: 'WEEK', label: 'Weekly (7 Days)' },
-          { id: 'MONTH', label: 'Monthly' },
-          { id: 'YEAR', label: 'Yearly' },
-          { id: 'ALL', label: 'All Time' },
-        ] as { id: PeriodKey; label: string }[]).map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            className={`k-btn k-btn-sm ${period === p.id ? 'k-btn-primary' : ''}`}
-            onClick={() => setPeriod(p.id)}
-          >
-            {p.label}
-          </button>
-        ))}
+      <div className="k-card" style={{ marginBottom: 14, padding: '12px 14px' }}>
+        <div className="k-between" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <div className="k-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+            {([
+              { id: 'WEEK', label: 'Weekly (7 Days)' },
+              { id: 'MONTH', label: 'Monthly' },
+              { id: 'YEAR', label: 'Yearly' },
+              { id: 'ALL', label: 'All Time' },
+              { id: 'CUSTOM', label: 'Custom Dates' },
+            ] as { id: PeriodKey; label: string }[]).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={`k-btn k-btn-sm ${period === p.id ? 'k-btn-primary' : ''}`}
+                onClick={() => setPeriod(p.id)}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          {period === 'CUSTOM' && (
+            <div className="k-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <input
+                className="k-input"
+                style={{ width: 150 }}
+                type="date"
+                aria-label="From date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+              />
+              <span className="k-muted">to</span>
+              <input
+                className="k-input"
+                style={{ width: 150 }}
+                type="date"
+                aria-label="To date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+              />
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="k-grid k-grid-3" style={{ marginBottom: 16 }}>

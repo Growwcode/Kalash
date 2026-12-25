@@ -391,7 +391,11 @@ businessRouter.patch('/staff/:membershipId', asyncHandler(async (req, res) => {
   if (!m) throw ApiException.notFound('STAFF_NOT_FOUND', 'Staff membership not found.');
   const patch: Record<string, any> = { updatedAt: nowIso() };
   if (req.body?.status !== undefined) {
-    patch.status = String(req.body.status);
+    const nextStatus = String(req.body.status).trim().toUpperCase();
+    if (m.role === ROLES.HOTEL_ADMIN && nextStatus === 'DEACTIVATED') {
+      throw ApiException.forbidden('OWNER_PROTECTED', 'Hotel Admin account cannot be deactivated.');
+    }
+    patch.status = nextStatus;
     if (patch.status === 'DEACTIVATED') {
       await col(COLLECTIONS.sessions).updateMany({ userId: m.userId }, { $set: { revoked: true } });
     }
@@ -403,6 +407,9 @@ businessRouter.patch('/staff/:membershipId', asyncHandler(async (req, res) => {
   }
   if (req.body?.role && String(req.body.role).trim()) {
     const role = String(req.body.role).trim().toUpperCase();
+    if (m.role === ROLES.HOTEL_ADMIN && role !== ROLES.HOTEL_ADMIN) {
+      throw ApiException.forbidden('OWNER_PROTECTED', 'Hotel Admin role cannot be changed.');
+    }
     if (!STAFF_ROLES.includes(role)) throw ApiException.badRequest('INVALID_ROLE', `Unsupported staff role: ${role}`);
     patch.role = role;
     patch.permissions = defaultPermissionsForRole(role);
@@ -534,6 +541,7 @@ businessRouter.post('/menu/categories', asyncHandler(async (req, res) => {
     { upsert: true }
   );
   publicCache.invalidatePrefix('public:menu:');
+  await recordAudit(actor, actor.tenantId, actor.branchId, 'CATEGORY_CREATED', 'MenuCategory', String(id), doc.name);
   sendOk(res, toDto(await col(COLLECTIONS.menuCategories).findOne({ _id: id })), req);
 }));
 
@@ -573,6 +581,7 @@ businessRouter.post('/menu/items', asyncHandler(async (req, res) => {
   delete doc.id;
   await col(COLLECTIONS.menuItems).insertOne(doc);
   publicCache.invalidatePrefix('public:menu:');
+  await recordAudit(actor, actor.tenantId, actor.branchId, 'MENU_ITEM_CREATED', 'MenuItem', doc._id, String(doc.name ?? 'Menu item'));
   sendOk(res, toDto(doc), req);
 }));
 
@@ -586,6 +595,7 @@ businessRouter.patch('/menu/items/:itemId', asyncHandler(async (req, res) => {
   delete patch.tenantId;
   await col(COLLECTIONS.menuItems).updateOne({ _id: existing._id }, { $set: patch });
   publicCache.invalidatePrefix('public:menu:');
+  await recordAudit(actor, actor.tenantId, actor.branchId, 'MENU_ITEM_UPDATED', 'MenuItem', String(existing._id), String(patch.name ?? existing.name ?? 'Menu item'));
   sendOk(res, toDto(await col(COLLECTIONS.menuItems).findOne({ _id: existing._id })), req);
 }));
 
@@ -598,6 +608,15 @@ businessRouter.patch('/menu/items/:itemId/availability', asyncHandler(async (req
     { $set: { available: Boolean(req.body?.available), updatedAt: nowIso() } }
   );
   publicCache.invalidatePrefix('public:menu:');
+  await recordAudit(
+    actor,
+    actor.tenantId,
+    actor.branchId,
+    'MENU_AVAILABILITY_CHANGED',
+    'MenuItem',
+    String(existing._id),
+    `${existing.name ?? 'Item'} -> ${Boolean(req.body?.available) ? 'IN STOCK' : 'SOLD OUT'}`
+  );
   sendOk(res, toDto(await col(COLLECTIONS.menuItems).findOne({ _id: existing._id })), req);
 }));
 
@@ -631,6 +650,7 @@ businessRouter.post('/tables/sections', asyncHandler(async (req, res) => {
   };
   if (!doc.name) throw ApiException.badRequest('NAME_REQUIRED', 'Section name is required.');
   await col(COLLECTIONS.floorSections).insertOne(doc);
+  await recordAudit(actor, actor.tenantId, branchId, 'SECTION_CREATED', 'FloorSection', doc._id, doc.name);
   sendOk(res, toDto(doc), req);
 }));
 
@@ -649,6 +669,7 @@ businessRouter.patch('/tables/sections/:sectionId', asyncHandler(async (req, res
       { $set: { sectionName: patch.name, updatedAt: patch.updatedAt } }
     );
   }
+  await recordAudit(actor, actor.tenantId, existing.branchId, 'SECTION_UPDATED', 'FloorSection', String(existing._id), String(patch.name ?? existing.name ?? 'Section'));
   sendOk(res, toDto(await col(COLLECTIONS.floorSections).findOne({ _id: existing._id })), req);
 }));
 
@@ -657,6 +678,7 @@ businessRouter.delete('/tables/sections/:sectionId', asyncHandler(async (req, re
   const existing = await col(COLLECTIONS.floorSections).findOne({ _id: req.params.sectionId, tenantId: actor.tenantId });
   if (!existing) throw ApiException.notFound('SECTION_NOT_FOUND', 'Section not found.');
   await col(COLLECTIONS.floorSections).deleteOne({ _id: existing._id });
+  await recordAudit(actor, actor.tenantId, existing.branchId, 'SECTION_DELETED', 'FloorSection', String(existing._id), String(existing.name ?? 'Section'));
   sendOk(res, { deleted: true, id: req.params.sectionId }, req);
 }));
 
@@ -724,6 +746,7 @@ businessRouter.post('/tables', asyncHandler(async (req, res) => {
   if (!doc.tableNumber) throw ApiException.badRequest('TABLE_NUMBER_REQUIRED', 'Table number is required.');
   await col(COLLECTIONS.tables).insertOne(doc);
   const dto = toDto(doc)!;
+  await recordAudit(actor, actor.tenantId, branchId, 'TABLE_CREATED', 'Table', doc._id, `${doc.tableNumber}${sectionName ? ` (${sectionName})` : ''}`);
   await recordAndBroadcast(actor.tenantId!, branchId, 'Table', doc._id, 1, 'TableCreated', 'orders', dto);
   sendOk(res, dto, req);
 }));
@@ -746,6 +769,7 @@ businessRouter.patch('/tables/:tableId', asyncHandler(async (req, res) => {
   }
   await col(COLLECTIONS.tables).updateOne({ _id: existing._id }, { $set: patch });
   const updated = toDto(await col(COLLECTIONS.tables).findOne({ _id: existing._id }))!;
+  await recordAudit(actor, actor.tenantId, existing.branchId, 'TABLE_UPDATED', 'Table', String(existing._id), String(patch.tableNumber ?? existing.tableNumber ?? 'Table'));
   await recordAndBroadcast(actor.tenantId!, existing.branchId, 'Table', String(existing._id), 1, 'TableUpdated', 'orders', updated);
   sendOk(res, updated, req);
 }));
@@ -755,6 +779,7 @@ businessRouter.delete('/tables/:tableId', asyncHandler(async (req, res) => {
   const existing = await col(COLLECTIONS.tables).findOne({ _id: req.params.tableId, tenantId: actor.tenantId });
   if (!existing) throw ApiException.notFound('TABLE_NOT_FOUND', 'Table not found.');
   await col(COLLECTIONS.tables).deleteOne({ _id: existing._id });
+  await recordAudit(actor, actor.tenantId, existing.branchId, 'TABLE_DELETED', 'Table', String(existing._id), String(existing.tableNumber ?? 'Table'));
   await recordAndBroadcast(actor.tenantId!, existing.branchId, 'Table', String(existing._id), 1, 'TableDeleted', 'orders', { id: req.params.tableId });
   sendOk(res, { deleted: true, id: req.params.tableId }, req);
 }));
@@ -770,6 +795,7 @@ businessRouter.post('/tables/:tableId/assign', asyncHandler(async (req, res) => 
     { $set: { assignedWaiterId: waiterId, assignedWaiterName: waiterName, updatedAt: nowIso() } }
   );
   const updated = toDto(await col(COLLECTIONS.tables).findOne({ _id: existing._id }))!;
+  await recordAudit(actor, actor.tenantId, existing.branchId, 'TABLE_ASSIGNED', 'Table', String(existing._id), `${existing.tableNumber} -> ${waiterName}`);
   await recordAndBroadcast(actor.tenantId!, existing.branchId, 'Table', String(existing._id), 1, 'TableUpdated', 'orders', updated);
   sendOk(res, updated, req);
 }));
@@ -779,6 +805,7 @@ businessRouter.post('/tables/reservations/:reservationId/cancel', asyncHandler(a
   const r = await col(COLLECTIONS.tableReservations).findOne({ _id: req.params.reservationId, tenantId: actor.tenantId });
   if (!r) throw ApiException.notFound('RESERVATION_NOT_FOUND', 'Reservation not found.');
   await col(COLLECTIONS.tableReservations).updateOne({ _id: r._id }, { $set: { status: 'CANCELLED', updatedAt: nowIso() } });
+  await recordAudit(actor, actor.tenantId, r.branchId, 'RESERVATION_CANCELLED', 'Reservation', String(r._id), String(r.tableNumber ?? 'Reservation'));
   await recordAndBroadcast(actor.tenantId!, r.branchId, 'Reservation', String(r._id), 1, 'ReservationUpdated', 'orders', { id: String(r._id), status: 'CANCELLED' });
   sendOk(res, { cancelled: true }, req);
 }));
@@ -793,6 +820,7 @@ businessRouter.post('/tables/reservations/:reservationId/seat', asyncHandler(asy
     await col(COLLECTIONS.tables).updateOne({ _id: r.tableId, tenantId: actor.tenantId }, { $set: { status: 'OCCUPIED', updatedAt: now } });
   }
   await recordAndBroadcast(actor.tenantId!, r.branchId, 'Reservation', String(r._id), 1, 'ReservationUpdated', 'orders', { id: String(r._id), status: 'SEATED', tableId: r.tableId ?? null });
+  await recordAudit(actor, actor.tenantId, r.branchId, 'RESERVATION_SEATED', 'Reservation', String(r._id), String(r.tableNumber ?? 'Reservation'));
   sendOk(res, { seated: true }, req);
 }));
 
@@ -900,11 +928,21 @@ businessRouter.get(['/reports/sales', '/finance/summary'], asyncHandler(async (r
 }));
 
 businessRouter.get('/business/audit-logs', asyncHandler(async (req, res) => {
-  const actor = await requireAnyTenantPermission(req, 'orders.read_all', 'branch.dashboard.read');
+  const actor = await requireTenantPermission(req, 'orders.read_all');
+  if (actor.role !== ROLES.HOTEL_ADMIN) {
+    throw ApiException.forbidden('ADMIN_ONLY', 'Audit logs are restricted to Hotel Admin only.');
+  }
   const filter: Record<string, any> = { tenantId: actor.tenantId };
   if (req.query.branchId) filter.branchId = resolveBranchId(actor, String(req.query.branchId));
-  const list = await col(COLLECTIONS.auditLogs).find(filter).sort({ createdAt: -1 }).limit(200).toArray();
-  sendOk(res, toDtoList(list), req);
+  const list = await col(COLLECTIONS.auditLogs).find(filter).sort({ createdAt: -1 }).limit(500).toArray();
+  const normalized = list.map((d) => ({
+    ...toDto(d),
+    resourceType: d.resourceType || d.entityType || 'SYSTEM',
+    resourceId: d.resourceId || d.entityId || '',
+    actorEmail: d.actorEmail || 'system',
+    actorRole: d.actorRole || 'SYSTEM',
+  }));
+  sendOk(res, normalized, req);
 }));
 
 // Coupons & Campaigns
@@ -930,6 +968,7 @@ businessRouter.post('/business/coupons', asyncHandler(async (req, res) => {
     updatedAt: now,
   };
   await col(COLLECTIONS.promoCoupons).insertOne(doc);
+  await recordAudit(actor, actor.tenantId, actor.branchId, 'COUPON_CREATED', 'Coupon', doc._id, doc.code);
   sendOk(res, toDto(doc), req);
 }));
 
@@ -942,12 +981,14 @@ businessRouter.patch('/business/coupons/:couponId', asyncHandler(async (req, res
   delete patch.id;
   delete patch.tenantId;
   await col(COLLECTIONS.promoCoupons).updateOne({ _id: c._id }, { $set: patch });
+  await recordAudit(actor, actor.tenantId, actor.branchId, 'COUPON_UPDATED', 'Coupon', String(c._id), String(c.code ?? 'Coupon'));
   sendOk(res, toDto(await col(COLLECTIONS.promoCoupons).findOne({ _id: c._id })), req);
 }));
 
 businessRouter.delete('/business/coupons/:couponId', asyncHandler(async (req, res) => {
   const actor = await requireAnyTenantPermission(req, 'crm.manage', 'business.settings.manage');
   await col(COLLECTIONS.promoCoupons).deleteOne({ _id: req.params.couponId, tenantId: actor.tenantId });
+  await recordAudit(actor, actor.tenantId, actor.branchId, 'COUPON_DELETED', 'Coupon', String(req.params.couponId), 'Coupon deleted');
   sendOk(res, { deleted: true }, req);
 }));
 
@@ -970,6 +1011,7 @@ businessRouter.post('/business/campaigns', asyncHandler(async (req, res) => {
     createdAt: nowIso(),
   };
   await col(COLLECTIONS.campaigns).insertOne(doc);
+  await recordAudit(actor, actor.tenantId, actor.branchId, 'CAMPAIGN_SENT', 'Campaign', doc._id, doc.name || doc.channel);
   sendOk(res, toDto(doc), req);
 }));
 

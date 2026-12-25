@@ -9,7 +9,7 @@ import type {
   MenuVariantDto,
 } from '../../core/contracts';
 import { formatMoneyMinor } from '../../core/permissions';
-import { EmptyState, Modal, PageHeader, StatCard, useToast } from '../../core/ui';
+import { EmptyState, Modal, PageHeader, useToast } from '../../core/ui';
 
 interface VariantFormRow {
   id: string;
@@ -916,28 +916,6 @@ export function MenuManagementSection({
           </>
         }
       />
-
-      <div className="k-grid k-grid-4" style={{ marginBottom: 14 }}>
-        <StatCard label="Total Menu Items" value={menuItems.length} hint={`${categories.length} categories`} />
-        <StatCard
-          label="In Stock"
-          value={menuItems.filter((m) => m.available).length}
-          tone="success"
-          onClick={() => setStockFilter('IN_STOCK')}
-        />
-        <StatCard
-          label="Sold Out"
-          value={menuItems.filter((m) => !m.available).length}
-          tone={menuItems.some((m) => !m.available) ? 'danger' : 'neutral'}
-          onClick={() => setStockFilter('SOLD_OUT')}
-        />
-        <StatCard
-          label="Customized Items"
-          value={menuItems.filter((m) => (m.variants?.length || 0) + (m.modifiers?.length || 0) + (m.addonGroups?.length || 0) > 0).length}
-          tone="info"
-          hint="With variants or add-ons"
-        />
-      </div>
 
       <div className="k-card" style={{ marginBottom: 14 }}>
         <div className="k-row" style={{ gap: 8, marginBottom: 10 }}>

@@ -286,6 +286,15 @@ orderRouter.post('/orders', asyncHandler(async (req, res) => {
     };
 
     await col(COLLECTIONS.orders).insertOne(order);
+    await recordAudit(
+      actor,
+      actor.tenantId,
+      branchId,
+      'ORDER_CREATED',
+      'Order',
+      order._id,
+      `${order.orderNumber} (${orderType}${order.tableNumber ? ` · ${order.tableNumber}` : ''}, ${items.length} item${items.length === 1 ? '' : 's'})`
+    );
     if (table && !['HOLD', 'DRAFT', 'CANCELLED'].includes(status)) {
       await col(COLLECTIONS.tables).updateOne(
         { _id: table._id },

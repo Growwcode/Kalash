@@ -11,7 +11,7 @@ import {
 import { motion } from 'framer-motion';
 import { DashboardSkeleton, EmptyState, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
-import { formatElapsedSeconds, formatMoneyMinor } from '../../../core/permissions';
+import { formatMoneyMinor } from '../../../core/permissions';
 import type {
   ApprovalRequestDto,
   CashShiftDto,
@@ -112,7 +112,7 @@ export function DashboardPage({
   feedbacks = [],
   waiterCalls = [],
   approvals,
-  tickets = [],
+  tickets: _tickets = [],
   cashShifts = [],
   dataLoading,
   loadError,
@@ -266,17 +266,6 @@ export function DashboardPage({
   const topDishes = useMemo(() => computeTopDishes(validOrders), [validOrders]);
   const unavailableMenuCount = useMemo(() => menuItems.filter((m) => !m.available).length, [menuItems]);
 
-  const lateTickets = useMemo(
-    () =>
-      tickets.filter(
-        (t) =>
-          t.status !== 'COMPLETED' &&
-          t.status !== 'READY' &&
-          formatElapsedSeconds(t.createdAt).seconds > (t.targetPrepMinutes || 15) * 60
-      ),
-    [tickets]
-  );
-
   const openShifts = useMemo(() => cashShifts.filter((s) => s.status === 'OPEN'), [cashShifts]);
 
   const activeStaff = useMemo(() => staff.filter((s) => s.status === 'ACTIVE'), [staff]);
@@ -348,13 +337,12 @@ export function DashboardPage({
         />
       )}
 
-      {(openWaiterCalls.length > 0 || openIssues.length > 0 || lateTickets.length > 0) && (
+      {(openWaiterCalls.length > 0 || openIssues.length > 0) && (
         <div className="k-banner k-banner-warning">
           <span>
             <strong>Needs Attention:</strong>{' '}
             {[
               openWaiterCalls.length > 0 ? `${openWaiterCalls.length} waiter call(s)` : '',
-              lateTickets.length > 0 ? `${lateTickets.length} overdue KOT(s)` : '',
               openIssues.length > 0 ? `${openIssues.length} open feedback` : '',
             ]
               .filter(Boolean)
@@ -364,11 +352,6 @@ export function DashboardPage({
             {openWaiterCalls.length > 0 && (
               <button type="button" className="k-btn k-btn-sm k-btn-primary" onClick={() => onNavigate?.('orders')}>
                 Calls
-              </button>
-            )}
-            {lateTickets.length > 0 && (
-              <button type="button" className="k-btn k-btn-sm k-btn-danger" onClick={() => onNavigate?.('kitchen')}>
-                Kitchen
               </button>
             )}
             {openIssues.length > 0 && (
@@ -381,7 +364,7 @@ export function DashboardPage({
       )}
 
       {/* Top KPI Grid */}
-      <div className="k-grid k-grid-4" style={{ marginBottom: 18 }}>
+      <div className="k-grid k-kpi-grid" style={{ marginBottom: 18 }}>
         <StatCard
           label="Total Sales (Gross)"
           value={formatMoneyMinor(metrics.gross)}

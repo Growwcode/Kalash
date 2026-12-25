@@ -371,6 +371,8 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
           api={api}
           activeBranchId={activeBranchId}
           finance={finance}
+          orders={orders}
+          invoices={invoices}
           expenses={expenses}
           payments={payments}
           cashShifts={cashShifts}
