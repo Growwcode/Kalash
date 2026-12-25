@@ -137,49 +137,117 @@ function readStoredQrSession(): { session: StoredQrSession | null; wasExpired: b
 
 export interface CoordinatesResult {
   coords: { lat: number; lng: number } | null;
-  status: 'granted' | 'denied' | 'unavailable' | 'timeout' | 'unsupported' | 'insecure';
+  status: 'granted' | 'denied' | 'policy_blocked' | 'unavailable' | 'timeout' | 'unsupported' | 'insecure';
+  errorDetail?: string;
 }
 
-function getPositionOnce(options: PositionOptions): Promise<{ pos?: GeolocationPosition; code?: number }> {
+function getPositionOnce(options: PositionOptions): Promise<{ pos?: GeolocationPosition; code?: number; message?: string }> {
   return new Promise((resolve) => {
+    let settled = false;
+    const guard = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve({ code: 3, message: 'Location request timed out.' });
+      }
+    }, (options.timeout ?? 7000) + 500);
     navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ pos }),
-      (err) => resolve({ code: err.code }),
+      (pos) => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(guard);
+          resolve({ pos });
+        }
+      },
+      (err) => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(guard);
+          resolve({ code: err.code, message: err.message });
+        }
+      },
       options
     );
   });
 }
 
-async function getCurrentCoordinates(): Promise<CoordinatesResult> {
+function watchPositionBriefly(timeoutMs: number): Promise<{ pos?: GeolocationPosition; code?: number; message?: string }> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let watchId = 0;
+    const done = (result: { pos?: GeolocationPosition; code?: number; message?: string }) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      if (watchId) navigator.geolocation.clearWatch(watchId);
+      resolve(result);
+    };
+    const timer = window.setTimeout(() => done({ code: 3, message: 'Location request timed out.' }), timeoutMs);
+    watchId = navigator.geolocation.watchPosition(
+      (pos) => done({ pos }),
+      (err) => done({ code: err.code, message: err.message }),
+      { enableHighAccuracy: false, maximumAge: 120000, timeout: timeoutMs }
+    );
+  });
+}
+
+let cachedCustomerCoords: { lat: number; lng: number; fetchedAt: number } | null = null;
+
+async function getCurrentCoordinates(forceFresh = false): Promise<CoordinatesResult> {
   if (typeof window !== 'undefined' && !window.isSecureContext) {
     return { coords: null, status: 'insecure' };
   }
   if (typeof navigator === 'undefined' || !navigator.geolocation) {
     return { coords: null, status: 'unsupported' };
   }
-  const first = await getPositionOnce({ enableHighAccuracy: true, timeout: 5000, maximumAge: 30000 });
-  if (first.pos) {
+  if (!forceFresh && cachedCustomerCoords && Date.now() - cachedCustomerCoords.fetchedAt < 45_000) {
     return {
-      coords: { lat: first.pos.coords.latitude, lng: first.pos.coords.longitude },
+      coords: { lat: cachedCustomerCoords.lat, lng: cachedCustomerCoords.lng },
       status: 'granted',
     };
+  }
+
+  const first = await getPositionOnce({ enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 });
+  if (first.pos) {
+    cachedCustomerCoords = {
+      lat: first.pos.coords.latitude,
+      lng: first.pos.coords.longitude,
+      fetchedAt: Date.now(),
+    };
+    return { coords: { lat: cachedCustomerCoords.lat, lng: cachedCustomerCoords.lng }, status: 'granted' };
   }
   if (first.code === 1) {
-    return { coords: null, status: 'denied' };
+    const isPolicy = /permissions policy|feature policy/i.test(first.message ?? '');
+    return { coords: null, status: isPolicy ? 'policy_blocked' : 'denied', errorDetail: first.message };
   }
-  const fallback = await getPositionOnce({ enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 });
+
+  const fallback = await getPositionOnce({ enableHighAccuracy: false, timeout: 6000, maximumAge: 120000 });
   if (fallback.pos) {
-    return {
-      coords: { lat: fallback.pos.coords.latitude, lng: fallback.pos.coords.longitude },
-      status: 'granted',
+    cachedCustomerCoords = {
+      lat: fallback.pos.coords.latitude,
+      lng: fallback.pos.coords.longitude,
+      fetchedAt: Date.now(),
     };
+    return { coords: { lat: cachedCustomerCoords.lat, lng: cachedCustomerCoords.lng }, status: 'granted' };
   }
   if (fallback.code === 1) {
-    return { coords: null, status: 'denied' };
+    const isPolicy = /permissions policy|feature policy/i.test(fallback.message ?? '');
+    return { coords: null, status: isPolicy ? 'policy_blocked' : 'denied', errorDetail: fallback.message };
   }
+
+  const watched = await watchPositionBriefly(4000);
+  if (watched.pos) {
+    cachedCustomerCoords = {
+      lat: watched.pos.coords.latitude,
+      lng: watched.pos.coords.longitude,
+      fetchedAt: Date.now(),
+    };
+    return { coords: { lat: cachedCustomerCoords.lat, lng: cachedCustomerCoords.lng }, status: 'granted' };
+  }
+
   return {
     coords: null,
-    status: fallback.code === 3 || first.code === 3 ? 'timeout' : 'unavailable',
+    status: (watched.code ?? fallback.code ?? first.code) === 3 ? 'timeout' : 'unavailable',
+    errorDetail: watched.message || fallback.message || first.message,
   };
 }
 
@@ -843,11 +911,15 @@ export default function App() {
         const msg =
           loc.status === 'insecure'
             ? 'Location access requires HTTPS or localhost. Open this site over HTTPS to place an order.'
-            : loc.status === 'denied'
-              ? 'Please allow Location access in your browser popup (or site settings) to place an order near the restaurant.'
-              : loc.status === 'unsupported'
-                ? 'Location is not supported in this browser.'
-                : 'Unable to fetch your location. Turn on GPS / location services and try again.';
+            : loc.status === 'policy_blocked'
+              ? 'Location access is blocked by site Permissions-Policy headers. Redeploy or reload after updating headers.'
+              : loc.status === 'denied'
+                ? 'Please allow Location access in your browser popup (or site settings) to place an order near the restaurant.'
+                : loc.status === 'unsupported'
+                  ? 'Location is not supported in this browser.'
+                  : loc.errorDetail
+                    ? `Unable to fetch your location (${loc.errorDetail}). Turn on device GPS / location services and try again.`
+                    : 'Unable to fetch your location. Turn on GPS / location services and try again.';
         throw new Error(msg);
       }
       const coords = loc.coords;
@@ -1240,7 +1312,7 @@ export default function App() {
           cartEmpty={cart.length === 0}
           cartCount={cartCount}
           quote={quote}
-          onRequestLocation={getCurrentCoordinates}
+          onRequestLocation={() => getCurrentCoordinates(true)}
           onPlaceOrder={placeOrder}
         />
       )}

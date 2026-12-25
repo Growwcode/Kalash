@@ -20,7 +20,7 @@ export function CheckoutPage({
   cartEmpty: boolean;
   cartCount?: number;
   quote: CartQuoteResponse | null;
-  onRequestLocation?: () => Promise<{ coords: { lat: number; lng: number } | null; status: string }>;
+  onRequestLocation?: () => Promise<{ coords: { lat: number; lng: number } | null; status: string; errorDetail?: string }>;
   onPlaceOrder: (info: { guestName: string; guestPhone?: string; paymentMethod: 'GATEWAY' | 'PAY_AT_PICKUP' | 'PAY_AT_COUNTER' }) => Promise<void>;
 }) {
   const [guestName, setGuestName] = useState('');
@@ -28,13 +28,14 @@ export function CheckoutPage({
     orderType === 'TAKEAWAY' ? 'PAY_AT_COUNTER' : 'PAY_AT_COUNTER'
   );
   const [submitting, setSubmitting] = useState(false);
-  const [locStatus, setLocStatus] = useState<'prompt' | 'granted' | 'denied' | 'unavailable' | 'insecure' | 'unsupported'>(() =>
+  const [locStatus, setLocStatus] = useState<'prompt' | 'granted' | 'denied' | 'policy_blocked' | 'unavailable' | 'insecure' | 'unsupported'>(() =>
     typeof window !== 'undefined' && !window.isSecureContext
       ? 'insecure'
       : typeof navigator === 'undefined' || !navigator.geolocation
         ? 'unsupported'
         : 'prompt'
   );
+  const [locDetail, setLocDetail] = useState('');
   const [requestingLoc, setRequestingLoc] = useState(false);
   const [locAttempted, setLocAttempted] = useState(false);
 
@@ -48,18 +49,24 @@ export function CheckoutPage({
     if (!onRequestLocation || requestingLoc) return;
     setRequestingLoc(true);
     setLocAttempted(true);
+    setLocDetail('');
     try {
       const res = await onRequestLocation();
       if (res.coords) {
         setLocStatus('granted');
+      } else if (res.status === 'policy_blocked') {
+        setLocStatus('policy_blocked');
+        setLocDetail(res.errorDetail || '');
       } else if (res.status === 'denied') {
         setLocStatus('denied');
+        setLocDetail(res.errorDetail || '');
       } else if (res.status === 'insecure') {
         setLocStatus('insecure');
       } else if (res.status === 'unsupported') {
         setLocStatus('unsupported');
       } else {
         setLocStatus('unavailable');
+        setLocDetail(res.errorDetail || '');
       }
     } finally {
       setRequestingLoc(false);
@@ -154,13 +161,15 @@ export function CheckoutPage({
                   : 'Location permission allowed.'
                 : locStatus === 'insecure'
                   ? 'Location requires HTTPS or localhost. Open this site over HTTPS to allow location.'
-                  : locStatus === 'unsupported'
-                    ? 'Location is not supported in this browser.'
-                    : locStatus === 'denied'
-                      ? 'Location is blocked in your browser. Tap the lock/settings icon in the address bar, set Location to Allow, then tap Check Again.'
-                      : locStatus === 'unavailable' && locAttempted
-                        ? 'Unable to read your location. Turn on device GPS / Location and tap Try Again.'
-                        : 'Allow browser location permission to confirm you are near the restaurant.'}
+                  : locStatus === 'policy_blocked'
+                    ? 'Location is blocked by site policy headers. Reload/redeploy the app and try again.'
+                    : locStatus === 'unsupported'
+                      ? 'Location is not supported in this browser.'
+                      : locStatus === 'denied'
+                        ? 'Location is blocked in your browser. Tap the lock/settings icon in the address bar, set Location to Allow, then tap Check Again.'
+                        : locStatus === 'unavailable' && locAttempted
+                          ? `Unable to read your location${locDetail ? ` (${locDetail})` : ''}. Turn on device GPS / Location and tap Try Again.`
+                          : 'Allow browser location permission to confirm you are near the restaurant.'}
             </span>
           </span>
           {locStatus !== 'granted' && locStatus !== 'insecure' && locStatus !== 'unsupported' && onRequestLocation && (
