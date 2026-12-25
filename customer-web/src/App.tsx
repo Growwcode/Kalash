@@ -135,17 +135,49 @@ function readStoredQrSession(): { session: StoredQrSession | null; wasExpired: b
   return { session: null, wasExpired: false };
 }
 
-function getCurrentCoordinates(): Promise<{ lat: number; lng: number } | null> {
-  if (typeof navigator === 'undefined' || !navigator.geolocation) {
-    return Promise.resolve(null);
-  }
+export interface CoordinatesResult {
+  coords: { lat: number; lng: number } | null;
+  status: 'granted' | 'denied' | 'unavailable' | 'timeout' | 'unsupported';
+}
+
+function getPositionOnce(options: PositionOptions): Promise<{ pos?: GeolocationPosition; code?: number }> {
   return new Promise((resolve) => {
     navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-      () => resolve(null),
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+      (pos) => resolve({ pos }),
+      (err) => resolve({ code: err.code }),
+      options
     );
   });
+}
+
+async function getCurrentCoordinates(): Promise<CoordinatesResult> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    return { coords: null, status: 'unsupported' };
+  }
+  const first = await getPositionOnce({ enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
+  if (first.pos) {
+    return {
+      coords: { lat: first.pos.coords.latitude, lng: first.pos.coords.longitude },
+      status: 'granted',
+    };
+  }
+  if (first.code === 1) {
+    return { coords: null, status: 'denied' };
+  }
+  const fallback = await getPositionOnce({ enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 });
+  if (fallback.pos) {
+    return {
+      coords: { lat: fallback.pos.coords.latitude, lng: fallback.pos.coords.longitude },
+      status: 'granted',
+    };
+  }
+  if (fallback.code === 1) {
+    return { coords: null, status: 'denied' };
+  }
+  return {
+    coords: null,
+    status: fallback.code === 3 || first.code === 3 ? 'timeout' : 'unavailable',
+  };
 }
 
 export default function App() {
@@ -761,8 +793,6 @@ export default function App() {
       }
       return [...prev, { ...line, key, quantity: 1 }];
     });
-    const label = line.variantName ? `${line.item.name} (${line.variantName})` : line.item.name;
-    pushToast(`Added ${label} to cart`, 'success');
   };
 
   const addToCart = (item: MenuItemDto) => {
@@ -805,12 +835,17 @@ export default function App() {
     try {
       const endpoint = user ? '/api/v1/customer/orders' : '/api/v1/customer/orders/guest';
       const idempotencyKey = createIdempotencyKey('cust-ord');
-      const coords = await getCurrentCoordinates();
-      if (!coords) {
-        const msg = 'Location access is required to place an order near the restaurant. Please enable GPS/location permission and try again.';
-        pushToast(msg, 'error');
+      const loc = await getCurrentCoordinates();
+      if (!loc.coords) {
+        const msg =
+          loc.status === 'denied'
+            ? 'Please allow Location access in your browser popup (or site settings) to place an order near the restaurant.'
+            : loc.status === 'unsupported'
+              ? 'Location is not supported in this browser.'
+              : 'Unable to fetch your location. Turn on GPS / location services and try again.';
         throw new Error(msg);
       }
+      const coords = loc.coords;
 
       if (isTakeAway) {
         const takeAwayPayload = {
@@ -1200,6 +1235,7 @@ export default function App() {
           cartEmpty={cart.length === 0}
           cartCount={cartCount}
           quote={quote}
+          onRequestLocation={getCurrentCoordinates}
           onPlaceOrder={placeOrder}
         />
       )}

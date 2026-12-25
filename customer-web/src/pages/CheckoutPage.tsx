@@ -11,6 +11,7 @@ export function CheckoutPage({
   cartEmpty,
   cartCount,
   quote,
+  onRequestLocation,
   onPlaceOrder,
 }: {
   user: UserProfileDto | null;
@@ -19,6 +20,7 @@ export function CheckoutPage({
   cartEmpty: boolean;
   cartCount?: number;
   quote: CartQuoteResponse | null;
+  onRequestLocation?: () => Promise<{ coords: { lat: number; lng: number } | null; status: string }>;
   onPlaceOrder: (info: { guestName: string; guestPhone?: string; paymentMethod: 'GATEWAY' | 'PAY_AT_PICKUP' | 'PAY_AT_COUNTER' }) => Promise<void>;
 }) {
   const [guestName, setGuestName] = useState('');
@@ -26,6 +28,8 @@ export function CheckoutPage({
     orderType === 'TAKEAWAY' ? 'PAY_AT_COUNTER' : 'PAY_AT_COUNTER'
   );
   const [submitting, setSubmitting] = useState(false);
+  const [locStatus, setLocStatus] = useState<'checking' | 'granted' | 'prompt' | 'denied' | 'unavailable'>('checking');
+  const [requestingLoc, setRequestingLoc] = useState(false);
 
   useEffect(() => {
     if (orderType === 'TAKEAWAY') {
@@ -33,12 +37,76 @@ export function CheckoutPage({
     }
   }, [orderType]);
 
+  const askForLocation = async () => {
+    if (!onRequestLocation || requestingLoc) return;
+    setRequestingLoc(true);
+    try {
+      const res = await onRequestLocation();
+      if (res.coords) {
+        setLocStatus('granted');
+      } else if (res.status === 'denied') {
+        setLocStatus('denied');
+      } else {
+        setLocStatus('unavailable');
+      }
+    } finally {
+      setRequestingLoc(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    const initPermission = async () => {
+      try {
+        if (navigator.permissions?.query) {
+          const perm = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
+          if (!active) return;
+          if (perm.state === 'granted') {
+            setLocStatus('granted');
+          } else if (perm.state === 'denied') {
+            setLocStatus('denied');
+          } else {
+            setLocStatus('prompt');
+            // Proactively trigger the browser's native Allow Location popup when opening Checkout
+            void askForLocation();
+          }
+          perm.onchange = () => {
+            if (!active) return;
+            setLocStatus(perm.state === 'granted' ? 'granted' : perm.state === 'denied' ? 'denied' : 'prompt');
+          };
+          return;
+        }
+      } catch {
+        // Permissions API unsupported; trigger prompt via geolocation directly
+      }
+      if (active) {
+        setLocStatus('prompt');
+        void askForLocation();
+      }
+    };
+    void initPermission();
+    return () => {
+      active = false;
+    };
+    // Run once when Checkout opens so the browser permission popup appears proactively
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setSubmitting(true);
     try {
       await onPlaceOrder({ guestName, paymentMethod });
+    } catch {
+      if (navigator.permissions?.query) {
+        void navigator.permissions
+          .query({ name: 'geolocation' as PermissionName })
+          .then((perm) => {
+            setLocStatus(perm.state === 'granted' ? 'granted' : perm.state === 'denied' ? 'denied' : 'prompt');
+          })
+          .catch(() => undefined);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -68,12 +136,33 @@ export function CheckoutPage({
           {quote && <strong style={{ fontSize: 16 }}>{formatMoneyMinor(quote.totalMinor, quote.currency)}</strong>}
         </div>
 
-        {orderType === 'TAKEAWAY' && (
-          <div className="k-banner k-banner-warning" style={{ marginBottom: 14, display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-            <MapPin size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-            <span>Your location near the restaurant will be checked, and payment is collected at the counter to confirm.</span>
-          </div>
-        )}
+        <div
+          className={`k-banner ${locStatus === 'granted' ? 'k-banner-info' : 'k-banner-warning'}`}
+          style={{ marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flex: '1 1 220px' }}>
+            <MapPin size={16} style={{ flexShrink: 0 }} />
+            <span>
+              {locStatus === 'granted'
+                ? orderType === 'TAKEAWAY'
+                  ? 'Location allowed · Payment collected at counter to confirm.'
+                  : 'Location permission allowed.'
+                : locStatus === 'denied'
+                  ? 'Location permission is blocked in browser settings. Enable Location and tap Allow Location.'
+                  : 'Allow browser location permission to confirm you are near the restaurant.'}
+            </span>
+          </span>
+          {locStatus !== 'granted' && onRequestLocation && (
+            <button
+              type="button"
+              className="k-btn k-btn-sm k-btn-primary"
+              disabled={requestingLoc}
+              onClick={() => void askForLocation()}
+            >
+              {requestingLoc ? 'Requesting…' : 'Allow Location'}
+            </button>
+          )}
+        </div>
 
         {!user && (
           <div className="k-field">

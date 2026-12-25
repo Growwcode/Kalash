@@ -50,7 +50,10 @@ export function TableQrScanPage({
 }) {
   const [mode, setMode] = useState<'choose' | 'dine-in'>('choose');
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [scannerNotice, setScannerNotice] = useState<string | null>(null);
   const [scannerError, setScannerError] = useState<string | null>(null);
+  const [requestingCamera, setRequestingCamera] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
@@ -62,86 +65,117 @@ export function TableQrScanPage({
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+    setCameraReady(false);
   }, []);
+
+  const openScannerWithPermission = useCallback(async () => {
+    stopCamera();
+    setScannerError(null);
+    setScannerNotice(null);
+    setScannerOpen(true);
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setScannerError(
+        typeof window !== 'undefined' && !window.isSecureContext
+          ? 'Camera permission requires HTTPS or localhost. Open this site over HTTPS or scan with your phone Camera app.'
+          : 'Camera access is not available in this browser. Open your phone Camera app or Google Lens to scan the table QR.'
+      );
+      return;
+    }
+
+    setRequestingCamera(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setCameraReady(true);
+    } catch (err) {
+      const errName = err instanceof Error ? err.name : '';
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        setScannerError(
+          'Camera permission is needed to scan the table QR. Tap "Allow Camera" below (or enable Camera in your browser address bar).'
+        );
+      } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        setScannerError('No camera was found on this device. Scan the table QR with your phone Camera app.');
+      } else {
+        setScannerError('Unable to start camera. Tap "Allow Camera" to try again.');
+      }
+    } finally {
+      setRequestingCamera(false);
+    }
+  }, [stopCamera]);
 
   useEffect(() => {
     if (!scannerOpen) {
       stopCamera();
       return;
     }
+    if (!cameraReady || !streamRef.current) {
+      return;
+    }
 
     let cancelled = false;
     let rafId = 0;
 
-    const startScanner = async () => {
-      setScannerError(null);
+    const attachAndDetect = async () => {
+      const stream = streamRef.current;
+      const video = videoRef.current;
+      if (!stream || !video) return;
+
+      video.srcObject = stream;
+      try {
+        await video.play();
+      } catch {
+        // ignore autoplay interruption
+      }
+      if (cancelled) return;
+
       const Detector = (window as unknown as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
-      if (!Detector || !navigator.mediaDevices?.getUserMedia) {
-        setScannerError(
-          'In-browser QR scanning is not supported on this device. Open your phone Camera app or Google Lens to scan the table QR.'
+      if (!Detector) {
+        setScannerNotice(
+          'Camera is active. If QR auto-scan is not supported in this browser, open your phone Camera app or Google Lens.'
         );
         return;
       }
 
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' } },
-          audio: false,
-        });
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play();
-        }
-
-        const detector = new Detector({ formats: ['qr_code'] });
-        const tick = async () => {
-          if (cancelled) return;
-          const video = videoRef.current;
-          if (video && video.readyState >= 2) {
-            try {
-              const codes = await detector.detect(video);
-              for (const code of codes) {
-                const tableId = extractTableIdFromQrValue(code.rawValue || '');
-                if (tableId) {
-                  stopCamera();
-                  setScannerOpen(false);
-                  onScanTableId?.(tableId);
-                  return;
-                }
+      const detector = new Detector({ formats: ['qr_code'] });
+      const tick = async () => {
+        if (cancelled) return;
+        const currentVideo = videoRef.current;
+        if (currentVideo && currentVideo.readyState >= 2) {
+          try {
+            const codes = await detector.detect(currentVideo);
+            for (const code of codes) {
+              const tableId = extractTableIdFromQrValue(code.rawValue || '');
+              if (tableId) {
+                stopCamera();
+                setScannerOpen(false);
+                onScanTableId?.(tableId);
+                return;
               }
-            } catch {
-              // ignore single-frame detection errors
             }
+          } catch {
+            // ignore single-frame detection errors
           }
-          rafId = window.requestAnimationFrame(() => {
-            void tick();
-          });
-        };
+        }
         rafId = window.requestAnimationFrame(() => {
           void tick();
         });
-      } catch {
-        if (!cancelled) {
-          setScannerError(
-            'Camera access was blocked. Allow camera permission or scan the QR code with your phone Camera app.'
-          );
-        }
-      }
+      };
+      rafId = window.requestAnimationFrame(() => {
+        void tick();
+      });
     };
 
-    void startScanner();
+    void attachAndDetect();
 
     return () => {
       cancelled = true;
       if (rafId) window.cancelAnimationFrame(rafId);
-      stopCamera();
     };
-  }, [onScanTableId, scannerOpen, stopCamera]);
+  }, [cameraReady, onScanTableId, scannerOpen, stopCamera]);
 
   const showBranchPicker = Boolean(takeAwayRestaurants && takeAwayRestaurants.length > 1 && !expired && !resolving);
   const showDineInQrScreen = Boolean(resolving || expired || errorMessage || scannerOpen || mode === 'dine-in');
@@ -216,16 +250,39 @@ export function TableQrScanPage({
           </div>
         ) : scannerOpen ? (
           <div className="cust-qr-scanner">
-            {!scannerError ? (
-              <video ref={videoRef} className="cust-qr-video" playsInline muted />
+            {requestingCamera ? (
+              <div className="cust-qr-status">Requesting camera permission…</div>
+            ) : !scannerError ? (
+              <>
+                <video ref={videoRef} className="cust-qr-video" playsInline muted />
+                {scannerNotice && (
+                  <div className="cust-qr-status cust-qr-status-wait" style={{ marginTop: 10 }}>
+                    {scannerNotice}
+                  </div>
+                )}
+              </>
             ) : (
-              <div className="cust-qr-status cust-qr-status-wait">{scannerError}</div>
+              <>
+                <div className="cust-qr-status cust-qr-status-wait">{scannerError}</div>
+                <button
+                  type="button"
+                  className="k-btn k-btn-primary"
+                  style={{ marginTop: 10, width: '100%', padding: '10px 14px' }}
+                  onClick={() => void openScannerWithPermission()}
+                >
+                  <Camera size={15} />
+                  <span>Allow Camera</span>
+                </button>
+              </>
             )}
             <button
               type="button"
               className="k-btn"
-              style={{ marginTop: 12, width: '100%', padding: '10px 14px' }}
-              onClick={() => setScannerOpen(false)}
+              style={{ marginTop: 10, width: '100%', padding: '10px 14px' }}
+              onClick={() => {
+                stopCamera();
+                setScannerOpen(false);
+              }}
             >
               <X size={15} />
               <span>Close Scanner</span>
@@ -238,7 +295,7 @@ export function TableQrScanPage({
                 type="button"
                 className="k-btn k-btn-primary"
                 style={{ width: '100%', padding: '11px 16px' }}
-                onClick={() => setScannerOpen(true)}
+                onClick={() => void openScannerWithPermission()}
               >
                 <Camera size={16} />
                 <span>Scan Table QR</span>
@@ -275,7 +332,7 @@ export function TableQrScanPage({
               onClick={() => {
                 setMode('dine-in');
                 if (onScanTableId) {
-                  setScannerOpen(true);
+                  void openScannerWithPermission();
                 }
               }}
             >
