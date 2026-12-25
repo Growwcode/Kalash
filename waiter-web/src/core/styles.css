@@ -2532,3 +2532,235 @@ textarea {
     font-size: 16.5px;
   }
 }
+
+/* ── Desktop-Only Terminal Polish (Mobile <= 960px untouched) ────────────── */
+@media (min-width: 961px) {
+  .k-sidebar {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    width: 248px;
+    background: #1e2329;
+  }
+
+  .k-sidebar-brand {
+    padding: 20px 20px 16px;
+  }
+
+  .k-brand-title {
+    font-size: 16px;
+  }
+
+  .k-nav {
+    padding: 14px 12px;
+    gap: 4px;
+  }
+
+  .k-nav-item {
+    padding: 10px 13px;
+    border-radius: 9px;
+    font-size: 14px;
+  }
+
+  .k-topbar {
+    min-height: 62px;
+    padding: 10px 28px;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(8px);
+  }
+
+  .k-content {
+    padding: 26px 32px 40px;
+    max-width: 1440px;
+  }
+
+  .w-subpage-bar {
+    margin-bottom: 18px;
+    padding-bottom: 12px;
+  }
+
+  .w-subpage-title {
+    font-size: 21px;
+    letter-spacing: -0.015em;
+  }
+
+  /* ── Home Dashboard ──────────────────────────────────────────── */
+  .w-home-wrap {
+    max-width: 1220px;
+    gap: 20px;
+  }
+
+  .w-urgent-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 12px;
+  }
+
+  .w-urgent-bar {
+    padding: 14px 18px;
+    transition: transform 0.14s ease, box-shadow 0.14s ease;
+  }
+
+  .w-urgent-bar:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+  }
+
+  .w-home-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+  }
+
+  .w-app-tile {
+    padding: 22px 24px;
+    min-height: 174px;
+    border-radius: 16px;
+    border-width: 1px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+  }
+
+  .w-app-tile:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
+    border-color: #cbd5e1;
+  }
+
+  .w-app-tile.is-primary {
+    border-color: #fecaca;
+    background: linear-gradient(180deg, #fffafa 0%, #ffffff 65%);
+  }
+
+  .w-app-tile.is-primary:hover {
+    border-color: #f87171;
+  }
+
+  .w-app-tile.has-alert {
+    border-color: #fde68a;
+    background: linear-gradient(180deg, #fffdf5 0%, #ffffff 65%);
+  }
+
+  .w-app-tile.has-ready {
+    border-color: #a7f3d0;
+    background: linear-gradient(180deg, #f4fdf9 0%, #ffffff 65%);
+  }
+
+  .w-app-icon {
+    width: 52px;
+    height: 52px;
+    border-radius: 14px;
+  }
+
+  .w-app-count {
+    padding: 5px 12px;
+    font-size: 12.5px;
+  }
+
+  .w-app-tile-title {
+    font-size: 18px;
+    letter-spacing: -0.01em;
+  }
+
+  .w-app-tile-sub {
+    font-size: 13.5px;
+    margin-top: 5px;
+  }
+
+  /* ── Tables & Areas ──────────────────────────────────────────── */
+  .w-sections-stack {
+    gap: 18px;
+  }
+
+  .w-section-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px 20px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  }
+
+  .w-section-head {
+    margin-bottom: 14px;
+    padding-bottom: 10px;
+  }
+
+  .w-section-title {
+    font-size: 17px;
+  }
+
+  .ppw-table-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 12px;
+  }
+
+  .ppw-tile {
+    min-height: 118px;
+    padding: 14px 15px;
+    border-radius: 13px;
+    transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+  }
+
+  .ppw-tile:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
+  }
+
+  /* ── Orders / Waiter Calls / Bill Requests / Kitchen Status ──── */
+  .k-content .k-card {
+    border-radius: 12px;
+    padding: 16px 18px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    transition: box-shadow 0.15s ease, border-color 0.15s ease;
+  }
+
+  .k-content .k-grid.k-grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .k-content .k-grid.k-grid-2 > .k-card:hover {
+    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.07);
+  }
+
+  /* ── Manual Order Split Terminal ─────────────────────────────── */
+  .w-order-layout {
+    grid-template-columns: minmax(0, 1fr) 376px;
+    gap: 20px;
+    align-items: start;
+  }
+
+  .w-desktop-kot-card {
+    top: 80px;
+  }
+
+  .w-kot-lines {
+    max-height: calc(100vh - 330px);
+  }
+
+  .w-menu-item {
+    transition: background 0.12s ease;
+  }
+
+  .w-menu-item:hover {
+    background: #f8fafc;
+  }
+
+  /* ── Filter Pills Hover ──────────────────────────────────────── */
+  .w-menu-chip,
+  .w-menu-tab {
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+
+  .w-menu-chip:hover:not(.is-active),
+  .w-menu-tab:hover:not(.is-active) {
+    border-color: #cbd5e1;
+    background: #f8fafc;
+    color: var(--text);
+  }
+}
+
+@media (min-width: 1280px) {
+  .k-content .k-grid.k-grid-2 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
