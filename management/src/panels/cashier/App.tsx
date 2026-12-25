@@ -12,7 +12,6 @@ import {
   Flame,
   Keyboard,
   LayoutGrid,
-  Lock,
   LogOut,
   Menu,
   Plus,
@@ -20,6 +19,7 @@ import {
   ReceiptIndianRupee,
   RefreshCw,
   Search,
+  ShoppingBag,
   User,
   X,
 } from 'lucide-react';
@@ -165,11 +165,8 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const [sidebarExpanded, setSidebarExpanded] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [billSearch, setBillSearch] = useState('');
-  const [pwOpen, setPwOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const billSearchRef = useRef<HTMLInputElement>(null);
-  const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
-  const [pwSaving, setPwSaving] = useState(false);
 
   const [orderType, setOrderType] = useState<OrderType>('DINE_IN');
   const [selectedTableId, setSelectedTableId] = useState('');
@@ -284,6 +281,11 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const [tickets, setTickets] = useState<KitchenTicketDto[]>([]);
   const [waiterCalls, setWaiterCalls] = useState<WaiterCallDto[]>([]);
   const [kotLoadError, setKotLoadError] = useState<string | null>(null);
+  const [initialLoaded, setInitialLoaded] = useState(false);
+
+  useEffect(() => {
+    setInitialLoaded(false);
+  }, [activeBranchId, user?.id]);
   const [staffList, setStaffList] = useState<StaffMemberDto[]>([]);
   const [hotelSettings, setHotelSettings] = useState<HotelSettingsDto | null>(null);
 
@@ -294,6 +296,10 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     title: string;
     message: string;
   } | null>(null);
+  const [takeAwayConfirmOrder, setTakeAwayConfirmOrder] = useState<OrderDto | null>(null);
+  const [takeAwayPayMethod, setTakeAwayPayMethod] = useState<'CASH' | 'UPI' | 'CARD'>('CASH');
+  const [takeAwayPayRef, setTakeAwayPayRef] = useState('');
+  const [takeAwayConfirmBusy, setTakeAwayConfirmBusy] = useState(false);
 
   const upsertOrderLocal = useCallback((ord: OrderDto) => {
     setOrders((prev) => {
@@ -449,7 +455,11 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
 
   const loadData = useCallback(async () => {
     if (!user || !activeBranchId) return;
-    await Promise.all([loadStaticCatalog(), loadLiveState()]);
+    try {
+      await Promise.all([loadStaticCatalog(), loadLiveState()]);
+    } finally {
+      setInitialLoaded(true);
+    }
   }, [activeBranchId, loadLiveState, loadStaticCatalog, user]);
 
   useEffect(() => {
@@ -519,6 +529,13 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       if (msg.eventType === 'BillRequested') {
         const seat = String(msg.payload?.seatLabel ?? (msg.payload?.tableNumber ? `Table ${msg.payload.tableNumber}` : 'A table'));
         pushToast(`Bill requested by ${seat}`, 'info');
+      } else if (msg.eventType === 'OrderCreated') {
+        const num = String(msg.payload?.orderNumber ?? '');
+        const tableLabel = msg.payload?.tableNumber ? `Table ${msg.payload.tableNumber}` : 'No Table';
+        const by = msg.payload?.createdByName ? ` (${msg.payload.createdByName})` : '';
+        if (num) {
+          pushToast(`New order ${num} · ${tableLabel}${by}`, 'info');
+        }
       }
       scheduleLiveRefresh(300);
     },
@@ -641,7 +658,9 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     return () => window.removeEventListener('keydown', onGlobalKeyDown);
   });
 
-  if (loading) return <PanelLoader title="Kalas POS Terminal" subtitle="Preparing billing register..." />;
+  if (loading || (user && activeBranchId && !initialLoaded)) {
+    return <PanelLoader title="Kalas POS Terminal" subtitle="Loading tables, menu & orders..." />;
+  }
   if (!user) {
     return (
       <LoginView
@@ -1263,14 +1282,67 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
 
   const holdOrders = orders.filter((o) => o.status === 'HOLD' || o.status === 'DRAFT');
   const activeOrdersList = orders.filter((o) => !['PAID', 'CANCELLED'].includes(o.status));
+  const pendingTakeawayOrders = orders.filter(
+    (o) =>
+      (o.orderType === 'TAKEAWAY' || o.orderType === 'ONLINE_PICKUP') &&
+      o.status === 'PENDING_WAITER'
+  );
   const openBillReqCount = waiterCalls.filter(
     (c) => c.reason === 'BILL_REQUEST' && c.status !== 'COMPLETED'
   ).length;
 
+  const openTakeAwayConfirmModal = (ord: OrderDto) => {
+    setTakeAwayConfirmOrder(ord);
+    setTakeAwayPayMethod('CASH');
+    setTakeAwayPayRef('');
+  };
+
+  const handleConfirmTakeAwayAndPay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!takeAwayConfirmOrder || takeAwayConfirmBusy) return;
+    setTakeAwayConfirmBusy(true);
+    try {
+      const result = await api.post<{
+        order: OrderDto;
+        invoice: InvoiceDto | null;
+        payment: PaymentDto | null;
+      }>(
+        `/api/v1/orders/${takeAwayConfirmOrder.id}/confirm-takeaway-and-pay`,
+        {
+          method: takeAwayPayMethod,
+          providerReference: takeAwayPayRef.trim() || null,
+        },
+        createIdempotencyKey('confirm-takeaway')
+      );
+      if (result.order) upsertOrderLocal(result.order);
+      if (result.invoice) upsertInvoiceLocal(result.invoice);
+      if (result.payment) upsertPaymentLocal(result.payment);
+      const confirmedNum = result.order?.orderNumber ?? takeAwayConfirmOrder.orderNumber;
+      const invNum = result.invoice?.invoiceNumber ?? '';
+      setTakeAwayConfirmOrder(null);
+      pushToast(
+        `Take Away ${confirmedNum} paid (${takeAwayPayMethod}), sent to Kitchen & billed${invNum ? ` (${invNum})` : ''}`,
+        'success'
+      );
+      if (result.invoice) {
+        printReceiptDirectly(
+          { kind: 'INVOICE', invoice: result.invoice },
+          activeBranch?.name ?? 'Kalas Hospitality',
+          hotelSettings
+        );
+      }
+      scheduleLiveRefresh(150);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Unable to confirm & collect payment', 'error');
+    } finally {
+      setTakeAwayConfirmBusy(false);
+    }
+  };
+
   const navItems: Array<{ id: PosScreenView; label: string; icon: React.ReactNode; badge?: number }> = [
     { id: 'tables', label: 'Table View', icon: <LayoutGrid size={18} /> },
     { id: 'billing', label: 'Order & Billing', icon: <ReceiptIndianRupee size={18} /> },
-    { id: 'active', label: 'Active & Hold Orders', icon: <ClipboardList size={18} />, badge: openBillReqCount || undefined },
+    { id: 'active', label: 'Active & Hold Orders', icon: <ClipboardList size={18} />, badge: (openBillReqCount + pendingTakeawayOrders.length) || undefined },
     { id: 'kots', label: 'Live Kitchen KOTs', icon: <Flame size={18} /> },
     { id: 'menu', label: 'Menu Management', icon: <BookOpen size={18} /> },
     { id: 'reprints', label: 'Bills & Dues', icon: <FileText size={18} /> },
@@ -1376,17 +1448,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
                 <div style={{ fontWeight: 700, color: '#111827' }}>{user.fullName}</div>
                 <div className="k-muted" style={{ fontSize: 11 }}>{user.activeRole}</div>
               </div>
-              <button
-                type="button"
-                className="pp-btn-outline"
-                style={{ width: '100%', justifyContent: 'center', fontSize: 12 }}
-                onClick={() => {
-                  setMobileDrawerOpen(false);
-                  setPwOpen(true);
-                }}
-              >
-                <Lock size={13} /> Change Password
-              </button>
               <button type="button" className="pp-btn-red" style={{ width: '100%', justifyContent: 'center', fontSize: 12 }} onClick={() => void logout()}>
                 <LogOut size={13} /> Sign Out
               </button>
@@ -1395,9 +1456,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
             <>
               <button type="button" className="pp-icon-btn" style={{ width: '100%' }} title={`Expand Sidebar (${user.fullName})`} onClick={() => setSidebarExpanded(true)}>
                 <ChevronRight size={17} />
-              </button>
-              <button type="button" className="pp-icon-btn" style={{ width: '100%' }} title="Change Password" onClick={() => setPwOpen(true)}>
-                <Lock size={16} />
               </button>
               <button type="button" className="pp-icon-btn" style={{ width: '100%', color: '#dc2626' }} title="Sign Out" onClick={() => void logout()}>
                 <LogOut size={16} />
@@ -1454,6 +1512,16 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
 
           <div className="pp-topbar-right">
             {panelSwitcher}
+            {pendingTakeawayOrders.length > 0 && (
+              <button
+                type="button"
+                className="k-badge k-badge-danger"
+                style={{ border: 'none', cursor: 'pointer', fontWeight: 700 }}
+                onClick={() => openTakeAwayConfirmModal(pendingTakeawayOrders[0])}
+              >
+                <ShoppingBag size={12} /> Take Away Counter: {pendingTakeawayOrders.length}
+              </button>
+            )}
             {holdOrders.length > 0 && (
               <button type="button" className="k-badge k-badge-warning" style={{ border: 'none', cursor: 'pointer' }} onClick={() => setView('active')}>
                 Hold Bills: {holdOrders.length}
@@ -1477,14 +1545,50 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
             <span className="k-badge k-badge-neutral" title={user.email}>
               <User size={12} /> {user.fullName}
             </span>
-            <button type="button" className="pp-icon-btn" title="Change Password" onClick={() => setPwOpen(true)}>
-              <Lock size={15} />
-            </button>
             <button type="button" className="pp-icon-btn" title="Sign Out" onClick={() => void logout()}>
               <Power size={17} color="#dc2626" />
             </button>
           </div>
         </header>
+
+        {pendingTakeawayOrders.length > 0 && (
+          <div
+            className="no-print"
+            style={{
+              background: '#fff7ed',
+              borderBottom: '2px solid #fb923c',
+              padding: '8px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span className="k-badge k-badge-warning" style={{ fontWeight: 800 }}>
+                <ShoppingBag size={13} /> Take Away Waiting at Counter ({pendingTakeawayOrders.length})
+              </span>
+              {pendingTakeawayOrders.slice(0, 4).map((ord) => (
+                <button
+                  key={ord.id}
+                  type="button"
+                  className="pp-btn-red"
+                  style={{ padding: '5px 12px', fontSize: 12.5, background: '#ea580c' }}
+                  onClick={() => openTakeAwayConfirmModal(ord)}
+                >
+                  <strong className="k-mono">{ord.orderNumber}</strong>
+                  <span>· {ord.customerName || 'Guest'} · {formatMoneyMinor(ord.totals.totalMinor, ord.totals.currency)} — Confirm &amp; Collect Payment</span>
+                </button>
+              ))}
+            </div>
+            {pendingTakeawayOrders.length > 4 && (
+              <button type="button" className="pp-btn-outline" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => setView('active')}>
+                View All ({pendingTakeawayOrders.length})
+              </button>
+            )}
+          </div>
+        )}
 
       {view === 'tables' && (
         <TableViewPage
@@ -1810,6 +1914,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
           tables={tables}
           waiterCalls={waiterCalls}
           onOpenOrder={(o) => loadOrderIntoBilling(o)}
+          onConfirmTakeaway={openTakeAwayConfirmModal}
           onOpenSplitPayment={(inv) => {
             setSelectedInvoice(inv);
             setView('part-payment');
@@ -1902,6 +2007,75 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       />
 
       <Modal
+        open={Boolean(takeAwayConfirmOrder)}
+        title={`Confirm Take Away & Collect Payment — ${takeAwayConfirmOrder?.orderNumber ?? ''}`}
+        onClose={() => {
+          if (!takeAwayConfirmBusy) setTakeAwayConfirmOrder(null);
+        }}
+      >
+        {takeAwayConfirmOrder && (
+          <form onSubmit={handleConfirmTakeAwayAndPay} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ background: '#fff7ed', border: '1px solid #fdba74', borderRadius: 10, padding: 12 }}>
+              <div className="k-between" style={{ marginBottom: 6 }}>
+                <strong>{takeAwayConfirmOrder.customerName || 'Guest'}</strong>
+                <span style={{ fontSize: 13, color: '#9a3412', fontWeight: 700 }}>
+                  {takeAwayConfirmOrder.customerPhone || 'Counter Pickup'}
+                </span>
+              </div>
+              <div style={{ fontSize: 13, color: '#374151', marginBottom: 8 }}>
+                {takeAwayConfirmOrder.items.map((it) => `${it.quantity}× ${it.nameSnapshot}`).join(', ')}
+              </div>
+              <div className="k-between" style={{ paddingTop: 8, borderTop: '1px solid #fed7aa', fontSize: 16 }}>
+                <span>Total to Collect</span>
+                <strong>{formatMoneyMinor(takeAwayConfirmOrder.totals.totalMinor, takeAwayConfirmOrder.totals.currency)}</strong>
+              </div>
+            </div>
+
+            <div className="k-field">
+              <label className="k-label">Payment Method (Upfront Take Away Payment)</label>
+              <div className="k-row" style={{ gap: 8 }}>
+                {(['CASH', 'UPI', 'CARD'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={takeAwayPayMethod === m ? 'pp-btn-red' : 'pp-btn-outline'}
+                    style={{ flex: 1, justifyContent: 'center', padding: '10px 12px', fontWeight: 700 }}
+                    onClick={() => setTakeAwayPayMethod(m)}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="k-field">
+              <label className="k-label">Reference / UTR (optional)</label>
+              <input
+                className="k-input"
+                placeholder="UPI ref / Card slip #"
+                value={takeAwayPayRef}
+                onChange={(e) => setTakeAwayPayRef(e.target.value)}
+              />
+            </div>
+
+            <div className="k-row" style={{ justifyContent: 'flex-end', gap: 10 }}>
+              <button
+                type="button"
+                className="pp-btn-outline"
+                disabled={takeAwayConfirmBusy}
+                onClick={() => setTakeAwayConfirmOrder(null)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="pp-btn-red" disabled={takeAwayConfirmBusy}>
+                {takeAwayConfirmBusy ? 'Processing…' : 'Confirm, Pay, KOT & Print Bill'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <Modal
         open={Boolean(posActionNotice)}
         title={posActionNotice?.title ?? ''}
         onClose={() => setPosActionNotice(null)}
@@ -1919,75 +2093,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
             </div>
           </div>
         )}
-      </Modal>
-
-      <Modal open={pwOpen} title="Change Cashier Password" onClose={() => setPwOpen(false)}>
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (pwForm.newPassword.trim().length < 6) {
-              pushToast('New password must be at least 6 characters', 'error');
-              return;
-            }
-            if (pwForm.newPassword !== pwForm.confirmPassword) {
-              pushToast('New passwords do not match', 'error');
-              return;
-            }
-            setPwSaving(true);
-            try {
-              await api.post('/api/v1/auth/change-password', {
-                currentPassword: pwForm.currentPassword,
-                newPassword: pwForm.newPassword,
-              });
-              pushToast('Password changed successfully', 'success');
-              setPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
-              setPwOpen(false);
-            } catch (err) {
-              pushToast(err instanceof Error ? err.message : 'Unable to change password', 'error');
-            } finally {
-              setPwSaving(false);
-            }
-          }}
-        >
-          <div className="k-field">
-            <label className="k-label">Current Password</label>
-            <input
-              className="k-input"
-              type="password"
-              required
-              value={pwForm.currentPassword}
-              onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })}
-            />
-          </div>
-          <div className="k-field">
-            <label className="k-label">New Password (min 6 chars)</label>
-            <input
-              className="k-input"
-              type="password"
-              required
-              minLength={6}
-              value={pwForm.newPassword}
-              onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })}
-            />
-          </div>
-          <div className="k-field">
-            <label className="k-label">Confirm New Password</label>
-            <input
-              className="k-input"
-              type="password"
-              required
-              minLength={6}
-              value={pwForm.confirmPassword}
-              onChange={(e) => setPwForm({ ...pwForm, confirmPassword: e.target.value })}
-            />
-          </div>
-            <div className="k-row" style={{ justifyContent: 'flex-end' }}>
-            <button type="button" className="k-btn" onClick={() => setPwOpen(false)}>Cancel</button>
-            <button type="submit" className="k-btn k-btn-primary" disabled={pwSaving}>
-              {pwSaving ? 'Updating...' : 'Update Password'}
-            </button>
-          </div>
-        </form>
       </Modal>
       <Modal open={shortcutsOpen} title="POS Keyboard Shortcuts" onClose={() => setShortcutsOpen(false)}>
         <div className="k-grid k-grid-2" style={{ fontSize: 12.5, gap: 14 }}>

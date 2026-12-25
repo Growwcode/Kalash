@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Check, CheckCircle2, Receipt } from 'lucide-react';
 import type { KalasApiClient } from '../core/api';
-import { StatusBadge } from '../core/ui';
 import { formatMoneyMinor } from '../core/permissions';
 import type { OrderDto, WaiterCallDto } from '../core/contracts';
 
@@ -11,12 +10,14 @@ export function BillRequestPage({
   api,
   waiterCalls,
   orders,
+  currency,
   onReload,
   pushToast,
 }: {
   api: KalasApiClient;
   waiterCalls: WaiterCallDto[];
   orders: OrderDto[];
+  currency: string;
   onReload: () => Promise<void>;
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
@@ -43,66 +44,35 @@ export function BillRequestPage({
 
   const visible = tab === 'ACTIVE' ? activeRequests : doneRequests;
 
-  const acceptRequest = async (call: WaiterCallDto) => {
-    setBusyId(call.id);
-    try {
-      await api.post(`/api/v1/waiter/calls/${call.id}/ack`);
-      pushToast(`Accepted bill request for ${call.seatLabel || `Table ${call.tableNumber ?? ''}`}`, 'success');
-      await onReload();
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to accept bill request', 'error');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const markDelivered = async (call: WaiterCallDto) => {
-    setBusyId(call.id);
-    try {
-      await api.post(`/api/v1/waiter/calls/${call.id}/complete`);
-      pushToast(`Bill delivered to ${call.seatLabel || `Table ${call.tableNumber ?? ''}`}`, 'success');
-      await onReload();
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to mark bill delivered', 'error');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   return (
     <>
       <div className="k-between" style={{ marginBottom: 12 }}>
-        <div className="w-menu-diet-row" style={{ flex: 1, minWidth: 0 }}>
+        <div className="w-menu-diet-row">
           <button
             type="button"
             className={`w-menu-chip ${tab === 'ACTIVE' ? 'is-active' : ''}`}
             onClick={() => setTab('ACTIVE')}
           >
-            Customer Requests ({activeRequests.length})
+            Pending ({activeRequests.length})
           </button>
           <button
             type="button"
             className={`w-menu-chip ${tab === 'DONE' ? 'is-active' : ''}`}
             onClick={() => setTab('DONE')}
           >
-            Delivered ({doneRequests.length})
+            Given ({doneRequests.length})
           </button>
         </div>
-        <span className={`k-badge ${tab === 'DONE' ? 'k-badge-success' : 'k-badge-warning'}`}>
-          <Receipt size={13} />
-          {visible.length}
-        </span>
       </div>
 
       {visible.length === 0 ? (
         <div className="k-card" style={{ textAlign: 'center', padding: 28 }}>
-          <div style={{ fontWeight: 600, marginBottom: 4 }}>
-            {tab === 'DONE' ? 'No delivered bills yet' : 'No customer bill requests'}
+          <Receipt size={26} style={{ color: 'var(--text-muted)', marginBottom: 6 }} />
+          <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 4 }}>
+            {tab === 'DONE' ? 'No bills given yet' : 'No bill requests right now'}
           </div>
           <div className="k-muted">
-            {tab === 'DONE'
-              ? 'Bill requests marked delivered will appear here.'
-              : 'When a customer requests the bill from their table, it will appear here to accept.'}
+            When a customer asks for the bill, their table and total will appear here.
           </div>
         </div>
       ) : (
@@ -116,6 +86,7 @@ export function BillRequestPage({
             const isOpen = call.status === 'OPEN';
             const isAccepted = call.status === 'ACKNOWLEDGED';
             const isDone = call.status === 'COMPLETED' || call.status === 'CLOSED';
+            const isBusy = busyId === call.id;
 
             return (
               <div
@@ -128,60 +99,68 @@ export function BillRequestPage({
               >
                 <div className="k-between" style={{ marginBottom: 8 }}>
                   <div>
-                    <div style={{ fontWeight: 700, fontSize: 16 }}>{label}</div>
-                    <div className="k-muted" style={{ fontSize: 12 }}>
-                      {call.orderNumber || matchedOrder?.orderNumber
-                        ? `${call.orderNumber || matchedOrder?.orderNumber} · `
-                        : ''}
-                      Requested at {new Date(call.createdAt).toLocaleTimeString()}
+                    <div style={{ fontWeight: 700, fontSize: 17 }}>{label}</div>
+                    <div className="k-muted" style={{ fontSize: 12.5 }}>
+                      {new Date(call.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </div>
                   </div>
-                  <StatusBadge status={isDone ? 'DELIVERED' : isAccepted ? 'ACCEPTED' : 'REQUESTED'} />
+                  <span className={`k-badge ${isDone ? 'k-badge-success' : isAccepted ? 'k-badge-info' : 'k-badge-warning'}`}>
+                    {isDone ? 'Given' : isAccepted ? 'Accepted' : 'Waiting'}
+                  </span>
                 </div>
 
                 {amountMinor !== null && (
-                  <div style={{ fontSize: 14, marginBottom: 8 }}>
-                    <span className="k-muted">Bill Amount: </span>
-                    <strong>{formatMoneyMinor(amountMinor, matchedOrder?.totals?.currency ?? 'INR')}</strong>
-                  </div>
-                )}
-
-                {call.acknowledgedByName && (
-                  <div className="k-muted" style={{ fontSize: 12, marginBottom: 8 }}>
-                    Accepted by <strong>{call.acknowledgedByName}</strong>
-                    {call.acknowledgedByRole ? ` (${call.acknowledgedByRole.replace(/_/g, ' ')})` : ''}
-                  </div>
-                )}
-
-                {isDone && call.completedByName && (
-                  <div className="k-muted" style={{ fontSize: 12 }}>
-                    Delivered by <strong>{call.completedByName}</strong>
-                    {call.completedAt ? ` at ${new Date(call.completedAt).toLocaleTimeString()}` : ''}
+                  <div style={{ fontSize: 16, fontWeight: 700, marginBottom: isDone ? 0 : 12 }}>
+                    Total: {formatMoneyMinor(amountMinor, matchedOrder?.totals?.currency ?? currency)}
                   </div>
                 )}
 
                 {!isDone && (
-                  <div className="k-row" style={{ gap: 8, marginTop: 10 }}>
+                  <div className="k-row" style={{ gap: 8 }}>
                     {isOpen && (
                       <button
                         type="button"
-                        className="k-btn k-btn-sm k-btn-primary"
-                        disabled={busyId === call.id}
-                        onClick={() => void acceptRequest(call)}
+                        className="k-btn k-btn-primary"
+                        style={{ flex: 1, justifyContent: 'center' }}
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setBusyId(call.id);
+                          try {
+                            await api.post(`/api/v1/waiter/calls/${call.id}/ack`);
+                            pushToast(`Accepted bill for ${label}`, 'success');
+                            await onReload();
+                          } catch (err) {
+                            pushToast(err instanceof Error ? err.message : 'Unable to accept bill', 'error');
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
                       >
-                        <Check size={14} />
-                        {busyId === call.id ? 'Accepting...' : 'Accept'}
+                        <Check size={15} />
+                        {isBusy ? 'Saving...' : 'Accept Bill'}
                       </button>
                     )}
                     {isAccepted && (
                       <button
                         type="button"
-                        className="k-btn k-btn-sm k-btn-success"
-                        disabled={busyId === call.id}
-                        onClick={() => void markDelivered(call)}
+                        className="k-btn k-btn-success"
+                        style={{ flex: 1, justifyContent: 'center' }}
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setBusyId(call.id);
+                          try {
+                            await api.post(`/api/v1/waiter/calls/${call.id}/complete`);
+                            pushToast(`Bill given to ${label}`, 'success');
+                            await onReload();
+                          } catch (err) {
+                            pushToast(err instanceof Error ? err.message : 'Unable to mark bill given', 'error');
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
                       >
-                        <CheckCircle2 size={14} />
-                        {busyId === call.id ? 'Saving...' : 'Mark Bill Delivered'}
+                        <CheckCircle2 size={15} />
+                        {isBusy ? 'Saving...' : 'Bill Given'}
                       </button>
                     )}
                   </div>

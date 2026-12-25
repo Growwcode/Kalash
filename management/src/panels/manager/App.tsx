@@ -77,7 +77,12 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const [shifts, setShifts] = useState<CashShiftDto[]>([]);
   const [expenses, setExpenses] = useState<ExpenseDto[]>([]);
   const [dataLoading, setDataLoading] = useState(false);
+  const [initialLoaded, setInitialLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setInitialLoaded(false);
+  }, [activeBranchId, user?.id]);
 
   const loadData = useCallback(async () => {
     if (!user || !activeBranchId) return;
@@ -124,6 +129,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     if (errors.length > 0) {
       setLoadError(`${errors.length} endpoint(s) failed (${errors[0]})`);
     }
+    setInitialLoaded(true);
     setDataLoading(false);
   }, [activeBranchId, api, user]);
 
@@ -138,7 +144,9 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     onEvent: () => void loadData(),
   });
 
-  if (loading) return <PanelLoader title="Manager Console" subtitle="Loading branch operations..." />;
+  if (loading || (user && activeBranchId && !initialLoaded)) {
+    return <PanelLoader title="Manager Console" subtitle="Loading branch operations..." />;
+  }
   if (!user) {
     return (
       <LoginView

@@ -12,6 +12,7 @@ import { executeIdempotent } from '../services/idempotencyService.js';
 import { recordAndBroadcast } from '../services/outboxService.js';
 import { recordAudit } from '../services/auditService.js';
 import { buildOrderItemSnapshot, calculateTotals } from '../services/pricingEngine.js';
+import { createKotTicketsForLines } from './orderRoutes.js';
 
 export const billingRouter = Router();
 
@@ -385,6 +386,93 @@ billingRouter.post('/payments/batch', asyncHandler(async (req, res) => {
     );
   }
   sendOk(res, created, req);
+}));
+
+// Cashier confirms a Take Away counter order, collects full payment upfront, fires KOT to kitchen, and issues invoice
+billingRouter.post('/orders/:orderId/confirm-takeaway-and-pay', asyncHandler(async (req, res) => {
+  const actor = await requireAnyTenantPermission(req, 'payments.collect', 'billing.create', 'orders.update_status');
+  const idemKey = req.header('Idempotency-Key') || req.body?.idempotencyKey || null;
+  const result = await executeIdempotent(actor.tenantId, 'CONFIRM_TAKEAWAY_PAY', idemKey, async () => {
+    const orderId = String(req.params.orderId ?? '');
+    const order = await col(COLLECTIONS.orders).findOne({ _id: orderId, tenantId: actor.tenantId });
+    if (!order) throw ApiException.notFound('ORDER_NOT_FOUND', 'Order not found.');
+    resolveBranchId(actor, order.branchId);
+
+    if (!['TAKEAWAY', 'ONLINE_PICKUP'].includes(String(order.orderType ?? ''))) {
+      throw ApiException.badRequest('TAKEAWAY_ONLY', 'Upfront counter payment confirmation is only for Take Away orders.');
+    }
+    if (order.status === 'CANCELLED') {
+      throw ApiException.conflict('ORDER_CLOSED', 'Cancelled orders cannot be confirmed.');
+    }
+
+    const existingInv = await col(COLLECTIONS.invoices).findOne({ tenantId: actor.tenantId, orderId: String(order._id) });
+    if (!['PENDING_WAITER', 'DRAFT', 'HOLD'].includes(order.status) && existingInv?.status === 'PAID') {
+      const existingPay = await col(COLLECTIONS.payments).findOne({
+        tenantId: actor.tenantId,
+        invoiceId: String(existingInv._id),
+        status: 'CAPTURED',
+      });
+      return {
+        order: toDto(order),
+        invoice: toDto(existingInv),
+        payment: existingPay ? toDto(existingPay) : null,
+      };
+    }
+
+    const now = nowIso();
+    if (['PENDING_WAITER', 'DRAFT', 'HOLD'].includes(order.status)) {
+      await col(COLLECTIONS.orders).updateOne(
+        { _id: order._id },
+        { $set: { status: 'IN_KITCHEN', updatedAt: now }, $inc: { version: 1 } }
+      );
+      const kots = await createKotTicketsForLines(order, order.items || [], actor);
+      if (kots.length > 0) {
+        await col(COLLECTIONS.orders).updateOne({ _id: order._id }, { $inc: { kotCount: kots.length } });
+      }
+    }
+
+    const freshOrder = await col(COLLECTIONS.orders).findOne({ _id: order._id });
+    const invoice = await createInvoiceForOrder(freshOrder, actor, {
+      discountPercent: req.body?.discountPercent,
+      discountReason: req.body?.discountReason,
+      complimentary: req.body?.complimentary,
+    });
+
+    const method = String(req.body?.method ?? 'CASH').toUpperCase();
+    const providerReference = req.body?.providerReference ?? req.body?.reference ?? null;
+    const remaining = Math.max(0, Number(invoice.totalMinor ?? 0) - Number(invoice.paidMinor ?? 0));
+    let payment: any = null;
+    if (remaining > 0) {
+      payment = await capturePaymentForInvoice(
+        invoice,
+        method,
+        remaining,
+        providerReference,
+        idemKey,
+        actor,
+        false
+      );
+    }
+
+    const updatedOrder = await col(COLLECTIONS.orders).findOne({ _id: order._id });
+    const updatedInvoice = await col(COLLECTIONS.invoices).findOne({ _id: invoice._id });
+    await recordAudit(
+      actor,
+      actor.tenantId,
+      order.branchId,
+      'TAKEAWAY_CONFIRMED_AND_PAID',
+      'Order',
+      String(order._id),
+      `Take Away ${order.orderNumber} confirmed to kitchen & paid (${method}) -> ${updatedInvoice?.invoiceNumber ?? ''}`
+    );
+
+    return {
+      order: toDto(updatedOrder),
+      invoice: toDto(updatedInvoice),
+      payment: payment ? toDto(payment) : null,
+    };
+  });
+  sendOk(res, result, req);
 }));
 
 billingRouter.get('/refunds', asyncHandler(async (req, res) => {

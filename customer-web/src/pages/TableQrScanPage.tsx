@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, MapPinOff, QrCode, RefreshCw, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Camera, MapPinOff, QrCode, RefreshCw, ShoppingBag, Store, UtensilsCrossed, X } from 'lucide-react';
+import type { PublicRestaurantDto } from '../core/contracts';
 
 interface BarcodeDetectorResult {
   rawValue?: string;
@@ -28,15 +29,26 @@ export function TableQrScanPage({
   resolving,
   expired,
   errorMessage,
+  takeAwayLoading,
+  takeAwayRestaurants,
+  onChooseTakeAway,
+  onSelectTakeAwayRestaurant,
+  onCancelTakeAwaySelection,
   onScanTableId,
   onRetry,
 }: {
   resolving?: boolean;
   expired?: boolean;
   errorMessage?: string | null;
+  takeAwayLoading?: boolean;
+  takeAwayRestaurants?: PublicRestaurantDto[];
+  onChooseTakeAway?: () => void;
+  onSelectTakeAwayRestaurant?: (restaurant: PublicRestaurantDto) => void;
+  onCancelTakeAwaySelection?: () => void;
   onScanTableId?: (tableId: string) => void;
   onRetry?: () => void;
 }) {
+  const [mode, setMode] = useState<'choose' | 'dine-in'>('choose');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerError, setScannerError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -131,31 +143,77 @@ export function TableQrScanPage({
     };
   }, [onScanTableId, scannerOpen, stopCamera]);
 
+  const showBranchPicker = Boolean(takeAwayRestaurants && takeAwayRestaurants.length > 1 && !expired && !resolving);
+  const showDineInQrScreen = Boolean(resolving || expired || errorMessage || scannerOpen || mode === 'dine-in');
+
   return (
     <div className="cust-qr-gate">
       <div className="cust-qr-card">
-        <div className="cust-qr-icon" aria-hidden="true">
-          {errorMessage ? <MapPinOff size={34} strokeWidth={2.2} /> : <QrCode size={36} strokeWidth={2.2} />}
-        </div>
+          <div className="cust-qr-icon" aria-hidden="true">
+            {errorMessage ? (
+              <MapPinOff size={32} strokeWidth={2.2} />
+            ) : showBranchPicker ? (
+              <Store size={32} strokeWidth={2.2} />
+            ) : showDineInQrScreen ? (
+              <QrCode size={32} strokeWidth={2.2} />
+            ) : (
+              <UtensilsCrossed size={32} strokeWidth={2.2} />
+            )}
+          </div>
 
-        <h1>
-          {expired
-            ? 'Session signed out'
-            : errorMessage
-              ? 'Verification required'
-              : 'Scan the table QR'}
-        </h1>
+          <h1>
+            {expired
+              ? 'Session expired'
+              : errorMessage
+                ? 'Verification needed'
+                : showBranchPicker
+                  ? 'Select Branch'
+                  : showDineInQrScreen
+                    ? 'Scan Table QR'
+                    : 'Welcome! Choose how to order'}
+          </h1>
 
-        <p>
-          {expired
-            ? 'Your 2-hour table QR session has ended. Scan the QR code on your table to continue.'
-            : errorMessage
-              ? errorMessage
-              : 'Scan the QR code placed on your table to view the menu and place an order.'}
-        </p>
+          <p>
+            {expired
+              ? 'Your 2-hour table QR session has ended. Scan the QR code on your table to continue.'
+              : errorMessage
+                ? errorMessage
+                : showBranchPicker
+                  ? 'Select a restaurant branch to browse the Take Away menu.'
+                  : showDineInQrScreen
+                    ? 'Point your camera at the QR code on your table to open the menu.'
+                    : 'Pick Dine In if you are seated at a table, or Take Away for counter pickup.'}
+          </p>
 
         {resolving ? (
           <div className="cust-qr-status">Verifying table…</div>
+        ) : showBranchPicker && takeAwayRestaurants ? (
+          <div style={{ marginTop: 18, display: 'grid', gap: 10 }}>
+            {takeAwayRestaurants.map((rest) => (
+              <button
+                key={`${rest.tenantId}:${rest.branchId}`}
+                type="button"
+                className="k-btn k-btn-primary"
+                style={{ width: '100%', padding: '12px 16px', justifyContent: 'space-between' }}
+                onClick={() => onSelectTakeAwayRestaurant?.(rest)}
+              >
+                <span style={{ textAlign: 'left' }}>
+                  <strong>{rest.tenantName}</strong>
+                  {rest.branchName ? <span style={{ display: 'block', fontSize: 12, opacity: 0.88 }}>{rest.branchName}</span> : null}
+                </span>
+                <ShoppingBag size={18} />
+              </button>
+            ))}
+            <button
+              type="button"
+              className="k-btn"
+              style={{ width: '100%', padding: '10px 14px', marginTop: 4 }}
+              onClick={() => onCancelTakeAwaySelection?.()}
+            >
+              <ArrowLeft size={15} />
+              <span>Back</span>
+            </button>
+          </div>
         ) : scannerOpen ? (
           <div className="cust-qr-scanner">
             {!scannerError ? (
@@ -173,7 +231,7 @@ export function TableQrScanPage({
               <span>Close Scanner</span>
             </button>
           </div>
-        ) : (
+        ) : showDineInQrScreen ? (
           <div style={{ marginTop: 18, display: 'grid', gap: 10 }}>
             {onScanTableId && (
               <button
@@ -197,12 +255,64 @@ export function TableQrScanPage({
                 <span>Retry QR</span>
               </button>
             )}
+            {!expired && !errorMessage && (
+              <button
+                type="button"
+                className="k-btn"
+                style={{ width: '100%', padding: '10px 14px' }}
+                onClick={() => setMode('choose')}
+              >
+                <ArrowLeft size={15} />
+                <span>Back</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <div style={{ marginTop: 22, display: 'grid', gap: 12 }}>
+            <button
+              type="button"
+              className="cust-choice-card"
+              onClick={() => {
+                setMode('dine-in');
+                if (onScanTableId) {
+                  setScannerOpen(true);
+                }
+              }}
+            >
+              <span className="cust-choice-icon is-dinein">
+                <QrCode size={22} />
+              </span>
+              <span className="cust-choice-body">
+                <strong>Dine In</strong>
+                <span>Scan table QR &amp; order from your table</span>
+              </span>
+              <ArrowRight size={18} className="cust-choice-arrow" />
+            </button>
+            {onChooseTakeAway && (
+              <button
+                type="button"
+                className="cust-choice-card"
+                disabled={takeAwayLoading}
+                onClick={onChooseTakeAway}
+              >
+                <span className="cust-choice-icon is-takeaway">
+                  <ShoppingBag size={22} />
+                </span>
+                <span className="cust-choice-body">
+                  <strong>{takeAwayLoading ? 'Opening Menu…' : 'Take Away'}</strong>
+                  <span>Browse menu, order &amp; pay at counter</span>
+                </span>
+                <ArrowRight size={18} className="cust-choice-arrow" />
+              </button>
+            )}
           </div>
         )}
 
-        <div className="cust-qr-help">
-          Tip: you can also use your phone&apos;s Camera app or Google Lens to scan the table QR.
-        </div>
+        {showDineInQrScreen && (
+          <div className="cust-qr-help">
+            Tip: you can also use your phone&apos;s Camera app or Google Lens to scan the table QR.
+          </div>
+        )}
       </div>
     </div>
   );

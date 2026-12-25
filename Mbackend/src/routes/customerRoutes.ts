@@ -214,19 +214,25 @@ function assertBranchOrderGeofence(
   branch: any,
   fallbackName: string,
   rawLat: unknown,
-  rawLng: unknown
+  rawLng: unknown,
+  strict = false
 ) {
-  if (!branch?.qrGeofenceEnabled || typeof branch.latitude !== 'number' || typeof branch.longitude !== 'number') {
+  const hasBranchCoords =
+    typeof branch?.latitude === 'number' && typeof branch?.longitude === 'number';
+  if (!strict && (!branch?.qrGeofenceEnabled || !hasBranchCoords)) {
     return;
   }
-  const radiusMeters = Math.max(10, Number(branch.qrRadiusMeters ?? 100));
+  const radiusMeters = Math.max(10, Number(branch?.qrRadiusMeters ?? 50));
   const userLat = rawLat !== undefined && rawLat !== null && rawLat !== '' ? Number(rawLat) : NaN;
   const userLng = rawLng !== undefined && rawLng !== null && rawLng !== '' ? Number(rawLng) : NaN;
   if (!Number.isFinite(userLat) || !Number.isFinite(userLng)) {
     throw ApiException.forbidden(
       'LOCATION_REQUIRED',
-      `Please allow location access to verify you are within ${radiusMeters}m of ${branch.name || fallbackName} before placing your order.`
+      `Please allow location access to verify you are within ${radiusMeters}m of ${branch?.name || fallbackName} before placing your order.`
     );
+  }
+  if (!hasBranchCoords) {
+    return;
   }
   const distanceMeters = haversineDistanceMeters(userLat, userLng, branch.latitude, branch.longitude);
   if (distanceMeters > radiusMeters) {
@@ -265,7 +271,7 @@ customerRouter.get('/public/table-qr/:tableId', asyncHandler(async (req, res) =>
     capacity: table.capacity,
     status: table.status,
     qrGeofenceEnabled: Boolean(branch?.qrGeofenceEnabled),
-    qrRadiusMeters: Number(branch?.qrRadiusMeters ?? 100),
+    qrRadiusMeters: Number(branch?.qrRadiusMeters ?? 50),
     qrSessionTtlMinutes: 120,
   }, req);
 }));
@@ -334,7 +340,9 @@ async function placeCustomerOrder(body: any, customerId: string | null, customer
     throw ApiException.forbidden('RESTAURANT_UNAVAILABLE', 'Restaurant is currently unavailable.');
   }
   const branch = branchId ? await col(COLLECTIONS.branches).findOne({ _id: branchId, tenantId }) : null;
-  assertBranchOrderGeofence(branch, tenant.name, body?.lat, body?.lng);
+  const rawOrderType = String(body?.orderType ?? 'DINE_IN').toUpperCase();
+  const isTakeAway = rawOrderType === 'TAKEAWAY';
+  assertBranchOrderGeofence(branch, tenant.name, body?.lat, body?.lng, isTakeAway);
   const rawItems = Array.isArray(body?.items) ? body.items : [];
   if (rawItems.length === 0) {
     throw ApiException.badRequest('ITEMS_REQUIRED', 'Please add at least one item to your order.');
@@ -344,8 +352,12 @@ async function placeCustomerOrder(body: any, customerId: string | null, customer
     col(COLLECTIONS.orders).countDocuments({ tenantId, branchId })
   );
   const now = nowIso();
-  const orderType = String(body?.orderType ?? 'DINE_IN');
-  const table = body?.tableId ? await col(COLLECTIONS.tables).findOne({ _id: body.tableId, tenantId }) : null;
+  const tableId = isTakeAway ? '' : String(body?.tableId ?? '').trim();
+  const table = !isTakeAway && tableId ? await col(COLLECTIONS.tables).findOne({ _id: tableId, tenantId }) : null;
+  if (!isTakeAway && !table) {
+    throw ApiException.badRequest('TABLE_REQUIRED', 'Please scan your table QR code before placing an order.');
+  }
+  const orderType = isTakeAway ? 'TAKEAWAY' : rawOrderType === 'DINE_IN' || table ? 'DINE_IN' : rawOrderType;
   const chairNumbers: number[] =
     orderType === 'DINE_IN' && Array.isArray(body?.chairNumbers)
       ? Array.from(
@@ -363,31 +375,59 @@ async function placeCustomerOrder(body: any, customerId: string | null, customer
     orderNumber: `ORD-${String(seq).padStart(4, '0')}`,
     orderType,
     tableId: table ? String(table._id) : null,
-    tableNumber: table?.tableNumber ?? body?.tableNumber ?? null,
+    tableNumber: table?.tableNumber ?? null,
     chairNumbers,
     customerId,
     customerName: body?.customerName || customerName || 'Guest',
     customerPhone: body?.customerPhone || '',
     deliveryAddress: body?.deliveryAddress || '',
     status: 'PENDING_WAITER',
+    paymentMethod: String(body?.paymentMethod ?? (isTakeAway ? 'PAY_AT_COUNTER' : 'PAY_AT_COUNTER')),
     items: snapshots,
     totals,
     appliedCoupon: coupon.code,
     createdBy: customerId ?? 'guest',
     createdByName: body?.customerName || customerName || 'Guest',
     revision: 1,
+    kotCount: 0,
     version: 1,
     orderNote: body?.notes ?? body?.orderNote ?? '',
     createdAt: now,
     updatedAt: now,
   };
   await col(COLLECTIONS.orders).insertOne(order);
+  if (table && table.status === 'AVAILABLE') {
+    await col(COLLECTIONS.tables).updateOne(
+      { _id: table._id },
+      { $set: { status: 'OCCUPIED', activeOrderId: order._id, updatedAt: now } }
+    );
+  }
   if (coupon.couponId) {
     await col(COLLECTIONS.promoCoupons).updateOne({ _id: coupon.couponId }, { $inc: { usageCount: 1 } });
   }
   await recordAndBroadcast(tenantId, branchId, 'Order', order._id, 1, 'OrderCreated', 'orders', toDto(order)!);
   return toDto(order);
 }
+
+customerRouter.get('/public/orders/:orderId/status', asyncHandler(async (req, res) => {
+  const order = await col(COLLECTIONS.orders).findOne({ _id: String(req.params.orderId) });
+  if (!order) {
+    throw ApiException.notFound('ORDER_NOT_FOUND', 'Order not found.');
+  }
+  const tickets = await col(COLLECTIONS.kitchenTickets)
+    .find({ tenantId: order.tenantId, orderId: String(order._id), status: { $ne: 'CANCELLED' } })
+    .toArray();
+  let kitchenStatus: string | null = null;
+  if (tickets.length > 0) {
+    const statuses = tickets.map((t) => String(t.status));
+    if (statuses.every((s) => s === 'SERVED')) kitchenStatus = 'SERVED';
+    else if (statuses.every((s) => ['READY', 'SERVED'].includes(s))) kitchenStatus = 'READY';
+    else if (statuses.some((s) => ['IN_PROGRESS', 'READY', 'SERVED'].includes(s))) kitchenStatus = 'IN_KITCHEN';
+    else kitchenStatus = 'PENDING';
+  }
+  const dto = toDto(order) as Record<string, any>;
+  sendOk(res, { ...dto, kitchenStatus }, req);
+}));
 
 customerRouter.post('/customer/orders/guest', asyncHandler(async (req, res) => {
   sendOk(res, await placeCustomerOrder(req.body, null, String(req.body?.customerName ?? 'Guest')), req);

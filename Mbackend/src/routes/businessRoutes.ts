@@ -202,7 +202,7 @@ businessRouter.post('/branches', asyncHandler(async (req, res) => {
     pickupEnabled: req.body?.pickupEnabled !== false,
     latitude: req.body?.latitude !== undefined && req.body?.latitude !== null ? Number(req.body.latitude) : null,
     longitude: req.body?.longitude !== undefined && req.body?.longitude !== null ? Number(req.body.longitude) : null,
-    qrRadiusMeters: Math.min(5000, Math.max(10, Math.round(Number(req.body?.qrRadiusMeters ?? 100)))),
+    qrRadiusMeters: Math.min(5000, Math.max(10, Math.round(Number(req.body?.qrRadiusMeters ?? 50)))),
     qrGeofenceEnabled: Boolean(req.body?.qrGeofenceEnabled),
     kitchenStations,
     createdAt: now,

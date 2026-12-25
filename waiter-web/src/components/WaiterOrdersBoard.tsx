@@ -1,41 +1,61 @@
 import { useMemo, useState } from 'react';
-import { ArrowRightLeft, Utensils } from 'lucide-react';
-import { Modal, StatusBadge } from '../core/ui';
+import { Check, Plus, Utensils } from 'lucide-react';
 import type { KalasApiClient } from '../core/api';
 import { formatMoneyMinor } from '../core/permissions';
 import type { DiningTableDto, OrderDto } from '../core/contracts';
+import { OrderItemsList } from './OrderItemsList';
 
-interface TableOrderGroup {
-  key: string;
-  tableNumber: string;
-  sectionName: string;
-  isTable: boolean;
-  orders: OrderDto[];
-  totalMinor: number;
-  currency: string;
+type OrdersFilter = 'ALL' | 'CONFIRM';
+
+function formatOrderTableHeading(tableNumber?: string | null, orderType?: string): string {
+  const raw = (tableNumber ?? '').trim();
+  if (raw) {
+    return /^table\b/i.test(raw) ? raw : `Table ${raw}`;
+  }
+  if (orderType === 'ONLINE_PICKUP' || orderType === 'TAKEAWAY') return 'Take Away';
+  if (orderType === 'DELIVERY') return 'Delivery Order';
+  return 'Counter Order';
+}
+
+function friendlyOrderStatus(status: string, orderType?: string): { label: string; cls: string; border: string } {
+  switch (status) {
+    case 'PENDING_WAITER':
+      return {
+        label: orderType === 'TAKEAWAY' || orderType === 'ONLINE_PICKUP' ? 'New Take Away' : 'New Dine In',
+        cls: 'k-badge-warning',
+        border: '#d97706',
+      };
+    case 'READY':
+      return { label: 'Ready!', cls: 'k-badge-success', border: '#16a34a' };
+    case 'SERVED':
+      return { label: 'Served', cls: 'k-badge-info', border: '#2563eb' };
+    case 'BILL_REQUESTED':
+    case 'BILLED':
+      return { label: 'Bill Asked', cls: 'k-badge-info', border: '#2563eb' };
+    default:
+      return { label: 'Cooking', cls: 'k-badge-warning', border: '#ea580c' };
+  }
 }
 
 export function WaiterOrdersBoard({
-  title: _title,
-  mode,
   api,
   orders,
   tables,
   onAddItems,
+  onTakeNewOrder,
   onReload,
   pushToast,
 }: {
-  title: string;
-  mode: 'active' | 'kitchen' | 'ready' | 'bill-req';
   api: KalasApiClient;
   orders: OrderDto[];
   tables: DiningTableDto[];
   onAddItems: (order: OrderDto) => void;
+  onTakeNewOrder: () => void;
   onReload: () => Promise<void>;
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
-  const [transferTarget, setTransferTarget] = useState<OrderDto | null>(null);
-  const [transferTableId, setTransferTableId] = useState('');
+  const [filter, setFilter] = useState<OrdersFilter>('CONFIRM');
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
 
   const tableMap = useMemo(() => {
     const map = new Map<string, DiningTableDto>();
@@ -43,256 +63,174 @@ export function WaiterOrdersBoard({
     return map;
   }, [tables]);
 
-  const visibleOrders = useMemo(
+  const activeOrders = useMemo(
     () =>
-      orders.filter((o) => {
-        if (mode === 'ready') return o.status === 'READY';
-        if (mode === 'bill-req') return !['PAID', 'CANCELLED', 'DRAFT'].includes(o.status);
-        return !['PAID', 'CANCELLED'].includes(o.status);
-      }),
-    [mode, orders]
+      orders
+        .filter((o) => !['PAID', 'CANCELLED', 'DRAFT', 'HOLD'].includes(o.status))
+        .sort((a, b) => {
+          // Put New QR Orders and Ready orders right at the top
+          const rank = (s: string) => (s === 'PENDING_WAITER' ? 0 : s === 'READY' ? 1 : 2);
+          const diff = rank(a.status) - rank(b.status);
+          if (diff !== 0) return diff;
+          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+        }),
+    [orders]
   );
 
-  const tableGroups = useMemo<TableOrderGroup[]>(() => {
-    const grouped = new Map<string, TableOrderGroup>();
-    for (const o of visibleOrders) {
-      const tbl = o.tableId ? tableMap.get(o.tableId) : undefined;
-      const tNum = o.tableNumber ?? tbl?.tableNumber ?? '';
-      const key = o.tableId ? `table:${o.tableId}` : `other:${o.orderType}`;
-      const existing = grouped.get(key);
-      const orderTotal = o.totals?.totalMinor ?? 0;
-      if (existing) {
-        existing.orders.push(o);
-        existing.totalMinor += orderTotal;
-      } else {
-        grouped.set(key, {
-          key,
-          tableNumber: tNum,
-          sectionName: tbl?.sectionName ?? (tNum ? 'Dining' : o.orderType.replace(/_/g, ' ')),
-          isTable: Boolean(o.tableId && tNum),
-          orders: [o],
-          totalMinor: orderTotal,
-          currency: o.totals?.currency ?? 'INR',
-        });
-      }
-    }
-
-    return Array.from(grouped.values()).sort((a, b) => {
-      if (a.isTable !== b.isTable) return a.isTable ? -1 : 1;
-      return a.tableNumber.localeCompare(b.tableNumber, undefined, { numeric: true });
-    });
-  }, [tableMap, visibleOrders]);
+  const pendingConfirmCount = activeOrders.filter((o) => o.status === 'PENDING_WAITER').length;
+  const visibleOrders =
+    filter === 'CONFIRM'
+      ? activeOrders.filter((o) => o.status === 'PENDING_WAITER')
+      : activeOrders;
 
   return (
     <>
-      {tableGroups.length === 0 ? (
+      <div className="k-between" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+        <div className="w-menu-diet-row">
+          <button
+            type="button"
+            className={`w-menu-chip ${filter === 'CONFIRM' ? 'is-active' : ''}`}
+            onClick={() => setFilter('CONFIRM')}
+          >
+            Need Confirm ({pendingConfirmCount})
+          </button>
+          <button
+            type="button"
+            className={`w-menu-chip ${filter === 'ALL' ? 'is-active' : ''}`}
+            onClick={() => setFilter('ALL')}
+          >
+            All Orders ({activeOrders.length})
+          </button>
+        </div>
+        <button type="button" className="k-btn k-btn-sm k-btn-primary" onClick={onTakeNewOrder}>
+          <Plus size={14} /> New Order
+        </button>
+      </div>
+
+      {visibleOrders.length === 0 ? (
         <div className="k-card" style={{ textAlign: 'center', padding: 28 }}>
-          <div style={{ fontWeight: 600, marginBottom: 4 }}>No active orders</div>
-          <div className="k-muted">Select a table from My Orders to place a new order.</div>
+          <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 4 }}>
+            {filter === 'CONFIRM' ? 'No QR orders waiting to confirm' : 'No active orders right now'}
+          </div>
+          <div className="k-muted" style={{ marginBottom: 14 }}>
+            Tap &ldquo;New Order&rdquo; to take a table order.
+          </div>
+          <button type="button" className="k-btn k-btn-primary" onClick={onTakeNewOrder}>
+            <Plus size={15} /> Take Manual Order
+          </button>
         </div>
       ) : (
         <div className="k-grid k-grid-2">
-          {tableGroups.map((group) => (
-            <div key={group.key} className="k-card" style={{ padding: 12 }}>
-              <div className="k-between" style={{ marginBottom: 10 }}>
-                <div className="k-row" style={{ gap: 8 }}>
-                  <span
-                    style={{
-                      width: 32,
-                      height: 32,
-                      borderRadius: 8,
-                      background: 'var(--primary-soft)',
-                      color: 'var(--primary)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Utensils size={15} />
-                  </span>
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 15 }}>
-                      {group.isTable ? `Table ${group.tableNumber}` : group.sectionName}
-                    </div>
-                    <div className="k-muted" style={{ fontSize: 11.5 }}>
-                      {group.isTable ? `${group.sectionName} · ` : ''}
-                      {group.orders.length} order{group.orders.length === 1 ? '' : 's'}
-                    </div>
-                  </div>
-                </div>
-                <div style={{ textAlign: 'right' }}>
-                  <div className="k-muted" style={{ fontSize: 11 }}>Table Total</div>
-                  <strong style={{ fontSize: 15 }}>
-                    {formatMoneyMinor(group.totalMinor, group.currency)}
-                  </strong>
-                </div>
-              </div>
+          {visibleOrders.map((o) => {
+            const tbl = o.tableId ? tableMap.get(o.tableId) : undefined;
+            const tableNum = o.tableNumber ?? tbl?.tableNumber ?? '';
+            const titleLabel = formatOrderTableHeading(tableNum, o.orderType);
+            const badge = friendlyOrderStatus(o.status, o.orderType);
+            const isBusy = busyOrderId === o.id;
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {group.orders.map((o, idx) => {
-                  const seatInfo =
-                    o.chairNumbers && o.chairNumbers.length > 0
-                      ? `Chairs ${o.chairNumbers.map((c) => `C${c}`).join(', ')}`
-                      : 'Full Table';
-
-                  return (
-                    <div
-                      key={o.id}
+            return (
+              <div
+                key={o.id}
+                className="k-card"
+                style={{ padding: 14, borderLeft: `4px solid ${badge.border}` }}
+              >
+                <div className="k-between" style={{ marginBottom: 8 }}>
+                  <div className="k-row" style={{ gap: 8 }}>
+                    <span
                       style={{
-                        borderTop: '1px solid var(--border)',
-                        paddingTop: idx === 0 ? 10 : 12,
+                        width: 32,
+                        height: 32,
+                        borderRadius: 8,
+                        background: 'var(--primary-soft)',
+                        color: 'var(--primary)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
                       }}
                     >
-                      <div className="k-between" style={{ marginBottom: 6 }}>
-                        <div style={{ fontSize: 13 }}>
-                          <strong className="k-mono">{o.orderNumber}</strong>
-                          <span className="k-muted"> · {seatInfo}</span>
-                        </div>
-                        <StatusBadge status={o.status} />
-                      </div>
-
-                      <div style={{ marginBottom: 8 }}>
-                        {o.items.map((it) => (
-                          <div key={it.lineId} className="k-between" style={{ padding: '2.5px 0', fontSize: 12.5 }}>
-                            <span>
-                              {it.quantity}× {it.nameSnapshot} {it.variantName ? `(${it.variantName})` : ''}
-                            </span>
-                            <StatusBadge status={it.kitchenStatus} />
-                          </div>
-                        ))}
-                      </div>
-
-                      {group.orders.length > 1 && (
-                        <div className="k-between" style={{ marginBottom: 8, fontSize: 13 }}>
-                          <span className="k-muted">Order Total</span>
-                          <strong>{formatMoneyMinor(o.totals.totalMinor, o.totals.currency)}</strong>
-                        </div>
-                      )}
-
-                      <div className="w-order-actions">
-                        {o.status === 'DRAFT' && (
-                          <button
-                            type="button"
-                            className="k-btn k-btn-sm k-btn-primary"
-                            onClick={async () => {
-                              await api.post(`/api/v1/orders/${o.id}/confirm`);
-                              pushToast('Draft sent to kitchen', 'success');
-                              await onReload();
-                            }}
-                          >
-                            Send Draft
-                          </button>
-                        )}
-                        {o.status === 'PENDING_WAITER' && (
-                          <button
-                            type="button"
-                            className="k-btn k-btn-sm k-btn-primary"
-                            onClick={async () => {
-                              await api.post(`/api/v1/orders/${o.id}/accept-to-kitchen`);
-                              pushToast(`Order ${o.orderNumber} confirmed — sent to kitchen`, 'success');
-                              await onReload();
-                            }}
-                          >
-                            Confirm → Kitchen
-                          </button>
-                        )}
-                        {!['BILLED', 'PAID', 'CANCELLED', 'PENDING_WAITER'].includes(o.status) && (
-                          <button type="button" className="k-btn k-btn-sm" onClick={() => onAddItems(o)}>
-                            + Items
-                          </button>
-                        )}
-                        {o.status === 'READY' && (
-                          <button
-                            type="button"
-                            className="k-btn k-btn-sm k-btn-success"
-                            onClick={async () => {
-                              await api.patch(`/api/v1/orders/${o.id}/status`, {
-                                status: 'SERVED',
-                                reason: 'Served by waiter',
-                              });
-                              await onReload();
-                            }}
-                          >
-                            Served
-                          </button>
-                        )}
-                        {o.orderType === 'DINE_IN' && !['PAID', 'CANCELLED'].includes(o.status) && (
-                          <button
-                            type="button"
-                            className="k-btn k-btn-sm"
-                            onClick={() => {
-                              setTransferTarget(o);
-                              setTransferTableId('');
-                            }}
-                          >
-                            <ArrowRightLeft size={12} /> Transfer
-                          </button>
-                        )}
-                        {!['PAID', 'CANCELLED'].includes(o.status) && (
-                          <button
-                            type="button"
-                            className="k-btn k-btn-sm w-btn-danger-outline"
-                            onClick={async () => {
-                              await api.post(`/api/v1/orders/${o.id}/cancel-requests`, {
-                                reason: 'Guest changed mind',
-                              });
-                              pushToast('Cancel request sent to Manager', 'info');
-                            }}
-                          >
-                            Cancel
-                          </button>
-                        )}
+                      <Utensils size={15} />
+                    </span>
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 16 }}>{titleLabel}</div>
+                      <div className="k-muted" style={{ fontSize: 12 }}>
+                        {o.orderNumber} · {new Date(o.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </div>
                     </div>
-                  );
-                })}
+                  </div>
+                  <span className={`k-badge ${badge.cls}`}>{badge.label}</span>
+                </div>
+
+                <OrderItemsList items={o.items} readyLabel="Ready" withBottomBorder />
+
+                <div className="k-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ fontSize: 15, fontWeight: 700 }}>
+                    {formatMoneyMinor(o.totals.totalMinor, o.totals.currency)}
+                  </div>
+                  <div className="k-row" style={{ gap: 8 }}>
+                    {o.status === 'PENDING_WAITER' && (
+                      <button
+                        type="button"
+                        className="k-btn k-btn-sm k-btn-primary"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setBusyOrderId(o.id);
+                          try {
+                            await api.post(`/api/v1/orders/${o.id}/accept-to-kitchen`);
+                            pushToast(`${titleLabel} sent to kitchen!`, 'success');
+                            await onReload();
+                          } catch (err) {
+                            pushToast(err instanceof Error ? err.message : 'Unable to send order', 'error');
+                          } finally {
+                            setBusyOrderId(null);
+                          }
+                        }}
+                      >
+                        <Check size={14} />
+                        {isBusy ? 'Sending...' : 'Confirm → Kitchen'}
+                      </button>
+                    )}
+                    {o.status === 'READY' && (
+                      <button
+                        type="button"
+                        className="k-btn k-btn-sm k-btn-success"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setBusyOrderId(o.id);
+                          try {
+                            await api.patch(`/api/v1/orders/${o.id}/status`, {
+                              status: 'SERVED',
+                              reason: 'Served by waiter',
+                            });
+                            pushToast(`${titleLabel} marked served`, 'success');
+                            await onReload();
+                          } catch (err) {
+                            pushToast(err instanceof Error ? err.message : 'Unable to update status', 'error');
+                          } finally {
+                            setBusyOrderId(null);
+                          }
+                        }}
+                      >
+                        <Check size={14} />
+                        {isBusy ? 'Saving...' : 'Mark Served'}
+                      </button>
+                    )}
+                    {!['BILLED', 'BILL_REQUESTED', 'PENDING_WAITER'].includes(o.status) && (
+                      <button
+                        type="button"
+                        className="k-btn k-btn-sm"
+                        onClick={() => onAddItems(o)}
+                      >
+                        <Plus size={14} /> Add Food
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
-
-      <Modal
-        open={Boolean(transferTarget)}
-        title={`Transfer ${transferTarget?.orderNumber ?? ''}`}
-        onClose={() => setTransferTarget(null)}
-      >
-        <div className="k-field">
-          <label className="k-label">Target Available Table</label>
-          <select
-            className="k-select"
-            value={transferTableId}
-            onChange={(e) => setTransferTableId(e.target.value)}
-          >
-            <option value="">Select table...</option>
-            {tables
-              .filter((t) => t.status === 'AVAILABLE')
-              .map((t) => (
-                <option key={t.id} value={t.id}>
-                  Table {t.tableNumber} ({t.sectionName})
-                </option>
-              ))}
-          </select>
-        </div>
-        <button
-          type="button"
-          className="k-btn k-btn-primary"
-          disabled={!transferTableId || !transferTarget}
-          onClick={async () => {
-            if (!transferTarget) return;
-            await api.post(`/api/v1/orders/${transferTarget.id}/transfer-table`, {
-              targetTableId: transferTableId,
-              reason: 'Guest moved table',
-            });
-            pushToast('Table transferred & audited', 'success');
-            setTransferTarget(null);
-            await onReload();
-          }}
-        >
-          Confirm Table Transfer
-        </button>
-      </Modal>
     </>
   );
 }
