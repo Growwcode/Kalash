@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 export type CustomerTheme = 'light' | 'dark';
 
-const THEME_STORAGE_KEY = 'kalas:customer:theme';
+const THEME_STORAGE_KEY = 'kalas:customer:theme:v2';
 
 function readInitialTheme(): CustomerTheme {
   if (typeof window === 'undefined') return 'light';

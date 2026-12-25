@@ -135,6 +135,8 @@ kitchenRouter.post(
     const updated = await col(COLLECTIONS.kitchenTickets).findOne({ _id: ticket._id });
     await recordAndBroadcast(actor.tenantId, ticket.branchId, 'KITCHEN_TICKET', String(ticket._id), 1, 'KitchenTicketStarted', 'kitchen', {
       ticketNumber: ticket.ticketNumber,
+      orderId: ticket.orderId ?? null,
+      tableId: ticket.tableId ?? null,
       status: 'IN_PROGRESS',
     });
     sendOk(res, toDto(updated), req);
@@ -176,7 +178,8 @@ kitchenRouter.post(
     const updated = await col(COLLECTIONS.kitchenTickets).findOne({ _id: ticket._id });
     await recordAndBroadcast(actor.tenantId, ticket.branchId, 'KITCHEN_TICKET', String(ticket._id), 1, 'KitchenItemReady', 'orders', {
       ticketNumber: ticket.ticketNumber,
-      orderId: ticket.orderId,
+      orderId: ticket.orderId ?? null,
+      tableId: ticket.tableId ?? null,
       lineId: req.params.lineId,
       allReady,
     });
@@ -212,7 +215,8 @@ kitchenRouter.post(
     await recordAndBroadcast(actor.tenantId, ticket.branchId, 'KITCHEN_TICKET', String(ticket._id), 1, 'KitchenTicketCompleted', 'orders', {
       ticketNumber: ticket.ticketNumber,
       orderNumber: ticket.orderNumber,
-      orderId: ticket.orderId,
+      orderId: ticket.orderId ?? null,
+      tableId: ticket.tableId ?? null,
     });
     sendOk(res, toDto(updated), req);
   })
@@ -244,6 +248,8 @@ kitchenRouter.post(
     const updated = await col(COLLECTIONS.kitchenTickets).findOne({ _id: ticket._id });
     await recordAndBroadcast(actor.tenantId, ticket.branchId, 'KITCHEN_TICKET', String(ticket._id), 1, 'KitchenTicketRecalled', 'kitchen', {
       ticketNumber: ticket.ticketNumber,
+      orderId: ticket.orderId ?? null,
+      tableId: ticket.tableId ?? null,
       status: 'IN_PROGRESS',
     });
     sendOk(res, toDto(updated), req);

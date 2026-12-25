@@ -630,6 +630,138 @@ button, input, select, textarea { font-family: inherit; }
   cursor: pointer;
 }
 
+/* My Orders on Home Page */
+.cust-lux-orders {
+  margin: 16px 16px 0;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--lux-surface);
+  border: 1px solid var(--lux-border);
+  box-shadow: var(--shadow-sm);
+}
+
+.cust-lux-orders-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.cust-lux-orders-head h3 {
+  margin: 0;
+  font-family: "Playfair Display", Georgia, serif;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--lux-ink);
+}
+
+.cust-lux-orders-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--lux-muted);
+}
+
+.cust-lux-orders-link {
+  border: none;
+  background: transparent;
+  color: var(--lux-gold-text);
+  font-size: 12.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  padding: 0;
+  white-space: nowrap;
+}
+
+.cust-lux-orders-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cust-lux-order-card {
+  border-radius: 12px;
+  background: var(--lux-surface-sunk);
+  border: 1px solid var(--lux-border);
+  padding: 11px 12px;
+}
+
+.cust-lux-order-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.cust-lux-order-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--lux-ink);
+}
+
+.cust-lux-order-round {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--lux-muted);
+}
+
+.cust-lux-order-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cust-lux-order-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--lux-ink);
+  padding: 5px 0;
+  border-top: 1px dashed var(--lux-border);
+}
+
+.cust-lux-order-item-name {
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.cust-lux-order-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--lux-border);
+  font-size: 13px;
+  color: var(--lux-muted);
+}
+
+.cust-lux-order-foot strong {
+  color: var(--lux-gold-text);
+  font-size: 14px;
+}
+
+.cust-lux-orders-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--lux-surface-sunk);
+  border: 1px dashed var(--lux-border);
+  font-size: 12.5px;
+  color: var(--lux-muted);
+}
+
 /* Editorial Feature Banners */
 .cust-lux-cards {
   margin: 14px 16px 0;
@@ -1063,6 +1195,144 @@ button, input, select, textarea { font-family: inherit; }
   color: var(--lux-ink);
 }
 
+.cust-menu-filter-bar {
+  position: sticky;
+  top: 62px;
+  z-index: 11;
+  background: var(--lux-bg);
+  border-bottom: 1px solid var(--lux-border);
+  padding: 8px 14px;
+}
+
+.cust-menu-filter-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cust-menu-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--lux-border-strong);
+  background: var(--lux-surface);
+  color: var(--lux-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cust-menu-filter-btn.has-active,
+.cust-menu-filter-btn.is-open {
+  border-color: var(--lux-btn-gold-border);
+  background: var(--primary-soft);
+  color: var(--lux-gold-text);
+}
+
+.cust-menu-filter-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--lux-btn-gold-bg);
+  color: var(--lux-gold-ink);
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cust-menu-filter-chevron {
+  transition: transform 0.18s ease;
+}
+
+.cust-menu-filter-btn.is-open .cust-menu-filter-chevron {
+  transform: rotate(180deg);
+}
+
+.cust-menu-filter-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 11px;
+  border-radius: 999px;
+  background: var(--lux-surface);
+  border: 1px solid var(--lux-border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--lux-ink);
+}
+
+.cust-menu-filter-clear {
+  border: none;
+  background: var(--surface-muted);
+  color: var(--lux-muted);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.cust-menu-filter-panel {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--lux-surface);
+  border: 1px solid var(--lux-border-strong);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 55vh;
+  overflow-y: auto;
+}
+
+.cust-menu-filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.cust-menu-filter-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cust-menu-filter-group-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--lux-muted);
+}
+
+.cust-menu-filter-done {
+  border: none;
+  background: transparent;
+  color: var(--lux-gold-text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+}
+
+.cust-menu-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
 .cust-menu-tabs {
   display: flex;
   gap: 8px;
@@ -1082,9 +1352,9 @@ button, input, select, textarea { font-family: inherit; }
   box-shadow: var(--lux-btn-neutral-shadow);
   color: var(--lux-muted);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 600;
-  padding: 8px 16px;
+  padding: 6px 13px;
   border-radius: 999px;
   cursor: pointer;
   white-space: nowrap;
@@ -1144,7 +1414,7 @@ button, input, select, textarea { font-family: inherit; }
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 14px 10px;
+  margin: 10px 14px 4px;
   padding: 9px 13px;
   border-radius: 12px;
   background: var(--primary-soft);

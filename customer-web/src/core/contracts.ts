@@ -698,3 +698,29 @@ export interface OfflineQueuedCommand<TPayload = unknown> {
   lastError?: string;
 }
 
+export interface WaiterCallDto {
+  id: string;
+  tenantId: string;
+  branchId: string;
+  tableId: string;
+  tableNumber?: string;
+  chairNumbers?: number[];
+  seatLabel?: string;
+  customerName?: string;
+  reason: 'ASSISTANCE' | 'BILL_REQUEST' | string;
+  orderId?: string | null;
+  orderNumber?: string | null;
+  totalMinor?: number | null;
+  note?: string;
+  status: 'OPEN' | 'ACKNOWLEDGED' | 'COMPLETED' | 'CLOSED' | string;
+  acknowledgedByName?: string | null;
+  createdAt: string;
+}
+
+export interface PublicTableSessionDto {
+  activeOrders: OrderDto[];
+  activeWaiterCall: WaiterCallDto | null;
+  activeBillRequest: WaiterCallDto | null;
+  billGenerated: boolean;
+}
+

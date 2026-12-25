@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiClientError } from './core/api';
-import { PanelLoader, useAuth, usePanelRoute, useToast } from './core/ui';
+import { PanelLoader, useAuth, usePanelRoute, useRealtimeCustomer, useToast } from './core/ui';
 import { createIdempotencyKey } from './core/permissions';
 import { useCustomerTheme } from './core/theme';
 import { getChannelBasePriceMinor, VariationAddonModal, type CustomerSelectedLine } from './VariationAddonModal';
@@ -15,6 +15,8 @@ import type {
   OrderType,
   PublicRestaurantDto,
   PublicTableAvailabilityDto,
+  PublicTableSessionDto,
+  WaiterCallDto,
 } from './core/contracts';
 import { HomePage } from './pages/HomePage';
 import { TableQrScanPage } from './pages/TableQrScanPage';
@@ -26,7 +28,58 @@ import { OrderTrackingPage } from './pages/OrderTrackingPage';
 
 const ROUTES = ['home', 'tables', 'menu', 'cart', 'checkout', 'tracking'] as const;
 const QR_TABLE_STORAGE_KEY = 'kalas:customer:qrSession';
+const DINING_SESSION_STORAGE_KEY = 'kalas:customer:diningSession';
 const DEFAULT_QR_SESSION_TTL_MS = 120 * 60 * 1000;
+
+interface StoredDiningSession {
+  mode: 'DINE_IN' | 'TAKEAWAY';
+  tableId?: string;
+  restaurant?: PublicRestaurantDto | null;
+  cart: CartEntry[];
+  trackedOrderIds: string[];
+  waiterCalledAt?: number | null;
+  billRequestedAt?: number | null;
+  dietFilter?: DietFilter;
+}
+
+function readStoredDiningSession(): StoredDiningSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(DINING_SESSION_STORAGE_KEY) ?? sessionStorage.getItem(DINING_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredDiningSession>;
+    if (!parsed || (parsed.mode !== 'DINE_IN' && parsed.mode !== 'TAKEAWAY')) return null;
+    return {
+      mode: parsed.mode,
+      tableId: typeof parsed.tableId === 'string' ? parsed.tableId : undefined,
+      restaurant: parsed.restaurant ?? null,
+      cart: Array.isArray(parsed.cart) ? parsed.cart : [],
+      trackedOrderIds: Array.isArray(parsed.trackedOrderIds) ? parsed.trackedOrderIds : [],
+      waiterCalledAt: typeof parsed.waiterCalledAt === 'number' ? parsed.waiterCalledAt : null,
+      billRequestedAt: typeof parsed.billRequestedAt === 'number' ? parsed.billRequestedAt : null,
+      dietFilter: parsed.dietFilter,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredDiningSession(data: StoredDiningSession): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const serialized = JSON.stringify(data);
+    localStorage.setItem(DINING_SESSION_STORAGE_KEY, serialized);
+    sessionStorage.setItem(DINING_SESSION_STORAGE_KEY, serialized);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function clearStoredDiningSession(): void {
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem(DINING_SESSION_STORAGE_KEY);
+  sessionStorage.removeItem(DINING_SESSION_STORAGE_KEY);
+}
 
 type CustomerRoute = (typeof ROUTES)[number];
 
@@ -62,7 +115,7 @@ function readQrTableIdFromLocation(): string {
 
 function readStoredQrSession(): { session: StoredQrSession | null; wasExpired: boolean } {
   if (typeof window === 'undefined') return { session: null, wasExpired: false };
-  const raw = sessionStorage.getItem(QR_TABLE_STORAGE_KEY);
+  const raw = localStorage.getItem(QR_TABLE_STORAGE_KEY) ?? sessionStorage.getItem(QR_TABLE_STORAGE_KEY);
   if (!raw) return { session: null, wasExpired: false };
   try {
     const parsed = JSON.parse(raw) as Partial<StoredQrSession>;
@@ -70,12 +123,14 @@ function readStoredQrSession(): { session: StoredQrSession | null; wasExpired: b
       if (Date.now() < parsed.expiresAt) {
         return { session: { tableId: parsed.tableId, expiresAt: parsed.expiresAt }, wasExpired: false };
       }
+      localStorage.removeItem(QR_TABLE_STORAGE_KEY);
       sessionStorage.removeItem(QR_TABLE_STORAGE_KEY);
       return { session: null, wasExpired: true };
     }
   } catch {
     // ignore malformed storage
   }
+  localStorage.removeItem(QR_TABLE_STORAGE_KEY);
   sessionStorage.removeItem(QR_TABLE_STORAGE_KEY);
   return { session: null, wasExpired: false };
 }
@@ -94,7 +149,7 @@ function getCurrentCoordinates(): Promise<{ lat: number; lng: number } | null> {
 }
 
 export default function App() {
-  const { api, user, loading, logout } = useAuth();
+  const { api, user, loading, accessToken, logout } = useAuth();
   const { pushToast } = useToast();
   const { theme, toggleTheme } = useCustomerTheme();
   const [section, setSection] = usePanelRoute(ROUTES, 'home');
@@ -116,9 +171,7 @@ export default function App() {
   const [qrSectionName, setQrSectionName] = useState('');
   const [qrCapacity, setQrCapacity] = useState<number | undefined>(undefined);
   const [qrBound, setQrBound] = useState(false);
-  const [qrGeofenceEnabled, setQrGeofenceEnabled] = useState(false);
   const [qrExpiresAt, setQrExpiresAt] = useState<number | null>(null);
-  const [qrMinutesLeft, setQrMinutesLeft] = useState<number | null>(null);
   const [qrExpired, setQrExpired] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
   const [pendingQrTableId, setPendingQrTableId] = useState<string>('');
@@ -131,23 +184,35 @@ export default function App() {
   const [redeemPoints, setRedeemPoints] = useState(0);
   const [quote, setQuote] = useState<CartQuoteResponse | null>(null);
 
-  const [trackedOrder, setTrackedOrder] = useState<OrderDto | null>(null);
+  const [sessionOrders, setSessionOrders] = useState<OrderDto[]>([]);
+  const [activeWaiterCall, setActiveWaiterCall] = useState<WaiterCallDto | null>(null);
+  const [activeBillRequest, setActiveBillRequest] = useState<WaiterCallDto | null>(null);
+  const [waiterCalledAt, setWaiterCalledAt] = useState<number | null>(null);
+  const [billRequestedAt, setBillRequestedAt] = useState<number | null>(null);
   const [trackedKitchenStatus, setTrackedKitchenStatus] = useState<string | null>(null);
   const [modalItem, setModalItem] = useState<MenuItemDto | null>(null);
   const [takeAwayMode, setTakeAwayMode] = useState(false);
   const [takeAwayLoading, setTakeAwayLoading] = useState(false);
   const [takeAwayBranches, setTakeAwayBranches] = useState<PublicRestaurantDto[]>([]);
   const [loyalty, setLoyalty] = useState<CustomerProfileDto | null>(null);
+  const [sessionHydrated, setSessionHydrated] = useState(false);
+
+  const trackedOrder = sessionOrders[sessionOrders.length - 1] ?? null;
 
   const clearQrSessionState = useCallback(async (markExpired: boolean) => {
+    localStorage.removeItem(QR_TABLE_STORAGE_KEY);
     sessionStorage.removeItem(QR_TABLE_STORAGE_KEY);
+    clearStoredDiningSession();
     setQrBound(false);
     setTakeAwayMode(false);
     setTakeAwayBranches([]);
+    setSessionOrders([]);
+    setActiveWaiterCall(null);
+    setActiveBillRequest(null);
+    setWaiterCalledAt(null);
+    setBillRequestedAt(null);
     setTrackedKitchenStatus(null);
-    setQrGeofenceEnabled(false);
     setQrExpiresAt(null);
-    setQrMinutesLeft(null);
     setSelectedRestaurant(null);
     setSections([]);
     setPublicTables([]);
@@ -163,7 +228,6 @@ export default function App() {
     setRedeemPoints(0);
     setCart([]);
     setQuote(null);
-    setTrackedOrder(null);
     setLoyalty(null);
     setPendingQrTableId('');
     setQrError(null);
@@ -181,7 +245,73 @@ export default function App() {
     await logout();
   }, [logout, setSection]);
 
-  const bindTableFromQr = useCallback(async (tableId: string, existingExpiresAt?: number | null) => {
+  const syncTableSession = useCallback(async (tId: string, explicitOrderIds?: string[]) => {
+    if (!tId) return;
+    try {
+      const stored = readStoredDiningSession();
+      const ids = Array.from(
+        new Set([
+          ...(explicitOrderIds ?? []),
+          ...(stored?.tableId === tId ? stored.trackedOrderIds : []),
+        ])
+      ).filter(Boolean);
+      const qs = ids.length > 0 ? `?orderIds=${encodeURIComponent(ids.join(','))}` : '';
+      const sessionData = await api.get<PublicTableSessionDto>(
+        `/api/v1/public/table-qr/${encodeURIComponent(tId)}/session${qs}`
+      );
+      const serverWaiterAt = sessionData.activeWaiterCall?.createdAt
+        ? Date.parse(sessionData.activeWaiterCall.createdAt)
+        : NaN;
+      const serverBillAt = sessionData.activeBillRequest?.createdAt
+        ? Date.parse(sessionData.activeBillRequest.createdAt)
+        : NaN;
+      if (sessionData.activeOrders && sessionData.activeOrders.length > 0) {
+        setSessionOrders(sessionData.activeOrders);
+        setActiveWaiterCall(sessionData.activeWaiterCall ?? null);
+        setActiveBillRequest(sessionData.activeBillRequest ?? null);
+        if (!Number.isNaN(serverWaiterAt)) {
+          setWaiterCalledAt((prev) => prev ?? serverWaiterAt);
+        }
+        if (
+          sessionData.activeBillRequest ||
+          sessionData.activeOrders.some((o) => o.status === 'BILL_REQUESTED')
+        ) {
+          setBillRequestedAt((prev) => prev ?? (!Number.isNaN(serverBillAt) ? serverBillAt : Date.now()));
+        }
+      } else if (sessionData.billGenerated) {
+        setSessionOrders((prev) => {
+          if (prev.length > 0) {
+            pushToast('Your bill has been generated by the cashier.', 'info');
+          }
+          return [];
+        });
+        setActiveWaiterCall(null);
+        setActiveBillRequest(null);
+        setWaiterCalledAt(null);
+        setBillRequestedAt(null);
+        setCart([]);
+        setQuote(null);
+      } else {
+        setSessionOrders([]);
+        setActiveWaiterCall(sessionData.activeWaiterCall ?? null);
+        setActiveBillRequest(sessionData.activeBillRequest ?? null);
+        if (!Number.isNaN(serverWaiterAt)) {
+          setWaiterCalledAt((prev) => prev ?? serverWaiterAt);
+        }
+        if (!Number.isNaN(serverBillAt)) {
+          setBillRequestedAt((prev) => prev ?? serverBillAt);
+        }
+      }
+    } catch {
+      // keep existing local state on transient offline poll
+    }
+  }, [api, pushToast]);
+
+  const bindTableFromQr = useCallback(async (
+    tableId: string,
+    existingExpiresAt?: number | null,
+    preserveRoute = false
+  ) => {
     if (!tableId) return;
     setQrResolving(true);
     setQrError(null);
@@ -208,45 +338,66 @@ export default function App() {
         ? existingExpiresAt
         : Date.now() + ttlMs;
 
+      const storedDining = readStoredDiningSession();
+      const sameTableDining =
+        storedDining && storedDining.mode === 'DINE_IN' && storedDining.tableId === resolved.tableId
+          ? storedDining
+          : null;
+
+      if (sameTableDining) {
+        setCart(sameTableDining.cart);
+        if (sameTableDining.dietFilter) setDietFilter(sameTableDining.dietFilter);
+        setWaiterCalledAt(sameTableDining.waiterCalledAt ?? null);
+        setBillRequestedAt(sameTableDining.billRequestedAt ?? null);
+      } else {
+        setCart([]);
+        setWaiterCalledAt(null);
+        setBillRequestedAt(null);
+      }
+
       setSelectedRestaurant(restaurant);
       setSelectedTableId(resolved.tableId);
       setSelectedChairNumbers([]);
       setQrTableNumber(resolved.tableNumber);
       setQrSectionName(resolved.sectionName || '');
       setQrCapacity(resolved.capacity);
-      setQrGeofenceEnabled(Boolean(resolved.qrGeofenceEnabled));
       setTakeAwayMode(false);
       setTakeAwayBranches([]);
       setOrderType('DINE_IN');
       setQrBound(true);
       setQrExpiresAt(nextExpiresAt);
-      setQrMinutesLeft(Math.max(1, Math.ceil((nextExpiresAt - Date.now()) / 60000)));
       setPendingQrTableId('');
-      sessionStorage.setItem(
-        QR_TABLE_STORAGE_KEY,
-        JSON.stringify({ tableId: resolved.tableId, expiresAt: nextExpiresAt } satisfies StoredQrSession)
-      );
+      const qrPayload = JSON.stringify({ tableId: resolved.tableId, expiresAt: nextExpiresAt } satisfies StoredQrSession);
+      localStorage.setItem(QR_TABLE_STORAGE_KEY, qrPayload);
+      sessionStorage.setItem(QR_TABLE_STORAGE_KEY, qrPayload);
+
+      await syncTableSession(resolved.tableId, sameTableDining?.trackedOrderIds);
+
       const currentSlug = typeof window !== 'undefined'
         ? window.location.pathname.replace(/^\/+|\/+$/g, '').split('/')[0]
         : '';
-      const targetRoute: CustomerRoute = currentSlug === 'menu' ? 'menu' : 'home';
+      const validSlug = ROUTES.includes(currentSlug as CustomerRoute) ? (currentSlug as CustomerRoute) : null;
+      const targetRoute: CustomerRoute = preserveRoute && validSlug ? validSlug : currentSlug === 'menu' ? 'menu' : 'home';
       setSection(targetRoute);
-      pushToast(
-        `Welcome to ${resolved.tenantName} (${resolved.branchName}) — Table ${resolved.tableNumber}${resolved.sectionName ? `, ${resolved.sectionName}` : ''}.`,
-        'success'
-      );
+      if (!preserveRoute) {
+        pushToast(
+          `Welcome to ${resolved.tenantName} (${resolved.branchName}) — Table ${resolved.tableNumber}${resolved.sectionName ? `, ${resolved.sectionName}` : ''}.`,
+          'success'
+        );
+      }
       if (typeof window !== 'undefined') {
         window.history.replaceState(null, '', `/${targetRoute}`);
       }
+      setSessionHydrated(true);
     } catch (err) {
       setQrBound(false);
       setQrExpiresAt(null);
-      setQrMinutesLeft(null);
       setSelectedRestaurant(null);
       setSelectedTableId('');
       setQrTableNumber('');
       setQrSectionName('');
       setQrCapacity(undefined);
+      localStorage.removeItem(QR_TABLE_STORAGE_KEY);
       sessionStorage.removeItem(QR_TABLE_STORAGE_KEY);
       if (typeof window !== 'undefined') {
         const url = new URL(window.location.href);
@@ -259,53 +410,77 @@ export default function App() {
       const msg = err instanceof Error ? err.message : 'Invalid table QR code';
       setQrError(msg);
       pushToast(msg, 'error');
+      setSessionHydrated(true);
       throw err;
     } finally {
       setQrResolving(false);
     }
-  }, [api, pushToast, setSection]);
+  }, [api, pushToast, setSection, syncTableSession]);
 
   useEffect(() => {
     const fromUrl = readQrTableIdFromLocation();
     if (fromUrl) {
-      void bindTableFromQr(fromUrl, null).catch(() => undefined);
+      void bindTableFromQr(fromUrl, null, false).catch(() => undefined);
       return;
     }
     const { session, wasExpired } = readStoredQrSession();
     if (session && !qrBound) {
-      void bindTableFromQr(session.tableId, session.expiresAt).catch(() => undefined);
-    } else if (wasExpired) {
-      setQrResolving(false);
-      void clearQrSessionState(true);
-    } else {
-      setQrResolving(false);
+      void bindTableFromQr(session.tableId, session.expiresAt, true).catch(() => undefined);
+      return;
     }
+    if (wasExpired) {
+      setQrResolving(false);
+      setSessionHydrated(true);
+      void clearQrSessionState(true);
+      return;
+    }
+
+    const storedDining = readStoredDiningSession();
+    if (storedDining?.mode === 'TAKEAWAY' && storedDining.restaurant) {
+      setSelectedRestaurant(storedDining.restaurant);
+      setOrderType('TAKEAWAY');
+      setTakeAwayMode(true);
+      setCart(storedDining.cart);
+      if (storedDining.dietFilter) setDietFilter(storedDining.dietFilter);
+      if (storedDining.trackedOrderIds.length > 0) {
+        void Promise.all(
+          storedDining.trackedOrderIds.map((id) =>
+            api
+              .get<OrderDto & { kitchenStatus?: string | null }>(`/api/v1/public/orders/${encodeURIComponent(id)}/status`)
+              .catch(() => null)
+          )
+        ).then((results) => {
+          const alive = results.filter(
+            (o): o is OrderDto & { kitchenStatus?: string | null } =>
+              o !== null && !['CANCELLED', 'SERVED'].includes(o.status)
+          );
+          if (alive.length > 0) {
+            setSessionOrders(alive);
+            setTrackedKitchenStatus(alive[alive.length - 1]?.kitchenStatus ?? null);
+          }
+        });
+      }
+    }
+    setQrResolving(false);
+    setSessionHydrated(true);
     // Only auto-bind once from URL/storage when landing; scanner calls bind directly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (!qrBound || !qrExpiresAt) return;
-    const updateRemaining = () => {
-      const remainingMs = qrExpiresAt - Date.now();
-      if (remainingMs <= 0) {
-        setQrMinutesLeft(0);
-        void clearQrSessionState(true);
-        pushToast('Your 2-hour table QR session expired. Please scan the table QR again.', 'error');
-        return false;
-      }
-      setQrMinutesLeft(Math.max(1, Math.ceil(remainingMs / 60000)));
-      return true;
-    };
-    if (!updateRemaining()) return;
+    const remainingMs = qrExpiresAt - Date.now();
+    if (remainingMs <= 0) {
+      void clearQrSessionState(true);
+      pushToast('Your 2-hour table QR session expired. Please scan the table QR again.', 'error');
+      return;
+    }
     const timeoutId = window.setTimeout(() => {
       void clearQrSessionState(true);
       pushToast('Your 2-hour table QR session expired. Please scan the table QR again.', 'error');
-    }, Math.max(0, qrExpiresAt - Date.now()));
-    const intervalId = window.setInterval(updateRemaining, 30_000);
+    }, remainingMs);
     return () => {
       window.clearTimeout(timeoutId);
-      window.clearInterval(intervalId);
     };
   }, [clearQrSessionState, pushToast, qrBound, qrExpiresAt]);
 
@@ -348,11 +523,10 @@ export default function App() {
   }, [api, loadRestaurantTables, pushToast]);
 
   const enterTakeAwayRestaurant = useCallback((rest: PublicRestaurantDto) => {
+    localStorage.removeItem(QR_TABLE_STORAGE_KEY);
     sessionStorage.removeItem(QR_TABLE_STORAGE_KEY);
     setQrBound(false);
-    setQrGeofenceEnabled(false);
     setQrExpiresAt(null);
-    setQrMinutesLeft(null);
     setQrExpired(false);
     setQrError(null);
     setPendingQrTableId('');
@@ -363,7 +537,11 @@ export default function App() {
     setQrCapacity(undefined);
     setCart([]);
     setQuote(null);
-    setTrackedOrder(null);
+    setSessionOrders([]);
+    setActiveWaiterCall(null);
+    setActiveBillRequest(null);
+    setWaiterCalledAt(null);
+    setBillRequestedAt(null);
     setTrackedKitchenStatus(null);
     setOrderType('TAKEAWAY');
     setSelectedRestaurant(rest);
@@ -396,6 +574,103 @@ export default function App() {
     }
   }, [api, enterTakeAwayRestaurant, pushToast]);
 
+  useEffect(() => {
+    if (!sessionHydrated) return;
+    if (qrBound && selectedTableId) {
+      writeStoredDiningSession({
+        mode: 'DINE_IN',
+        tableId: selectedTableId,
+        restaurant: selectedRestaurant,
+        cart,
+        trackedOrderIds: sessionOrders.map((o) => o.id),
+        waiterCalledAt,
+        billRequestedAt,
+        dietFilter,
+      });
+    } else if (takeAwayMode && selectedRestaurant) {
+      writeStoredDiningSession({
+        mode: 'TAKEAWAY',
+        restaurant: selectedRestaurant,
+        cart,
+        trackedOrderIds: sessionOrders.map((o) => o.id),
+        dietFilter,
+      });
+    }
+  }, [
+    billRequestedAt,
+    cart,
+    dietFilter,
+    qrBound,
+    selectedRestaurant,
+    selectedTableId,
+    sessionHydrated,
+    sessionOrders,
+    takeAwayMode,
+    waiterCalledAt,
+  ]);
+
+  const refreshTakeAwayOrders = useCallback(async (orderIds: string[]) => {
+    const uniqueIds = Array.from(new Set(orderIds)).filter(Boolean);
+    if (uniqueIds.length === 0) return;
+    try {
+      const results = await Promise.all(
+        uniqueIds.map((id) =>
+          api
+            .get<OrderDto & { kitchenStatus?: string | null }>(`/api/v1/public/orders/${encodeURIComponent(id)}/status`)
+            .catch(() => null)
+        )
+      );
+      const valid = results.filter((o): o is OrderDto & { kitchenStatus?: string | null } => o !== null);
+      const alive = valid.filter((o) => !['CANCELLED', 'SERVED'].includes(o.status));
+      setSessionOrders(alive);
+      setTrackedKitchenStatus(alive[alive.length - 1]?.kitchenStatus ?? null);
+    } catch {
+      // ignore transient failures
+    }
+  }, [api]);
+
+  const { connected: socketConnected } = useRealtimeCustomer({
+    baseUrl: api.getBaseUrl(),
+    accessToken,
+    tableId: qrBound && selectedTableId ? selectedTableId : null,
+    orderIds: sessionOrders.map((o) => o.id),
+    onEvent: (msg) => {
+      if (qrBound && selectedTableId) {
+        void syncTableSession(selectedTableId, sessionOrders.map((o) => o.id));
+        return;
+      }
+      const orderIds = sessionOrders.map((o) => o.id);
+      const evtOrderId = typeof msg.payload?.orderId === 'string' ? msg.payload.orderId : '';
+      if (evtOrderId && !orderIds.includes(evtOrderId)) {
+        orderIds.push(evtOrderId);
+      }
+      if (orderIds.length > 0) {
+        void refreshTakeAwayOrders(orderIds);
+      }
+    },
+  });
+
+  const prevSocketConnectedRef = useRef(false);
+  useEffect(() => {
+    if (socketConnected && !prevSocketConnectedRef.current && sessionHydrated) {
+      if (qrBound && selectedTableId) {
+        void syncTableSession(selectedTableId, sessionOrders.map((o) => o.id));
+      } else if (takeAwayMode && sessionOrders.length > 0) {
+        void refreshTakeAwayOrders(sessionOrders.map((o) => o.id));
+      }
+    }
+    prevSocketConnectedRef.current = socketConnected;
+  }, [
+    qrBound,
+    refreshTakeAwayOrders,
+    selectedTableId,
+    sessionHydrated,
+    sessionOrders,
+    socketConnected,
+    syncTableSession,
+    takeAwayMode,
+  ]);
+
   const loadCustomerAccountData = useCallback(async () => {
     if (!user) {
       setLoyalty(null);
@@ -408,7 +683,10 @@ export default function App() {
       ]);
       setLoyalty(loy);
       if (ords.length > 0) {
-        setTrackedOrder((prev) => prev ?? ords[0]);
+        const openOrds = ords.filter((o) => !['BILLED', 'PAID', 'CANCELLED', 'DRAFT', 'HOLD'].includes(o.status));
+        if (openOrds.length > 0) {
+          setSessionOrders((prev) => (prev.length > 0 ? prev : openOrds));
+        }
       }
     } catch (err) {
       if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) {
@@ -437,34 +715,11 @@ export default function App() {
     void loadCustomerAccountData();
   }, [loadCustomerAccountData]);
 
+  // Initial Take Away load when navigating onto tracking before first socket push
   useEffect(() => {
-    if (section !== 'tracking' || !trackedOrder?.id) return;
-    if (['CANCELLED', 'SERVED'].includes(trackedOrder.status)) return;
-    if (trackedOrder.orderType === 'TAKEAWAY' && trackedOrder.status === 'PAID' && trackedKitchenStatus === 'SERVED') return;
-
-    let cancelled = false;
-    const pollStatus = async () => {
-      try {
-        const fresh = await api.get<OrderDto & { kitchenStatus?: string | null }>(
-          `/api/v1/public/orders/${encodeURIComponent(trackedOrder.id)}/status`
-        );
-        if (!cancelled && fresh) {
-          setTrackedOrder(fresh);
-          setTrackedKitchenStatus(fresh.kitchenStatus ?? null);
-        }
-      } catch {
-        // ignore transient polling failures
-      }
-    };
-    void pollStatus();
-    const timer = window.setInterval(() => {
-      void pollStatus();
-    }, 4000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [api, section, trackedKitchenStatus, trackedOrder?.id, trackedOrder?.orderType, trackedOrder?.status]);
+    if (section !== 'tracking' || !trackedOrder?.id || trackedOrder.orderType !== 'TAKEAWAY') return;
+    void refreshTakeAwayOrders(sessionOrders.map((o) => o.id));
+  }, [refreshTakeAwayOrders, section, trackedOrder?.id, trackedOrder?.orderType]);
 
   useEffect(() => {
     if (!selectedRestaurant || cart.length === 0) {
@@ -550,14 +805,14 @@ export default function App() {
     try {
       const endpoint = user ? '/api/v1/customer/orders' : '/api/v1/customer/orders/guest';
       const idempotencyKey = createIdempotencyKey('cust-ord');
+      const coords = await getCurrentCoordinates();
+      if (!coords) {
+        const msg = 'Location access is required to place an order near the restaurant. Please enable GPS/location permission and try again.';
+        pushToast(msg, 'error');
+        throw new Error(msg);
+      }
 
       if (isTakeAway) {
-        const coords = await getCurrentCoordinates();
-        if (!coords) {
-          const msg = 'Location permission is required for Take Away orders. Please allow GPS access near the restaurant and try again.';
-          pushToast(msg, 'error');
-          throw new Error(msg);
-        }
         const takeAwayPayload = {
           tenantId: selectedRestaurant.tenantId,
           branchId: selectedRestaurant.branchId,
@@ -583,7 +838,7 @@ export default function App() {
         };
         const order = await api.post<OrderDto>(endpoint, takeAwayPayload, idempotencyKey);
         setCart([]);
-        setTrackedOrder(order);
+        setSessionOrders((prev) => [...prev.filter((o) => o.id !== order.id), order]);
         setTrackedKitchenStatus(null);
         setSection('tracking');
         pushToast('Go to counter to confirm the order', 'success');
@@ -612,28 +867,11 @@ export default function App() {
           notes: c.notes,
         })),
       };
-      let coords = qrGeofenceEnabled ? await getCurrentCoordinates() : null;
-      let order: OrderDto;
-      try {
-        order = await api.post<OrderDto>(
-          endpoint,
-          { ...basePayload, lat: coords?.lat ?? null, lng: coords?.lng ?? null },
-          idempotencyKey
-        );
-      } catch (err) {
-        if (err instanceof ApiClientError && err.code === 'LOCATION_REQUIRED' && !coords) {
-          setQrGeofenceEnabled(true);
-          coords = await getCurrentCoordinates();
-          if (!coords) throw err;
-          order = await api.post<OrderDto>(
-            endpoint,
-            { ...basePayload, lat: coords.lat, lng: coords.lng },
-            idempotencyKey
-          );
-        } else {
-          throw err;
-        }
-      }
+      const order = await api.post<OrderDto>(
+        endpoint,
+        { ...basePayload, lat: coords.lat, lng: coords.lng },
+        idempotencyKey
+      );
       setCart([]);
       // Keep QR-bound table so Call Waiter still routes to the same seat.
       if (!qrBound) {
@@ -641,7 +879,7 @@ export default function App() {
         setSelectedChairNumbers([]);
         setQrTableNumber('');
       }
-      setTrackedOrder(order);
+      setSessionOrders((prev) => [...prev.filter((o) => o.id !== order.id), order]);
       setTrackedKitchenStatus(null);
       setSection('tracking');
       pushToast(
@@ -716,7 +954,7 @@ export default function App() {
         : tableNumberLabel
           ? `Table ${tableNumberLabel}`
           : selectedSeatLabel || 'A table';
-      await api.post(endpoint, {
+      const createdCall = await api.post<WaiterCallDto>(endpoint, {
         tenantId: selectedRestaurant.tenantId,
         branchId: selectedRestaurant.branchId,
         tableId: tId,
@@ -726,16 +964,23 @@ export default function App() {
         reason: 'BILL_REQUEST',
         note: `${callLabel} requested the bill`,
       });
-      if (targetOrder) {
-        setTrackedOrder({ ...targetOrder, status: 'BILL_REQUESTED' });
-      } else if (trackedOrder && trackedOrder.tableId === tId) {
-        setTrackedOrder({ ...trackedOrder, status: 'BILL_REQUESTED' });
-      }
+      setActiveBillRequest(createdCall);
+      setBillRequestedAt(Date.now());
+      setSessionOrders((prev) =>
+        prev.map((o) =>
+          o.tableId === tId && !['BILLED', 'PAID', 'CANCELLED'].includes(o.status)
+            ? { ...o, status: 'BILL_REQUESTED' }
+            : o
+        )
+      );
       pushToast(`Bill requested for ${callLabel}. Waiter & Cashier notified!`, 'success');
       if (user) {
         await loadCustomerAccountData();
       }
     } catch (err) {
+      if (err instanceof ApiClientError && err.status === 409 && tId) {
+        await syncTableSession(tId, sessionOrders.map((o) => o.id));
+      }
       pushToast(err instanceof Error ? err.message : 'Could not request bill', 'error');
       throw err;
     }
@@ -747,6 +992,7 @@ export default function App() {
       (c) => c.active !== false && menuItems.some((m) => m.categoryId === c.id)
     ).length;
     const popularItems = availableItems.filter((m) => m.favorite);
+    const sessionTotalMinor = sessionOrders.reduce((s, o) => s + Number(o.totals?.totalMinor ?? 0), 0);
 
     return (
       <HomePage
@@ -757,13 +1003,18 @@ export default function App() {
         seatLabel={selectedSeatLabel || undefined}
         sectionName={tableSectionLabel || undefined}
         tableCapacity={tableCapacityValue}
-        qrMinutesLeft={qrMinutesLeft}
         popularItems={popularItems.slice(0, 3)}
         totalDishCount={availableItems.length}
         categoryCount={activeCatCount}
         specialsCount={popularItems.length}
         cartCount={cartCount}
-        hasTrackedOrder={Boolean(trackedOrder)}
+        hasTrackedOrder={sessionOrders.length > 0}
+        sessionOrders={sessionOrders}
+        sessionOrdersCount={sessionOrders.length}
+        sessionTotalMinor={sessionTotalMinor}
+        currency={selectedRestaurant?.currency || 'INR'}
+        activeWaiterCall={activeWaiterCall}
+        waiterCalledAt={waiterCalledAt}
         dietFilter={dietFilter}
         onChangeDietFilter={setDietFilter}
         theme={theme}
@@ -794,7 +1045,7 @@ export default function App() {
           try {
             const endpoint = user ? '/api/v1/customer/waiter-calls' : '/api/v1/customer/waiter-calls/guest';
             const callLabel = tableNumberLabel ? `Table ${tableNumberLabel}` : selectedSeatLabel || 'A table';
-            await api.post(endpoint, {
+            const call = await api.post<WaiterCallDto>(endpoint, {
               tenantId: selectedRestaurant.tenantId,
               branchId: selectedRestaurant.branchId,
               tableId: selectedTableId,
@@ -803,13 +1054,14 @@ export default function App() {
               reason: 'ASSISTANCE',
               note: `${callLabel} is calling you`,
             });
+            setActiveWaiterCall(call);
+            setWaiterCalledAt(Date.now());
             pushToast(`Waiter notified: ${callLabel} is calling you.`, 'success');
           } catch (err) {
             pushToast(err instanceof Error ? err.message : 'Could not call waiter', 'error');
             throw err;
           }
         }}
-        onRequestBill={() => requestBill(trackedOrder && trackedOrder.tableId === selectedTableId ? trackedOrder : null)}
       />
     );
   }
@@ -833,9 +1085,11 @@ export default function App() {
           onChangeDietFilter={setDietFilter}
           onBack={() => {
             if (takeAwayMode && !qrBound) {
+              clearStoredDiningSession();
               setTakeAwayMode(false);
               setSelectedRestaurant(null);
               setCart([]);
+              setSessionOrders([]);
               setQuote(null);
               setOrderType('DINE_IN');
             } else {
@@ -951,7 +1205,12 @@ export default function App() {
       )}
       {section === 'tracking' && (
         <OrderTrackingPage
+          orders={sessionOrders}
           trackedOrder={trackedOrder}
+          activeWaiterCall={activeWaiterCall}
+          activeBillRequest={activeBillRequest}
+          billRequested={Boolean(activeBillRequest || sessionOrders.some((o) => o.status === 'BILL_REQUESTED'))}
+          billRequestedAt={billRequestedAt}
           kitchenStatus={trackedKitchenStatus}
           onRequestBill={(o) => requestBill(o)}
           onBrowseMenu={() => setSection('menu')}

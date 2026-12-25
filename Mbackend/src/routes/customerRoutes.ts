@@ -214,25 +214,27 @@ function assertBranchOrderGeofence(
   branch: any,
   fallbackName: string,
   rawLat: unknown,
-  rawLng: unknown,
-  strict = false
+  rawLng: unknown
 ) {
-  const hasBranchCoords =
-    typeof branch?.latitude === 'number' && typeof branch?.longitude === 'number';
-  if (!strict && (!branch?.qrGeofenceEnabled || !hasBranchCoords)) {
-    return;
-  }
   const radiusMeters = Math.max(10, Number(branch?.qrRadiusMeters ?? 50));
+  const hasBranchCoords =
+    typeof branch?.latitude === 'number' &&
+    typeof branch?.longitude === 'number' &&
+    Number.isFinite(branch.latitude) &&
+    Number.isFinite(branch.longitude);
+  if (!hasBranchCoords) {
+    throw ApiException.forbidden(
+      'RESTAURANT_LOCATION_NOT_CONFIGURED',
+      `${branch?.name || fallbackName} location coordinates are not configured yet. Please ask Hotel Admin to set the restaurant location in Settings.`
+    );
+  }
   const userLat = rawLat !== undefined && rawLat !== null && rawLat !== '' ? Number(rawLat) : NaN;
   const userLng = rawLng !== undefined && rawLng !== null && rawLng !== '' ? Number(rawLng) : NaN;
   if (!Number.isFinite(userLat) || !Number.isFinite(userLng)) {
     throw ApiException.forbidden(
       'LOCATION_REQUIRED',
-      `Please allow location access to verify you are within ${radiusMeters}m of ${branch?.name || fallbackName} before placing your order.`
+      `Please allow location access to verify you are within ${radiusMeters}m of ${branch.name || fallbackName} before placing your order.`
     );
-  }
-  if (!hasBranchCoords) {
-    return;
   }
   const distanceMeters = haversineDistanceMeters(userLat, userLng, branch.latitude, branch.longitude);
   if (distanceMeters > radiusMeters) {
@@ -274,6 +276,96 @@ customerRouter.get('/public/table-qr/:tableId', asyncHandler(async (req, res) =>
     qrRadiusMeters: Number(branch?.qrRadiusMeters ?? 50),
     qrSessionTtlMinutes: 120,
   }, req);
+}));
+
+customerRouter.get('/public/table-qr/:tableId/session', asyncHandler(async (req, res) => {
+  const tableId = String(req.params.tableId ?? '').trim();
+  const table = await col(COLLECTIONS.tables).findOne({ _id: tableId });
+  if (!table) {
+    throw ApiException.notFound('TABLE_NOT_FOUND', 'Table QR is invalid or expired.');
+  }
+
+  const orderIdsParam = String(req.query.orderIds ?? '').trim();
+  const trackedIds = orderIdsParam
+    ? orderIdsParam.split(',').map((s) => s.trim()).filter(Boolean)
+    : [];
+
+  const openStatuses = { $nin: ['BILLED', 'PAID', 'CANCELLED', 'DRAFT', 'HOLD'] };
+  const tableActiveOrders = await col(COLLECTIONS.orders)
+    .find({
+      tenantId: table.tenantId,
+      tableId: String(table._id),
+      status: openStatuses,
+    })
+    .sort({ createdAt: 1 })
+    .toArray();
+
+  const mergedMap = new Map<string, any>();
+  for (const ord of tableActiveOrders) {
+    mergedMap.set(String(ord._id), ord);
+  }
+
+  let trackedBilledOrPaid = false;
+  if (trackedIds.length > 0) {
+    const trackedDocs = await col(COLLECTIONS.orders)
+      .find({ tenantId: table.tenantId, _id: { $in: trackedIds } })
+      .sort({ createdAt: 1 })
+      .toArray();
+    for (const ord of trackedDocs) {
+      if (['BILLED', 'PAID'].includes(String(ord.status))) {
+        trackedBilledOrPaid = true;
+      } else if (!['CANCELLED', 'DRAFT', 'HOLD'].includes(String(ord.status))) {
+        mergedMap.set(String(ord._id), ord);
+      }
+    }
+  }
+
+  const activeOrders = Array.from(mergedMap.values()).sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
+  const billGenerated = activeOrders.length === 0 && trackedBilledOrPaid;
+
+  let activeWaiterCall: any = null;
+  let activeBillRequest: any = null;
+  if (!billGenerated) {
+    const calls = await col(COLLECTIONS.waiterCalls)
+      .find({
+        tenantId: table.tenantId,
+        tableId: String(table._id),
+        status: { $in: ['OPEN', 'ACKNOWLEDGED'] },
+      })
+      .sort({ createdAt: -1 })
+      .toArray();
+    activeWaiterCall = calls.find((c) => c.reason !== 'BILL_REQUEST') ?? null;
+    activeBillRequest = calls.find((c) => c.reason === 'BILL_REQUEST') ?? null;
+
+    if (!activeBillRequest && activeOrders.length > 0) {
+      const earliestOrderAt = activeOrders[0]?.createdAt;
+      if (earliestOrderAt) {
+        activeBillRequest = await col(COLLECTIONS.waiterCalls).findOne(
+          {
+            tenantId: table.tenantId,
+            tableId: String(table._id),
+            reason: 'BILL_REQUEST',
+            status: { $in: ['ACKNOWLEDGED', 'COMPLETED', 'CLOSED'] },
+            createdAt: { $gte: String(earliestOrderAt) },
+          },
+          { sort: { createdAt: -1 } }
+        );
+      }
+    }
+  }
+
+  sendOk(
+    res,
+    {
+      activeOrders: toDtoList(activeOrders),
+      activeWaiterCall: toDto(activeWaiterCall),
+      activeBillRequest: toDto(activeBillRequest),
+      billGenerated,
+    },
+    req
+  );
 }));
 
 async function resolveTenantCouponDiscount(
@@ -342,7 +434,7 @@ async function placeCustomerOrder(body: any, customerId: string | null, customer
   const branch = branchId ? await col(COLLECTIONS.branches).findOne({ _id: branchId, tenantId }) : null;
   const rawOrderType = String(body?.orderType ?? 'DINE_IN').toUpperCase();
   const isTakeAway = rawOrderType === 'TAKEAWAY';
-  assertBranchOrderGeofence(branch, tenant.name, body?.lat, body?.lng, isTakeAway);
+  assertBranchOrderGeofence(branch, tenant.name, body?.lat, body?.lng);
   const rawItems = Array.isArray(body?.items) ? body.items : [];
   if (rawItems.length === 0) {
     throw ApiException.badRequest('ITEMS_REQUIRED', 'Please add at least one item to your order.');
@@ -553,24 +645,61 @@ async function createWaiterCall(body: any) {
   let totalMinor: number | null = null;
 
   if (reason === 'BILL_REQUEST') {
-    const existing = await col(COLLECTIONS.waiterCalls).findOne({
-      tenantId: table.tenantId,
-      tableId: String(table._id),
-      reason: 'BILL_REQUEST',
-      status: { $in: ['OPEN', 'ACKNOWLEDGED'] },
-      ...(orderId ? { orderId } : {}),
-    });
-    if (existing) return toDto(existing);
-
     const activeOrders = await col(COLLECTIONS.orders).find({
       tenantId: table.tenantId,
       tableId: String(table._id),
-      status: { $nin: ['PAID', 'CANCELLED', 'DRAFT', 'HOLD'] },
-    }).sort({ createdAt: -1 }).toArray();
+      status: { $nin: ['BILLED', 'PAID', 'CANCELLED', 'DRAFT', 'HOLD'] },
+    }).sort({ createdAt: 1 }).toArray();
 
+    const earliestOrderAt = activeOrders[0]?.createdAt ? String(activeOrders[0].createdAt) : null;
+    const existing = await col(COLLECTIONS.waiterCalls).findOne(
+      {
+        tenantId: table.tenantId,
+        tableId: String(table._id),
+        reason: 'BILL_REQUEST',
+        $or: [
+          { status: { $in: ['OPEN', 'ACKNOWLEDGED'] } },
+          ...(earliestOrderAt
+            ? [{ status: { $in: ['COMPLETED', 'CLOSED'] }, createdAt: { $gte: earliestOrderAt } }]
+            : []),
+        ],
+      },
+      { sort: { createdAt: -1 } }
+    );
+
+    if (existing) {
+      if (['ACKNOWLEDGED', 'COMPLETED', 'CLOSED'].includes(String(existing.status))) {
+        throw ApiException.conflict(
+          'BILL_REQUEST_ALREADY_ACCEPTED',
+          'Your bill request has already been accepted by the waiter.'
+        );
+      }
+      const elapsedMs = Date.now() - new Date(existing.createdAt).getTime();
+      if (Number.isFinite(elapsedMs) && elapsedMs < 60_000) {
+        return toDto(existing);
+      }
+      await col(COLLECTIONS.waiterCalls).updateOne(
+        { _id: existing._id },
+        { $set: { createdAt: now, updatedAt: now } }
+      );
+      const refreshed = toDto(await col(COLLECTIONS.waiterCalls).findOne({ _id: existing._id }))!;
+      await recordAndBroadcast(
+        table.tenantId,
+        table.branchId,
+        'WaiterCall',
+        String(existing._id),
+        2,
+        'BillRequested',
+        'orders',
+        refreshed
+      );
+      return refreshed;
+    }
+
+    const latestOrder = activeOrders[activeOrders.length - 1];
     const matchedOrder = orderId
-      ? activeOrders.find((o) => String(o._id) === orderId) ?? activeOrders[0]
-      : activeOrders[0];
+      ? activeOrders.find((o) => String(o._id) === orderId) ?? latestOrder
+      : latestOrder;
 
     if (matchedOrder) {
       orderId = String(matchedOrder._id);

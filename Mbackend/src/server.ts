@@ -5,7 +5,8 @@ import cors from 'cors';
 import helmet from 'helmet';
 import compression from 'compression';
 import { env, isOriginAllowed } from './config/env.js';
-import { closeDb, connectDb, pingDb } from './config/db.js';
+import { Binary } from 'mongodb';
+import { closeDb, col, COLLECTIONS, connectDb, pingDb } from './config/db.js';
 import { errorHandler, requestIdMiddleware, sendError, sendOk } from './common/response.js';
 import { authMiddleware } from './security/authMiddleware.js';
 import {
@@ -88,6 +89,36 @@ app.use(
     },
   })
 );
+// Fallback to MongoDB media_files so uploaded images remain visible even across ephemeral restarts
+app.use('/uploads', async (req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    next();
+    return;
+  }
+  const cleanRel = req.path.replace(/^\/+/, '');
+  if (!cleanRel || cleanRel.includes('..')) {
+    next();
+    return;
+  }
+  try {
+    const doc = await col(COLLECTIONS.mediaFiles).findOne({ _id: `/uploads/${cleanRel}` });
+    if (!doc || !doc.data) {
+      next();
+      return;
+    }
+    const buf = doc.data instanceof Binary ? Buffer.from(doc.data.buffer) : Buffer.from(doc.data);
+    res.setHeader('Content-Type', String(doc.contentType || 'image/jpeg'));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+    if (req.method === 'HEAD') {
+      res.status(200).end();
+      return;
+    }
+    res.status(200).send(buf);
+  } catch (err) {
+    next(err);
+  }
+});
 
 // Liveness & readiness probes (for Kubernetes / Load Balancers / PM2)
 app.get('/actuator/health', (_req, res) => {

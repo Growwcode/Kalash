@@ -10,6 +10,7 @@ interface StompClient {
   ip: string;
   isAlive: boolean;
   principal: TenantPrincipal | null;
+  isGuest: boolean;
   connected: boolean;
   subscriptions: Map<string, string>; // subId -> destination
 }
@@ -103,6 +104,7 @@ export function attachStompServer(server: Server): WebSocketServer {
       ip,
       isAlive: true,
       principal: null,
+      isGuest: false,
       connected: false,
       subscriptions: new Map(),
     };
@@ -130,9 +132,18 @@ export function attachStompServer(server: Server): WebSocketServer {
 
         if (frame.command === 'CONNECT' || frame.command === 'STOMP') {
           const authHeader = frame.headers.Authorization || frame.headers.authorization || '';
+          const guestHeader = frame.headers['X-Guest-Session'] || frame.headers['x-guest-session'] || '';
           const reqTenant = frame.headers['X-Tenant-Id'] || frame.headers['x-tenant-id'] || null;
           const reqBranch = frame.headers['X-Branch-Id'] || frame.headers['x-branch-id'] || null;
           if (!authHeader.startsWith('Bearer ')) {
+            if (guestHeader === '1' || guestHeader.toLowerCase() === 'true') {
+              client.principal = null;
+              client.isGuest = true;
+              client.connected = true;
+              clearTimeout(authTimer);
+              ws.send(formatStompFrame('CONNECTED', { version: '1.2', 'heart-beat': '0,0' }));
+              continue;
+            }
             ws.send(formatStompFrame('ERROR', { message: 'Missing Bearer token' }));
             ws.close();
             return;
@@ -146,6 +157,7 @@ export function attachStompServer(server: Server): WebSocketServer {
               return;
             }
             client.principal = principal;
+            client.isGuest = false;
             client.connected = true;
             clearTimeout(authTimer);
             ws.send(formatStompFrame('CONNECTED', { version: '1.2', 'heart-beat': '0,0' }));
@@ -155,20 +167,29 @@ export function attachStompServer(server: Server): WebSocketServer {
             return;
           }
         } else if (frame.command === 'SUBSCRIBE') {
-          if (!client.connected || !client.principal) continue;
+          if (!client.connected || (!client.principal && !client.isGuest)) continue;
           if (client.subscriptions.size >= MAX_SUBS_PER_CLIENT) {
             ws.send(formatStompFrame('ERROR', { message: 'Subscription limit exceeded' }));
             continue;
           }
           const id = frame.headers.id || `sub-${client.subscriptions.size}`;
           const dest = frame.headers.destination || '';
-          // Enforce strict tenant/branch isolation on topic subscription
-          const m = dest.match(/^\/topic\/branches\/([^/]+)\//);
-          if (m) {
-            const branchId = m[1];
-            if (!client.principal.platformUser && !principalCanAccessBranch(client.principal, branchId)) {
-              ws.send(formatStompFrame('ERROR', { message: 'Branch subscription forbidden' }));
+          const isPublicTable = /^\/topic\/public\/tables\/[a-zA-Z0-9_-]{8,}$/.test(dest);
+          const isPublicOrder = /^\/topic\/public\/orders\/[a-zA-Z0-9_-]{8,}$/.test(dest);
+          if (!client.principal) {
+            if (!isPublicTable && !isPublicOrder) {
+              ws.send(formatStompFrame('ERROR', { message: 'Guest subscription forbidden' }));
               continue;
+            }
+          } else {
+            // Enforce strict tenant/branch isolation on staff topic subscription
+            const m = dest.match(/^\/topic\/branches\/([^/]+)\//);
+            if (m) {
+              const branchId = m[1];
+              if (!client.principal.platformUser && !principalCanAccessBranch(client.principal, branchId)) {
+                ws.send(formatStompFrame('ERROR', { message: 'Branch subscription forbidden' }));
+                continue;
+              }
             }
           }
           client.subscriptions.set(id, dest);

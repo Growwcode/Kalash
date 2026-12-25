@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import bcrypt from 'bcryptjs';
+import { Binary } from 'mongodb';
 import { col, COLLECTIONS, connectDb, closeDb } from './config/db.js';
+import { publicCache } from './services/cacheService.js';
 import { env } from './config/env.js';
 import { newId, nowIso } from './common/moneyMath.js';
 import { defaultPermissionsForRole, ROLES } from './security/permissions.js';
@@ -35,17 +37,11 @@ function isSupportedImageBuffer(buf: Buffer): 'jpg' | 'png' | 'webp' | null {
 async function downloadDishImage(
   candidates: string[],
   targetDir: string,
-  slugName: string
-): Promise<string | null> {
-  for (const existingExt of ['jpg', 'png', 'webp']) {
-    const existingPath = path.join(targetDir, `${slugName}.${existingExt}`);
-    if (fs.existsSync(existingPath) && fs.statSync(existingPath).size > 1000) {
-      return `${slugName}.${existingExt}`;
-    }
-  }
-
+  slugName: string,
+  tenantId: string
+): Promise<{ localUrl: string; cdnUrl: string } | null> {
   for (const wikiFile of candidates) {
-    const url = `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(wikiFile)}?width=640`;
+    const url = `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(wikiFile)}?width=480`;
     try {
       const resp = await fetch(url, {
         headers: {
@@ -59,9 +55,37 @@ async function downloadDishImage(
       const buf = Buffer.from(arr);
       const ext = isSupportedImageBuffer(buf);
       if (!ext) continue;
+
+      const cleanCdnUrl = (resp.url || url).split('?')[0];
+      // Verify direct CDN URL also works with standard browser headers
+      let browserOk = false;
+      try {
+        const probe = await fetch(cleanCdnUrl, {
+          method: 'HEAD',
+          headers: { 'User-Agent': 'Mozilla/5.0', Referer: 'https://order.growwcode.com/' },
+        });
+        browserOk = probe.ok;
+      } catch {
+        browserOk = false;
+      }
+
       const filename = `${slugName}.${ext}`;
       fs.writeFileSync(path.join(targetDir, filename), buf);
-      return filename;
+      const localUrl = `/uploads/${tenantId}/menu/${filename}`;
+      await col(COLLECTIONS.mediaFiles).updateOne(
+        { _id: localUrl },
+        {
+          $set: {
+            tenantId,
+            contentType: ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg',
+            data: new Binary(buf),
+            updatedAt: new Date(),
+          },
+          $setOnInsert: { createdAt: new Date() },
+        },
+        { upsert: true }
+      );
+      return { localUrl, cdnUrl: browserOk ? cleanCdnUrl : localUrl };
     } catch {
       // try next candidate
     }
@@ -232,7 +256,7 @@ async function run() {
       latitude: 12.9784,
       longitude: 77.6408,
       qrRadiusMeters: 50,
-      qrGeofenceEnabled: false,
+      qrGeofenceEnabled: true,
       kitchenStations,
       createdAt: now,
       updatedAt: now,
@@ -246,6 +270,7 @@ async function run() {
           name: BRANCH_NAME,
           status: 'OPEN',
           qrRadiusMeters: 50,
+          qrGeofenceEnabled: true,
           kitchenStations,
           updatedAt: now,
         },
@@ -698,9 +723,9 @@ async function run() {
   const imageReport: Array<{ name: string; imageUrl: string; ok: boolean }> = [];
   for (const item of menuSpecs) {
     const categoryId = categoryIdByName.get(item.category)!;
-    const filename = await downloadDishImage(item.wikiFiles, uploadMenuDir, item.slug);
-    const imageUrl = filename ? `/uploads/${tenantId}/menu/${filename}` : '';
-    imageReport.push({ name: item.name, imageUrl, ok: Boolean(filename) });
+    const imgInfo = await downloadDishImage(item.wikiFiles, uploadMenuDir, item.slug, tenantId);
+    const imageUrl = imgInfo ? imgInfo.cdnUrl : '';
+    imageReport.push({ name: item.name, imageUrl, ok: Boolean(imgInfo) });
 
     const existingItem = await col(COLLECTIONS.menuItems).findOne({
       tenantId,
@@ -888,6 +913,7 @@ async function run() {
     )
   );
 
+  publicCache.invalidatePrefix('public:');
   await closeDb();
 }
 

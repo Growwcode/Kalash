@@ -6,7 +6,6 @@ import {
   MapPin,
   Moon,
   QrCode,
-  Receipt,
   ShoppingBag,
   Sparkles,
   Sun,
@@ -15,9 +14,46 @@ import {
 import { formatMoneyMinor } from '../core/permissions';
 import type { CustomerTheme } from '../core/theme';
 import type { DietFilter } from './MenuPage';
-import type { MenuItemDto } from '../core/contracts';
+import type { MenuItemDto, OrderDto, WaiterCallDto } from '../core/contracts';
 
 const CALL_WAITER_COOLDOWN_SECONDS = 60;
+
+function formatOrderStatusMeta(status: string): { label: string; badgeClass: string } {
+  switch ((status || '').toUpperCase()) {
+    case 'PENDING_WAITER':
+      return { label: 'Waiting Confirmation', badgeClass: 'k-badge-warning' };
+    case 'CONFIRMED':
+      return { label: 'Confirmed', badgeClass: 'k-badge-warning' };
+    case 'IN_KITCHEN':
+      return { label: 'Cooking in Kitchen', badgeClass: 'k-badge-warning' };
+    case 'READY':
+      return { label: 'Ready to Serve', badgeClass: 'k-badge-success' };
+    case 'SERVED':
+      return { label: 'Served', badgeClass: 'k-badge-info' };
+    case 'BILL_REQUESTED':
+      return { label: 'Bill Requested', badgeClass: 'k-badge-warning' };
+    case 'BILLED':
+      return { label: 'Billed', badgeClass: 'k-badge-info' };
+    case 'PAID':
+      return { label: 'Paid', badgeClass: 'k-badge-success' };
+    case 'CANCELLED':
+      return { label: 'Cancelled', badgeClass: 'k-badge-danger' };
+    default:
+      return { label: (status || 'ACTIVE').replace(/_/g, ' '), badgeClass: 'k-badge-neutral' };
+  }
+}
+
+function formatKitchenItemMeta(status: string): { label: string; badgeClass: string } {
+  switch ((status || '').toUpperCase()) {
+    case 'READY':
+      return { label: 'Ready', badgeClass: 'k-badge-success' };
+    case 'IN_PROGRESS':
+      return { label: 'Cooking', badgeClass: 'k-badge-warning' };
+    case 'PENDING':
+    default:
+      return { label: 'Waiting', badgeClass: 'k-badge-neutral' };
+  }
+}
 
 export function HomePage({
   restaurantName,
@@ -27,7 +63,6 @@ export function HomePage({
   seatLabel,
   sectionName,
   tableCapacity,
-  qrMinutesLeft,
   popularItems = [],
   totalDishCount = 0,
   categoryCount = 0,
@@ -37,9 +72,15 @@ export function HomePage({
   secondaryBannerImageUrl,
   cartCount = 0,
   hasTrackedOrder = false,
+  sessionOrders = [],
+  sessionOrdersCount = 0,
+  sessionTotalMinor = 0,
+  currency = 'INR',
+  activeWaiterCall = null,
+  waiterCalledAt = null,
   dietFilter = 'VEG',
   onChangeDietFilter,
-  theme = 'dark',
+  theme = 'light',
   onToggleTheme,
   onOpenMenu,
   onOpenSpecials,
@@ -47,7 +88,6 @@ export function HomePage({
   onOpenTracking,
   onOpenItem,
   onCallWaiter,
-  onRequestBill,
 }: {
   restaurantName?: string;
   branchName?: string;
@@ -56,7 +96,6 @@ export function HomePage({
   seatLabel?: string;
   sectionName?: string;
   tableCapacity?: number;
-  qrMinutesLeft?: number | null;
   popularItems?: MenuItemDto[];
   totalDishCount?: number;
   categoryCount?: number;
@@ -66,6 +105,12 @@ export function HomePage({
   secondaryBannerImageUrl?: string;
   cartCount?: number;
   hasTrackedOrder?: boolean;
+  sessionOrders?: OrderDto[];
+  sessionOrdersCount?: number;
+  sessionTotalMinor?: number;
+  currency?: string;
+  activeWaiterCall?: WaiterCallDto | null;
+  waiterCalledAt?: number | null;
   dietFilter?: DietFilter;
   onChangeDietFilter?: (next: DietFilter) => void;
   theme?: CustomerTheme;
@@ -76,17 +121,22 @@ export function HomePage({
   onOpenTracking?: () => void;
   onOpenItem?: (item: MenuItemDto) => void;
   onCallWaiter: () => void | Promise<void>;
-  onRequestBill?: () => void | Promise<void>;
 }) {
+  const calcSecondsLeft = (startedAt: number | null) =>
+    startedAt
+      ? Math.max(0, Math.ceil((startedAt + CALL_WAITER_COOLDOWN_SECONDS * 1000 - Date.now()) / 1000))
+      : 0;
+
   const [calling, setCalling] = useState(false);
-  const [cooldownLeft, setCooldownLeft] = useState(0);
-  const [requestingBill, setRequestingBill] = useState(false);
-  const [billCooldownLeft, setBillCooldownLeft] = useState(0);
+  const [cooldownLeft, setCooldownLeft] = useState(() => calcSecondsLeft(waiterCalledAt));
+
+  useEffect(() => {
+    setCooldownLeft(calcSecondsLeft(waiterCalledAt));
+  }, [waiterCalledAt]);
 
   const brand = restaurantName?.trim() || '';
   const branchEyebrow = branchName?.trim() || '';
   const onCooldown = cooldownLeft > 0;
-  const onBillCooldown = billCooldownLeft > 0;
   const filteredPopular = popularItems.filter((item) => {
     if (dietFilter === 'ALL') return true;
     const diet = item.dietaryType ?? (item.vegetarian ? 'VEG' : 'NON_VEG');
@@ -94,20 +144,13 @@ export function HomePage({
   });
 
   useEffect(() => {
-    if (cooldownLeft <= 0) return;
-    const timer = window.setTimeout(() => {
-      setCooldownLeft((prev) => Math.max(0, prev - 1));
-    }, 1000);
-    return () => window.clearTimeout(timer);
-  }, [cooldownLeft]);
-
-  useEffect(() => {
-    if (billCooldownLeft <= 0) return;
-    const timer = window.setTimeout(() => {
-      setBillCooldownLeft((prev) => Math.max(0, prev - 1));
-    }, 1000);
-    return () => window.clearTimeout(timer);
-  }, [billCooldownLeft]);
+    if (!waiterCalledAt) return;
+    const update = () => setCooldownLeft(calcSecondsLeft(waiterCalledAt));
+    update();
+    if (calcSecondsLeft(waiterCalledAt) <= 0) return;
+    const timer = window.setInterval(update, 500);
+    return () => window.clearInterval(timer);
+  }, [waiterCalledAt]);
 
   const handleCallWaiter = async () => {
     if (calling || onCooldown) return;
@@ -117,17 +160,6 @@ export function HomePage({
       setCooldownLeft(CALL_WAITER_COOLDOWN_SECONDS);
     } finally {
       setCalling(false);
-    }
-  };
-
-  const handleRequestBill = async () => {
-    if (!onRequestBill || requestingBill || onBillCooldown) return;
-    setRequestingBill(true);
-    try {
-      await onRequestBill();
-      setBillCooldownLeft(CALL_WAITER_COOLDOWN_SECONDS);
-    } finally {
-      setRequestingBill(false);
     }
   };
 
@@ -173,11 +205,6 @@ export function HomePage({
                   {seatLabel}
                   {sectionName ? ` · ${sectionName}` : ''}
                   {tableCapacity ? ` · ${tableCapacity} seats` : ''}
-                  {typeof qrMinutesLeft === 'number' && qrMinutesLeft > 0
-                    ? ` · ${qrMinutesLeft >= 60
-                        ? `${Math.floor(qrMinutesLeft / 60)}h${qrMinutesLeft % 60 ? ` ${qrMinutesLeft % 60}m` : ''}`
-                        : `${qrMinutesLeft}m`} left`
-                    : ''}
                 </span>
               </div>
             )}
@@ -263,31 +290,97 @@ export function HomePage({
           </div>
         </section>
 
-        {/* Active Table Bill & Tracking Quick Bar */}
-        {(seatLabel || hasTrackedOrder) && (
+        {/* Active Waiter & Tracking Quick Bar */}
+        {(activeWaiterCall || (hasTrackedOrder && onOpenTracking)) && (
           <section className="cust-lux-status-row">
-            {onRequestBill && seatLabel && (
-              <button
-                type="button"
-                className="cust-lux-gold-pill"
-                disabled={requestingBill || onBillCooldown}
-                onClick={() => void handleRequestBill()}
-              >
-                <Receipt size={15} />
+            {activeWaiterCall && (
+              <span className="cust-lux-ghost-pill" style={{ cursor: 'default' }}>
+                <BellRing size={14} />
                 <span>
-                  {requestingBill
-                    ? 'Requesting Bill…'
-                    : onBillCooldown
-                      ? `Bill Requested (${billCooldownLeft}s)`
-                      : 'Request Bill at Table'}
+                  {activeWaiterCall.status === 'ACKNOWLEDGED'
+                    ? 'Waiter Coming to Table'
+                    : 'Waiter Called · Waiting'}
                 </span>
-              </button>
+              </span>
             )}
             {hasTrackedOrder && onOpenTracking && (
               <button type="button" className="cust-lux-ghost-pill" onClick={onOpenTracking}>
-                <span>Live Order Status</span>
+                <span>
+                  {sessionOrdersCount > 0
+                    ? `My Orders (${sessionOrdersCount} · ${formatMoneyMinor(sessionTotalMinor, currency)})`
+                    : 'Live Order Status'}
+                </span>
                 <ArrowRight size={14} />
               </button>
+            )}
+          </section>
+        )}
+
+        {/* My Orders & Live Status (QR Dining Session) */}
+        {(seatLabel || sessionOrders.length > 0) && (
+          <section className="cust-lux-orders" aria-label="My orders and live status">
+            <div className="cust-lux-orders-head">
+              <div>
+                <h3>My Orders</h3>
+                <span className="cust-lux-orders-sub">
+                  {sessionOrders.length > 0
+                    ? `${sessionOrders.length} active order${sessionOrders.length === 1 ? '' : 's'} · Total ${formatMoneyMinor(sessionTotalMinor, currency)}`
+                    : 'Orders placed at this table appear here'}
+                </span>
+              </div>
+              {sessionOrders.length > 0 && onOpenTracking && (
+                <button type="button" className="cust-lux-orders-link" onClick={onOpenTracking}>
+                  Full details <ArrowRight size={13} />
+                </button>
+              )}
+            </div>
+
+            {sessionOrders.length > 0 ? (
+              <div className="cust-lux-orders-list">
+                {sessionOrders.map((ord, idx) => {
+                  const statusMeta = formatOrderStatusMeta(ord.status);
+                  return (
+                    <div key={ord.id} className="cust-lux-order-card">
+                      <div className="cust-lux-order-top">
+                        <div className="cust-lux-order-id">
+                          <strong className="k-mono">{ord.orderNumber}</strong>
+                          {sessionOrders.length > 1 && (
+                            <span className="cust-lux-order-round">Round {idx + 1}</span>
+                          )}
+                        </div>
+                        <span className={`k-badge ${statusMeta.badgeClass}`}>{statusMeta.label}</span>
+                      </div>
+
+                      <div className="cust-lux-order-items">
+                        {ord.items.map((it) => {
+                          const itemMeta = formatKitchenItemMeta(it.kitchenStatus);
+                          return (
+                            <div key={it.lineId} className="cust-lux-order-item">
+                              <span className="cust-lux-order-item-name">
+                                <strong>{it.quantity}×</strong> {it.nameSnapshot}
+                                {it.variantName ? ` (${it.variantName})` : ''}
+                              </span>
+                              <span className={`k-badge ${itemMeta.badgeClass}`}>{itemMeta.label}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="cust-lux-order-foot">
+                        <span>Order Total</span>
+                        <strong>{formatMoneyMinor(ord.totals?.totalMinor ?? 0, ord.totals?.currency || currency)}</strong>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="cust-lux-orders-empty">
+                <span>No orders placed yet.</span>
+                <button type="button" className="cust-lux-orders-link" onClick={onOpenMenu}>
+                  Order from menu <ArrowRight size={13} />
+                </button>
+              </div>
             )}
           </section>
         )}

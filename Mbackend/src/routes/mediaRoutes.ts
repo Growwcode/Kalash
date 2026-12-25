@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
+import { Binary } from 'mongodb';
 import multer from 'multer';
+import { col, COLLECTIONS } from '../config/db.js';
 import { env } from '../config/env.js';
 import { asyncHandler } from '../common/asyncHandler.js';
 import { ApiException } from '../common/errors.js';
@@ -73,6 +75,19 @@ mediaRouter.post(
     }
     fs.writeFileSync(targetPath, file.buffer);
     const imageUrl = `/uploads/${safeTenant}/menu/${filename}`;
+    await col(COLLECTIONS.mediaFiles).updateOne(
+      { _id: imageUrl },
+      {
+        $set: {
+          tenantId: actor.tenantId,
+          contentType: detectedMime,
+          data: new Binary(file.buffer),
+          updatedAt: new Date(),
+        },
+        $setOnInsert: { createdAt: new Date() },
+      },
+      { upsert: true }
+    );
     sendOk(res, { imageUrl }, req);
   })
 );

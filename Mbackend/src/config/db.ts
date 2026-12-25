@@ -92,6 +92,7 @@ export const COLLECTIONS = {
   invoices: 'invoices',
   kitchenStations: 'kitchen_stations',
   kitchenTickets: 'kitchen_tickets',
+  mediaFiles: 'media_files',
   memberships: 'memberships',
   menuCategories: 'menu_categories',
   menuItems: 'menu_items',

@@ -1,41 +1,91 @@
-import { useState } from 'react';
-import { Receipt, UtensilsCrossed } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { BellRing, Receipt, UtensilsCrossed } from 'lucide-react';
 import { EmptyState, PageHeader, StatusBadge } from '../core/ui';
 import { formatMoneyMinor } from '../core/permissions';
-import type { OrderDto } from '../core/contracts';
+import type { OrderDto, WaiterCallDto } from '../core/contracts';
+
+const BILL_REQUEST_COOLDOWN_SECONDS = 60;
+
+function calcRemainingCooldown(startedAt: number | null | undefined): number {
+  return startedAt
+    ? Math.max(0, Math.ceil((startedAt + BILL_REQUEST_COOLDOWN_SECONDS * 1000 - Date.now()) / 1000))
+    : 0;
+}
 
 export function OrderTrackingPage({
+  orders = [],
   trackedOrder,
+  activeWaiterCall = null,
+  activeBillRequest = null,
+  billRequested = false,
+  billRequestedAt = null,
   kitchenStatus,
   onRequestBill,
   onBrowseMenu,
 }: {
+  orders?: OrderDto[];
   trackedOrder: OrderDto | null;
+  activeWaiterCall?: WaiterCallDto | null;
+  activeBillRequest?: WaiterCallDto | null;
+  billRequested?: boolean;
+  billRequestedAt?: number | null;
   kitchenStatus?: string | null;
   onRequestBill?: (order: OrderDto) => void | Promise<void>;
   onBrowseMenu?: () => void;
 }) {
   const [requesting, setRequesting] = useState(false);
+  const [billCooldownLeft, setBillCooldownLeft] = useState(() => calcRemainingCooldown(billRequestedAt));
 
-  const isTakeAwayPending =
-    trackedOrder?.orderType === 'TAKEAWAY' && trackedOrder?.status === 'PENDING_WAITER';
+  useEffect(() => {
+    setBillCooldownLeft(calcRemainingCooldown(billRequestedAt));
+    if (!billRequestedAt || calcRemainingCooldown(billRequestedAt) <= 0) return;
+    const timer = window.setInterval(() => {
+      setBillCooldownLeft(calcRemainingCooldown(billRequestedAt));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [billRequestedAt]);
+
+  const displayOrders = orders.length > 0 ? orders : trackedOrder ? [trackedOrder] : [];
+  const primaryOrder = displayOrders[displayOrders.length - 1] ?? trackedOrder;
+  const grandTotalMinor = displayOrders.reduce((s, o) => s + Number(o.totals?.totalMinor ?? 0), 0);
+  const currency = primaryOrder?.totals?.currency || 'INR';
+
+  const isTakeAwayPending = displayOrders.some(
+    (o) => o.orderType === 'TAKEAWAY' && o.status === 'PENDING_WAITER'
+  );
+  const pendingTakeAwayOrder = displayOrders.find(
+    (o) => o.orderType === 'TAKEAWAY' && o.status === 'PENDING_WAITER'
+  );
   const isTakeAwayConfirmed =
-    trackedOrder?.orderType === 'TAKEAWAY' &&
-    ['PAID', 'BILLED', 'IN_KITCHEN', 'READY', 'SERVED'].includes(trackedOrder.status);
+    primaryOrder?.orderType === 'TAKEAWAY' &&
+    ['PAID', 'BILLED', 'IN_KITCHEN', 'READY', 'SERVED'].includes(primaryOrder.status);
+
+  const isBillAccepted = Boolean(
+    activeBillRequest && ['ACKNOWLEDGED', 'COMPLETED', 'CLOSED'].includes(activeBillRequest.status)
+  );
+  const isBillWaiting =
+    !isBillAccepted &&
+    Boolean(
+      activeBillRequest?.status === 'OPEN' ||
+        billRequested ||
+        displayOrders.some((o) => o.status === 'BILL_REQUESTED')
+    );
 
   const canRequestBill = Boolean(
-    trackedOrder &&
-      trackedOrder.tableId &&
+    primaryOrder &&
+      primaryOrder.tableId &&
       onRequestBill &&
-      !['BILL_REQUESTED', 'BILLED', 'PAID', 'CANCELLED', 'DRAFT'].includes(trackedOrder.status)
+      !isBillAccepted &&
+      !['BILLED', 'PAID', 'CANCELLED', 'DRAFT'].includes(primaryOrder.status) &&
+      (!isBillWaiting || billCooldownLeft === 0)
   );
 
   return (
     <div style={{ maxWidth: 640, margin: '0 auto' }}>
       <PageHeader title="Order Status" subtitle="Follow your order in real time." />
-      {trackedOrder ? (
+      {displayOrders.length > 0 && primaryOrder ? (
         <div className="k-card">
-          {isTakeAwayPending && (
+          {isTakeAwayPending && pendingTakeAwayOrder && (
             <div
               style={{
                 marginBottom: 18,
@@ -51,8 +101,8 @@ export function OrderTrackingPage({
                 Go to counter to confirm the order
               </div>
               <div style={{ marginTop: 8, fontSize: 15, fontWeight: 600 }}>
-                Order <span className="k-mono">{trackedOrder.orderNumber}</span> · Show this at the cashier counter &amp; pay{' '}
-                <strong>{formatMoneyMinor(trackedOrder.totals.totalMinor)}</strong> to send to kitchen.
+                Order <span className="k-mono">{pendingTakeAwayOrder.orderNumber}</span> · Show this at the cashier counter &amp; pay{' '}
+                <strong>{formatMoneyMinor(pendingTakeAwayOrder.totals.totalMinor, currency)}</strong> to send to kitchen.
               </div>
             </div>
           )}
@@ -69,61 +119,99 @@ export function OrderTrackingPage({
               }}
             >
               <div style={{ fontSize: 18, fontWeight: 800 }}>
-                {kitchenStatus === 'READY' || trackedOrder.status === 'READY'
+                {kitchenStatus === 'READY' || primaryOrder.status === 'READY'
                   ? 'Order Ready for Take Away Pickup!'
-                  : kitchenStatus === 'SERVED' || trackedOrder.status === 'SERVED'
+                  : kitchenStatus === 'SERVED' || primaryOrder.status === 'SERVED'
                     ? 'Order Picked Up'
                     : 'Confirmed & Paid — Sent to Kitchen'}
               </div>
               <div style={{ marginTop: 4, fontSize: 13 }}>
-                Receipt generated for <strong className="k-mono">{trackedOrder.orderNumber}</strong>
+                Receipt generated for <strong className="k-mono">{primaryOrder.orderNumber}</strong>
                 {kitchenStatus ? ` · Kitchen: ${kitchenStatus.replace(/_/g, ' ')}` : ''}.
               </div>
             </div>
           )}
 
-          <div className="k-between">
-            <div>
-              <strong className="k-mono" style={{ fontSize: 18 }}>{trackedOrder.orderNumber}</strong>
-              <div className="k-muted" style={{ marginTop: 2 }}>
-                {trackedOrder.orderType === 'TAKEAWAY' ? 'Take Away' : 'Dine In'}
-                {trackedOrder.tableNumber ? ` · Table ${trackedOrder.tableNumber}` : ''}
-              </div>
+          {activeWaiterCall && (
+            <div className="k-banner k-banner-info" style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <BellRing size={16} />
+              <span>
+                {activeWaiterCall.status === 'ACKNOWLEDGED'
+                  ? `Waiter accepted your call${activeWaiterCall.acknowledgedByName ? ` (${activeWaiterCall.acknowledgedByName})` : ''} — coming to your table.`
+                  : 'Waiter has been notified and will come to your table shortly.'}
+              </span>
             </div>
-            <StatusBadge status={trackedOrder.status} />
-          </div>
+          )}
 
-          <div style={{ margin: '14px 0' }}>
-            {trackedOrder.items.map((it) => (
-              <div key={it.lineId} className="k-between" style={{ padding: '7px 0', borderBottom: '1px solid var(--border)' }}>
-                <span>
-                  <strong>{it.quantity}×</strong> {it.nameSnapshot}
-                  {it.variantName ? ` (${it.variantName})` : ''}
-                </span>
-                <StatusBadge status={it.kitchenStatus} />
+          {(isBillAccepted || isBillWaiting) && (
+            <div className="k-banner k-banner-warning" style={{ marginBottom: 14 }}>
+              {isBillAccepted
+                ? 'Bill request accepted. Your waiter / cashier is bringing the bill shortly.'
+                : billCooldownLeft > 0
+                  ? 'Bill requested. Your waiter / cashier will bring the bill to your table shortly.'
+                  : 'Waiting for waiter response. You can tap Request Bill Again if needed.'}
+            </div>
+          )}
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {displayOrders.map((ord, idx) => (
+              <div
+                key={ord.id}
+                style={{
+                  paddingBottom: idx < displayOrders.length - 1 ? 12 : 0,
+                  borderBottom: idx < displayOrders.length - 1 ? '1px dashed var(--border)' : 'none',
+                }}
+              >
+                <div className="k-between" style={{ marginBottom: 8 }}>
+                  <div>
+                    <strong className="k-mono" style={{ fontSize: 16 }}>{ord.orderNumber}</strong>
+                    <div className="k-muted" style={{ fontSize: 12.5, marginTop: 2 }}>
+                      {ord.orderType === 'TAKEAWAY' ? 'Take Away' : 'Dine In'}
+                      {ord.tableNumber ? ` · Table ${ord.tableNumber}` : ''}
+                      {displayOrders.length > 1 ? ` · Round ${idx + 1}` : ''}
+                    </div>
+                  </div>
+                  <StatusBadge status={ord.status} />
+                </div>
+
+                <div>
+                  {ord.items.map((it) => (
+                    <div key={it.lineId} className="k-between" style={{ padding: '7px 0', borderBottom: '1px solid var(--border)' }}>
+                      <span>
+                        <strong>{it.quantity}×</strong> {it.nameSnapshot}
+                        {it.variantName ? ` (${it.variantName})` : ''}
+                      </span>
+                      <StatusBadge status={it.kitchenStatus} />
+                    </div>
+                  ))}
+                </div>
               </div>
             ))}
           </div>
 
-          <div className="k-between" style={{ fontSize: 16 }}>
-            <span>Total</span>
-            <strong>{formatMoneyMinor(trackedOrder.totals.totalMinor)}</strong>
+          <div className="k-between" style={{ fontSize: 17, marginTop: 14, paddingTop: 10, borderTop: '1.5px solid var(--border)' }}>
+            <span>{displayOrders.length > 1 ? `Combined Total (${displayOrders.length} orders)` : 'Total'}</span>
+            <strong>{formatMoneyMinor(grandTotalMinor, currency)}</strong>
           </div>
-
-          {trackedOrder.status === 'BILL_REQUESTED' && (
-            <div className="k-banner k-banner-warning" style={{ marginTop: 14 }}>
-              Bill requested. Your waiter / cashier will bring the bill to your table shortly.
-            </div>
-          )}
 
           <div style={{ marginTop: 16, display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
             {onBrowseMenu && (
               <button type="button" className="k-btn" onClick={onBrowseMenu}>
                 <UtensilsCrossed size={15} />
-                Order More Food
+                Add More Food
               </button>
             )}
-            {canRequestBill && (
+            {isBillAccepted ? (
+              <button type="button" className="k-btn" style={{ marginLeft: 'auto' }} disabled>
+                <Receipt size={15} />
+                Bill Requested ✓ · Accepted
+              </button>
+            ) : isBillWaiting && billCooldownLeft > 0 ? (
+              <button type="button" className="k-btn" style={{ marginLeft: 'auto' }} disabled>
+                <Receipt size={15} />
+                {`Bill Requested ✓ (${billCooldownLeft}s)`}
+              </button>
+            ) : canRequestBill ? (
               <button
                 type="button"
                 className="k-btn k-btn-primary"
@@ -132,16 +220,20 @@ export function OrderTrackingPage({
                 onClick={async () => {
                   setRequesting(true);
                   try {
-                    await onRequestBill?.(trackedOrder);
+                    await onRequestBill?.(primaryOrder);
                   } finally {
                     setRequesting(false);
                   }
                 }}
               >
                 <Receipt size={15} />
-                {requesting ? 'Requesting Bill...' : 'Request Bill'}
+                {requesting
+                  ? 'Requesting Bill...'
+                  : isBillWaiting
+                    ? 'Request Bill Again'
+                    : 'Request Bill'}
               </button>
-            )}
+            ) : null}
           </div>
         </div>
       ) : (

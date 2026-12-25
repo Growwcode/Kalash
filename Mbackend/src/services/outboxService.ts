@@ -41,18 +41,48 @@ export async function recordAndBroadcast(
       // best-effort
     }
     if (branchId && branchId.trim() && topicCategory) {
+      const envelope = {
+        eventId: id,
+        eventType,
+        aggregateType,
+        aggregateId,
+        branchId,
+        occurredAt: now,
+        payload,
+      };
       try {
-        broadcastTopic(`/topic/branches/${branchId}/${topicCategory}`, {
+        broadcastTopic(`/topic/branches/${branchId}/${topicCategory}`, envelope);
+      } catch {
+        // best-effort
+      }
+
+      const tableId = typeof payload?.tableId === 'string' && payload.tableId.trim() ? payload.tableId.trim() : null;
+      const orderId =
+        typeof payload?.orderId === 'string' && payload.orderId.trim()
+          ? payload.orderId.trim()
+          : aggregateType.toUpperCase() === 'ORDER' && aggregateId
+            ? String(aggregateId)
+            : null;
+      if (tableId || orderId) {
+        const publicEnvelope = {
           eventId: id,
           eventType,
           aggregateType,
           aggregateId,
           branchId,
           occurredAt: now,
-          payload,
-        });
-      } catch {
-        // best-effort
+          payload: {
+            tableId,
+            orderId,
+            status: payload?.status ?? null,
+          },
+        };
+        try {
+          if (tableId) broadcastTopic(`/topic/public/tables/${tableId}`, publicEnvelope);
+          if (orderId) broadcastTopic(`/topic/public/orders/${orderId}`, publicEnvelope);
+        } catch {
+          // best-effort
+        }
       }
     }
   });

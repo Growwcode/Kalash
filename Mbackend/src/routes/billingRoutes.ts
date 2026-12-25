@@ -159,6 +159,8 @@ async function createInvoiceForOrder(
   await recordAndBroadcast(order.tenantId, order.branchId, 'INVOICE', invoice._id, 1, 'InvoiceIssued', 'orders', {
     invoiceNumber: invoice.invoiceNumber,
     orderNumber: order.orderNumber,
+    orderId: String(order._id),
+    tableId: order.tableId ?? null,
     totalMinor: invoice.totalMinor,
   });
   return invoice;
@@ -236,6 +238,8 @@ async function capturePaymentForInvoice(
     }
     await recordAndBroadcast(invoice.tenantId, invoice.branchId, 'ORDER', invoice.orderId, 1, 'OrderPaid', 'orders', {
       invoiceId: String(invoice._id),
+      orderId: String(invoice.orderId),
+      tableId: order?.tableId ?? null,
       status: 'PAID',
     });
   }
