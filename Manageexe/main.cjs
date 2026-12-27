@@ -1,10 +1,11 @@
-const { app, BrowserWindow, Menu, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
 const net = require('net');
 const path = require('path');
 const tls = require('tls');
+const { createLocalBackupManager } = require('./localBackup.cjs');
 
 const DEFAULT_API_URL = (process.env.KALAS_API_URL || 'http://localhost:8080').trim().replace(/\/+$/, '');
 const WEB_DIR = path.join(__dirname, 'web');
@@ -33,6 +34,12 @@ let settingsWindow = null;
 let localServer = null;
 let localBaseUrl = '';
 let currentConfig = { apiBaseUrl: DEFAULT_API_URL };
+let isQuitting = false;
+
+const backupManager = createLocalBackupManager({
+  getApiBaseUrl: () => currentConfig.apiBaseUrl,
+  getBaseDir: () => path.join(app.getPath('documents'), 'KalasData'),
+});
 
 function configFilePath() {
   return path.join(app.getPath('userData'), 'kalas-config.json');
@@ -85,6 +92,22 @@ function proxyHttpRequest(req, res) {
   const transport = isHttps ? https : http;
   const headers = { ...req.headers, host: target.host };
 
+  // Keep bearer token in memory only to run automatic local PC backups
+  const reqUrlStr = req.url || '/';
+  const authHeader = req.headers.authorization || '';
+  if (reqUrlStr.startsWith('/api/v1/auth/logout')) {
+    backupManager.clearAuth();
+  } else if (reqUrlStr.startsWith('/api/v1/') && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    const branchId = target.searchParams.get('branchId') || req.headers['x-branch-id'] || null;
+    backupManager.noteAuth(token, branchId ? String(branchId) : null);
+  }
+
+  const isMutating =
+    ['POST', 'PATCH', 'PUT', 'DELETE'].includes(String(req.method || 'GET').toUpperCase()) &&
+    reqUrlStr.startsWith('/api/v1/') &&
+    !reqUrlStr.startsWith('/api/v1/auth/');
+
   const proxyReq = transport.request(
     {
       protocol: target.protocol,
@@ -95,6 +118,9 @@ function proxyHttpRequest(req, res) {
       headers,
     },
     (proxyRes) => {
+      if (isMutating && proxyRes.statusCode >= 200 && proxyRes.statusCode < 300) {
+        backupManager.scheduleBackup('change');
+      }
       res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
       proxyRes.pipe(res);
     }
@@ -266,6 +292,34 @@ function buildAppMenu() {
           click: () => openServerSettings(),
         },
         {
+          label: 'Backup Data Now',
+          accelerator: 'CmdOrCtrl+Shift+B',
+          click: async () => {
+            const res = await backupManager.runBackup('manual');
+            if (res.ok) {
+              dialog.showMessageBox(mainWindow || undefined, {
+                type: 'info',
+                title: 'Local Backup Complete',
+                message: `Saved ${res.datasetsSaved} datasets to your PC.`,
+                detail: `Folder:\n${res.dailyFolder}\n\n(Passwords & login tokens are never saved.)`,
+              });
+            } else {
+              dialog.showMessageBox(mainWindow || undefined, {
+                type: 'warning',
+                title: 'Local Backup',
+                message: res.error || 'Backup could not run.',
+              });
+            }
+          },
+        },
+        {
+          label: 'Open Local Data Folder',
+          click: () => {
+            shell.openPath(backupManager.getTargetFolder()).catch(() => {});
+          },
+        },
+        { type: 'separator' },
+        {
           label: 'Print',
           accelerator: 'CmdOrCtrl+P',
           click: () => {
@@ -352,6 +406,9 @@ if (!gotLock) {
   });
 
   ipcMain.handle('kalas:get-config', () => ({ ...currentConfig, version: app.getVersion() }));
+  ipcMain.handle('kalas:get-backup-status', () => backupManager.getStatus());
+  ipcMain.handle('kalas:run-backup', () => backupManager.runBackup('manual'));
+  ipcMain.handle('kalas:open-data-folder', () => shell.openPath(backupManager.getTargetFolder()));
   ipcMain.handle('kalas:save-config', (_event, next) => {
     const saved = saveConfig(next || {});
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -374,6 +431,20 @@ if (!gotLock) {
     buildAppMenu();
     await startLocalServer();
     createMainWindow();
+  });
+
+  app.on('before-quit', (event) => {
+    backupManager.stopTimers();
+    if (!isQuitting && backupManager.getStatus().loggedIn) {
+      isQuitting = true;
+      event.preventDefault();
+      Promise.race([
+        backupManager.runBackup('quit').catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 4500)),
+      ]).finally(() => {
+        app.quit();
+      });
+    }
   });
 
   app.on('window-all-closed', () => {
