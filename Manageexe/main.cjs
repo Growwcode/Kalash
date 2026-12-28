@@ -9,6 +9,7 @@ const { createLocalBackupManager } = require('./localBackup.cjs');
 
 const DEFAULT_API_URL = (process.env.KALAS_API_URL || 'http://localhost:8080').trim().replace(/\/+$/, '');
 const WEB_DIR = path.join(__dirname, 'web');
+const APP_ICON_PATH = path.join(__dirname, 'build', 'icon.ico');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -268,6 +269,7 @@ function openServerSettings() {
     parent: mainWindow || undefined,
     modal: Boolean(mainWindow),
     title: 'Backend Server Settings',
+    icon: APP_ICON_PATH,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -370,6 +372,7 @@ function createMainWindow() {
     minWidth: 1024,
     minHeight: 640,
     title: 'Kalas Management',
+    icon: APP_ICON_PATH,
     backgroundColor: '#f1f2f4',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
