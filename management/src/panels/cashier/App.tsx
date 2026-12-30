@@ -340,6 +340,8 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const liveFetchInFlightRef = useRef(false);
   const liveFetchQueuedRef = useRef(false);
   const liveDebounceTimerRef = useRef<number | null>(null);
+  const pendingScopesRef = useRef<Set<'full' | 'tickets' | 'orders' | 'billing' | 'shifts'>>(new Set());
+  const scopedTimerRef = useRef<number | null>(null);
 
   const loadStaticCatalog = useCallback(async () => {
     if (!user || !activeBranchId) return;
@@ -467,18 +469,78 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   }, [loadData]);
 
   useEffect(() => {
-    if (!user || !activeBranchId) return;
-    const id = window.setInterval(() => {
-      void loadLiveState();
-    }, 8000);
     return () => {
-      window.clearInterval(id);
       if (liveDebounceTimerRef.current !== null) {
         window.clearTimeout(liveDebounceTimerRef.current);
         liveDebounceTimerRef.current = null;
       }
+      if (scopedTimerRef.current !== null) {
+        window.clearTimeout(scopedTimerRef.current);
+        scopedTimerRef.current = null;
+      }
     };
-  }, [activeBranchId, loadLiveState, user]);
+  }, []);
+
+  const flushScopedRefresh = useCallback(async () => {
+    if (!user || !activeBranchId) return;
+    const scopes = Array.from(pendingScopesRef.current);
+    pendingScopesRef.current.clear();
+    if (scopes.length === 0) return;
+    if (scopes.includes('full')) {
+      await loadLiveState();
+      return;
+    }
+    const jobs: Promise<void>[] = [];
+    if (scopes.includes('tickets')) {
+      jobs.push(
+        api.get<KitchenTicketDto[]>(`/api/v1/kitchen/tickets?branchId=${activeBranchId}`)
+          .then((rows) => {
+            setKotLoadError(null);
+            setTickets(rows);
+          })
+          .catch((err) => {
+            setKotLoadError(err instanceof Error ? err.message : 'Unable to load kitchen tickets');
+          })
+      );
+    }
+    if (scopes.includes('orders')) {
+      jobs.push(api.get<OrderDto[]>(`/api/v1/orders?branchId=${activeBranchId}`).then(setOrders).catch(() => undefined));
+    }
+    if (scopes.includes('billing')) {
+      jobs.push(
+        Promise.allSettled([
+          api.get<DiningTableDto[]>(`/api/v1/tables?branchId=${activeBranchId}`),
+          api.get<OrderDto[]>(`/api/v1/orders?branchId=${activeBranchId}`),
+          api.get<InvoiceDto[]>(`/api/v1/bills?branchId=${activeBranchId}`),
+          api.get<PaymentDto[]>(`/api/v1/payments?branchId=${activeBranchId}`),
+          api.get<CashShiftDto[]>(`/api/v1/cash-shifts?branchId=${activeBranchId}`),
+        ]).then(([t, o, b, p, s]) => {
+          if (t.status === 'fulfilled') setTables(t.value);
+          if (o.status === 'fulfilled') setOrders(o.value);
+          if (b.status === 'fulfilled') setInvoices(b.value);
+          if (p.status === 'fulfilled') setPayments(p.value);
+          if (s.status === 'fulfilled') setShifts(s.value);
+        })
+      );
+    } else if (scopes.includes('shifts')) {
+      jobs.push(api.get<CashShiftDto[]>(`/api/v1/cash-shifts?branchId=${activeBranchId}`).then(setShifts).catch(() => undefined));
+    }
+    await Promise.all(jobs);
+  }, [activeBranchId, api, loadLiveState, user]);
+
+  const scheduleScopedRefresh = useCallback(
+    (scope: 'full' | 'tickets' | 'orders' | 'billing' | 'shifts', delayMs = 350) => {
+      pendingScopesRef.current.add(scope);
+      if (scopedTimerRef.current !== null) {
+        window.clearTimeout(scopedTimerRef.current);
+      }
+      scopedTimerRef.current = window.setTimeout(() => {
+        scopedTimerRef.current = null;
+        void flushScopedRefresh();
+      }, delayMs);
+    },
+    [flushScopedRefresh]
+  );
 
   useEffect(() => {
     if (!activeBranchId) return;
@@ -521,25 +583,103 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     }
   }, [activeBranchId, hydratedBranchId, orderType, selectedTableId, selectedChairNumbers, editingOrder]);
 
-  useRealtimeBranch({
+  const { connected: socketConnected } = useRealtimeBranch({
     accessToken,
     branchId: activeBranchId || null,
     topics: ['orders', 'kitchen'],
     onEvent: (msg) => {
-      if (msg.eventType === 'BillRequested') {
-        const seat = String(msg.payload?.seatLabel ?? (msg.payload?.tableNumber ? `Table ${msg.payload.tableNumber}` : 'A table'));
+      const evt = msg.eventType;
+      const payload = msg.payload as Record<string, unknown> | undefined;
+
+      if (evt === 'BillRequested') {
+        const seat = String(payload?.seatLabel ?? (payload?.tableNumber ? `Table ${payload.tableNumber}` : 'A table'));
         pushToast(`Bill requested by ${seat}`, 'info');
-      } else if (msg.eventType === 'OrderCreated') {
-        const num = String(msg.payload?.orderNumber ?? '');
-        const tableLabel = msg.payload?.tableNumber ? `Table ${msg.payload.tableNumber}` : 'No Table';
-        const by = msg.payload?.createdByName ? ` (${msg.payload.createdByName})` : '';
+      } else if (evt === 'OrderCreated') {
+        const num = String(payload?.orderNumber ?? '');
+        const tableLabel = payload?.tableNumber ? `Table ${payload.tableNumber}` : 'No Table';
+        const by = payload?.createdByName ? ` (${payload.createdByName})` : '';
         if (num) {
           pushToast(`New order ${num} · ${tableLabel}${by}`, 'info');
         }
       }
+
+      if (payload && typeof payload.id === 'string' && Array.isArray(payload.items) && typeof payload.status === 'string') {
+        const ord = payload as unknown as OrderDto;
+        upsertOrderLocal(ord);
+        if (editingOrderRef.current?.id === ord.id) {
+          setEditingOrder(ord);
+        }
+        return;
+      }
+      if (evt === 'TableDeleted' && typeof payload?.id === 'string') {
+        setTables((prev) => prev.filter((t) => t.id !== payload.id));
+        return;
+      }
+      if (payload && typeof payload.id === 'string' && typeof payload.tableNumber === 'string' && typeof payload.capacity === 'number') {
+        const tbl = payload as unknown as DiningTableDto;
+        setTables((prev) => {
+          const idx = prev.findIndex((t) => t.id === tbl.id);
+          if (idx >= 0) {
+            const copy = [...prev];
+            copy[idx] = tbl;
+            return copy;
+          }
+          return [...prev, tbl];
+        });
+        return;
+      }
+      if (payload && typeof payload.id === 'string' && typeof payload.reason === 'string') {
+        const call = payload as unknown as WaiterCallDto;
+        setWaiterCalls((prev) => {
+          const idx = prev.findIndex((c) => c.id === call.id);
+          if (idx >= 0) {
+            const copy = [...prev];
+            copy[idx] = call;
+            return copy;
+          }
+          return [call, ...prev];
+        });
+        return;
+      }
+      if (evt === 'CashShiftUpdated') {
+        if (payload && typeof payload.id === 'string' && typeof payload.openingFloatMinor === 'number') {
+          const sh = payload as unknown as CashShiftDto;
+          setShifts((prev) => {
+            const idx = prev.findIndex((s) => s.id === sh.id);
+            if (idx >= 0) {
+              const copy = [...prev];
+              copy[idx] = sh;
+              return copy;
+            }
+            return [sh, ...prev];
+          });
+          return;
+        }
+        scheduleScopedRefresh('shifts', 350);
+        return;
+      }
+      if (evt === 'KitchenTicketStarted' || evt === 'KitchenItemReady' || evt === 'KitchenTicketCompleted' || evt === 'KitchenTicketRecalled') {
+        scheduleScopedRefresh('tickets', 350);
+        if (evt === 'KitchenItemReady' || evt === 'KitchenTicketCompleted' || evt === 'KitchenTicketStarted') {
+          scheduleScopedRefresh('orders', 350);
+        }
+        return;
+      }
+      if (evt === 'InvoiceIssued' || evt === 'OrderPaid') {
+        scheduleScopedRefresh('billing', 350);
+        return;
+      }
       scheduleLiveRefresh(300);
     },
   });
+
+  const prevSocketConnectedRef = useRef(false);
+  useEffect(() => {
+    if (socketConnected && !prevSocketConnectedRef.current && user && activeBranchId) {
+      scheduleLiveRefresh(100);
+    }
+    prevSocketConnectedRef.current = socketConnected;
+  }, [activeBranchId, scheduleLiveRefresh, socketConnected, user]);
 
   const derivedWaiters = useMemo(() => {
     if (staffList.length > 0) return staffList;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ClipboardList,
@@ -47,6 +47,28 @@ const ROUTES = [
 
 type ManagerRoute = (typeof ROUTES)[number];
 
+function upsertById<T extends { id: string }>(prev: T[], nextItem: T, prepend = false): T[] {
+  const idx = prev.findIndex((x) => x.id === nextItem.id);
+  if (idx >= 0) {
+    const copy = [...prev];
+    copy[idx] = nextItem;
+    return copy;
+  }
+  return prepend ? [nextItem, ...prev] : [...prev, nextItem];
+}
+
+function isOrderPayload(payload: Record<string, unknown> | undefined): payload is Record<string, unknown> & OrderDto {
+  return Boolean(payload && typeof payload.id === 'string' && Array.isArray(payload.items) && typeof payload.status === 'string');
+}
+
+function isTablePayload(payload: Record<string, unknown> | undefined): payload is Record<string, unknown> & DiningTableDto {
+  return Boolean(payload && typeof payload.id === 'string' && typeof payload.tableNumber === 'string' && typeof payload.capacity === 'number');
+}
+
+function isApprovalPayload(payload: Record<string, unknown> | undefined): payload is Record<string, unknown> & ApprovalRequestDto {
+  return Boolean(payload && typeof payload.id === 'string' && typeof payload.orderId === 'string' && typeof payload.status === 'string');
+}
+
 const NAV: { id: ManagerRoute; label: string; icon: React.ReactNode }[] = [
   { id: 'dashboard', label: 'Operations Dashboard', icon: <LayoutDashboard size={16} /> },
   { id: 'orders', label: 'Live Orders', icon: <ClipboardList size={16} /> },
@@ -79,27 +101,40 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const [dataLoading, setDataLoading] = useState(false);
   const [initialLoaded, setInitialLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const pendingScopesRef = useRef<Set<'live' | 'tickets' | 'billing' | 'dashboard'>>(new Set());
+  const debounceTimerRef = useRef<number | null>(null);
+  const prevConnectedRef = useRef(false);
 
   useEffect(() => {
     setInitialLoaded(false);
+    pendingScopesRef.current.clear();
   }, [activeBranchId, user?.id]);
 
-  const loadData = useCallback(async () => {
+  const loadStaticData = useCallback(async () => {
     if (!user || !activeBranchId) return;
-    setDataLoading(true);
-    setLoadError(null);
+    const results = await Promise.allSettled([
+      api.get<StaffMemberDto[]>(`/api/v1/staff?branchId=${activeBranchId}`),
+      api.get<IngredientDto[]>(`/api/v1/inventory/summary?branchId=${activeBranchId}`),
+      api.get<FeedbackDto[]>(`/api/v1/feedback?branchId=${activeBranchId}`),
+      api.get<ExpenseDto[]>(`/api/v1/expenses?branchId=${activeBranchId}`),
+      api.get<FloorSectionDto[]>(`/api/v1/tables/sections?branchId=${activeBranchId}`),
+    ]);
+    if (results[0].status === 'fulfilled') setStaff(results[0].value);
+    if (results[1].status === 'fulfilled') setIngredients(results[1].value);
+    if (results[2].status === 'fulfilled') setFeedbacks(results[2].value);
+    if (results[3].status === 'fulfilled') setExpenses(results[3].value);
+    if (results[4].status === 'fulfilled') setSections(results[4].value);
+  }, [activeBranchId, api, user]);
+
+  const loadLiveSnapshot = useCallback(async () => {
+    if (!user || !activeBranchId) return;
     const results = await Promise.allSettled([
       api.get<Record<string, unknown>>(`/api/v1/manager/dashboard?branchId=${activeBranchId}`),
       api.get<OrderDto[]>(`/api/v1/orders/live?branchId=${activeBranchId}`),
       api.get<DiningTableDto[]>(`/api/v1/tables?branchId=${activeBranchId}`),
-      api.get<StaffMemberDto[]>(`/api/v1/staff?branchId=${activeBranchId}`),
       api.get<KitchenTicketDto[]>(`/api/v1/kitchen/tickets?branchId=${activeBranchId}`),
-      api.get<IngredientDto[]>(`/api/v1/inventory/summary?branchId=${activeBranchId}`),
       api.get<ApprovalRequestDto[]>(`/api/v1/approvals?branchId=${activeBranchId}`),
-      api.get<FeedbackDto[]>(`/api/v1/feedback?branchId=${activeBranchId}`),
       api.get<CashShiftDto[]>(`/api/v1/cash-shifts?branchId=${activeBranchId}`),
-      api.get<ExpenseDto[]>(`/api/v1/expenses?branchId=${activeBranchId}`),
-      api.get<FloorSectionDto[]>(`/api/v1/tables/sections?branchId=${activeBranchId}`),
       api.get<OrderDto[]>(`/api/v1/orders?branchId=${activeBranchId}`),
     ]);
 
@@ -116,33 +151,151 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     pick<Record<string, unknown>>(0, setDashboard);
     pick<OrderDto[]>(1, setOrders);
     pick<DiningTableDto[]>(2, setTables);
-    pick<StaffMemberDto[]>(3, setStaff);
-    pick<KitchenTicketDto[]>(4, setTickets);
-    pick<IngredientDto[]>(5, setIngredients);
-    pick<ApprovalRequestDto[]>(6, setApprovals);
-    pick<FeedbackDto[]>(7, setFeedbacks);
-    pick<CashShiftDto[]>(8, setShifts);
-    pick<ExpenseDto[]>(9, setExpenses);
-    pick<FloorSectionDto[]>(10, setSections);
-    pick<OrderDto[]>(11, setAllOrders);
+    pick<KitchenTicketDto[]>(3, setTickets);
+    pick<ApprovalRequestDto[]>(4, setApprovals);
+    pick<CashShiftDto[]>(5, setShifts);
+    pick<OrderDto[]>(6, setAllOrders);
 
     if (errors.length > 0) {
       setLoadError(`${errors.length} endpoint(s) failed (${errors[0]})`);
+    } else {
+      setLoadError(null);
     }
-    setInitialLoaded(true);
-    setDataLoading(false);
   }, [activeBranchId, api, user]);
+
+  const loadData = useCallback(async () => {
+    if (!user || !activeBranchId) return;
+    setDataLoading(true);
+    setLoadError(null);
+    try {
+      await Promise.all([loadLiveSnapshot(), loadStaticData()]);
+    } finally {
+      setInitialLoaded(true);
+      setDataLoading(false);
+    }
+  }, [activeBranchId, loadLiveSnapshot, loadStaticData, user]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
+  const flushPendingScopes = useCallback(async () => {
+    if (!user || !activeBranchId) return;
+    const scopes = Array.from(pendingScopesRef.current);
+    pendingScopesRef.current.clear();
+    if (scopes.length === 0) return;
+    if (scopes.includes('live')) {
+      await loadLiveSnapshot();
+      return;
+    }
+    const jobs: Promise<void>[] = [];
+    if (scopes.includes('tickets')) {
+      jobs.push(api.get<KitchenTicketDto[]>(`/api/v1/kitchen/tickets?branchId=${activeBranchId}`).then(setTickets).catch(() => undefined));
+    }
+    if (scopes.includes('billing')) {
+      jobs.push(
+        Promise.allSettled([
+          api.get<OrderDto[]>(`/api/v1/orders/live?branchId=${activeBranchId}`),
+          api.get<OrderDto[]>(`/api/v1/orders?branchId=${activeBranchId}`),
+          api.get<CashShiftDto[]>(`/api/v1/cash-shifts?branchId=${activeBranchId}`),
+        ]).then(([l, a, s]) => {
+          if (l.status === 'fulfilled') setOrders(l.value);
+          if (a.status === 'fulfilled') setAllOrders(a.value);
+          if (s.status === 'fulfilled') setShifts(s.value);
+        })
+      );
+    }
+    if (scopes.includes('dashboard') || scopes.includes('billing')) {
+      jobs.push(api.get<Record<string, unknown>>(`/api/v1/manager/dashboard?branchId=${activeBranchId}`).then(setDashboard).catch(() => undefined));
+    }
+    await Promise.all(jobs);
+  }, [activeBranchId, api, loadLiveSnapshot, user]);
+
+  const scheduleScopedSync = useCallback(
+    (scope: 'live' | 'tickets' | 'billing' | 'dashboard', delayMs = 1000) => {
+      pendingScopesRef.current.add(scope);
+      if (typeof document !== 'undefined' && document.hidden) {
+        return;
+      }
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null;
+        void flushPendingScopes();
+      }, delayMs);
+    },
+    [flushPendingScopes]
+  );
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (!document.hidden && pendingScopesRef.current.size > 0) {
+        void flushPendingScopes();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+    };
+  }, [flushPendingScopes]);
+
   const { connected } = useRealtimeBranch({
     accessToken,
     branchId: activeBranchId || null,
     topics: ['orders', 'kitchen'],
-    onEvent: () => void loadData(),
+    onEvent: (msg) => {
+      const evt = msg.eventType;
+      const payload = msg.payload as Record<string, unknown> | undefined;
+
+      if (isOrderPayload(payload)) {
+        setAllOrders((prev) => upsertById(prev, payload, evt === 'OrderCreated'));
+        setOrders((prev) => {
+          if (['PAID', 'CANCELLED'].includes(payload.status)) {
+            return prev.filter((o) => o.id !== payload.id);
+          }
+          return upsertById(prev, payload, evt === 'OrderCreated');
+        });
+        if (section === 'dashboard') scheduleScopedSync('dashboard', 2000);
+        return;
+      }
+      if (evt === 'TableDeleted' && typeof payload?.id === 'string') {
+        setTables((prev) => prev.filter((t) => t.id !== payload.id));
+        return;
+      }
+      if (isTablePayload(payload)) {
+        setTables((prev) => upsertById(prev, payload));
+        return;
+      }
+      if (isApprovalPayload(payload)) {
+        setApprovals((prev) => upsertById(prev, payload, evt === 'ApprovalRequested'));
+        return;
+      }
+      if (evt === 'KitchenTicketStarted' || evt === 'KitchenItemReady' || evt === 'KitchenTicketCompleted' || evt === 'KitchenTicketRecalled') {
+        scheduleScopedSync('tickets', 1000);
+        return;
+      }
+      if (evt === 'InvoiceIssued' || evt === 'OrderPaid' || evt === 'CashShiftUpdated') {
+        scheduleScopedSync('billing', 1000);
+        return;
+      }
+      if (evt === 'WaiterCallCreated' || evt === 'WaiterCallUpdated' || evt === 'BillRequested') {
+        return;
+      }
+      scheduleScopedSync('live', 1500);
+    },
   });
+
+  useEffect(() => {
+    if (connected && !prevConnectedRef.current && user && activeBranchId && initialLoaded) {
+      scheduleScopedSync('live', 250);
+    }
+    prevConnectedRef.current = connected;
+  }, [activeBranchId, connected, initialLoaded, scheduleScopedSync, user]);
 
   if (loading || (user && activeBranchId && !initialLoaded)) {
     return <PanelLoader title="Manager Console" subtitle="Loading branch operations..." />;

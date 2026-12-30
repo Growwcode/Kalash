@@ -565,7 +565,9 @@ billingRouter.post('/cash-shifts/open', asyncHandler(async (req, res) => {
   };
   await col(COLLECTIONS.cashShifts).insertOne(doc);
   await recordAudit(actor, actor.tenantId, branchId, 'SHIFT_OPENED', 'CashShift', doc._id, `Opening cash ₹${(openingFloatMinor / 100).toFixed(2)}`);
-  sendOk(res, toDto(doc), req);
+  const dto = toDto(doc)!;
+  await recordAndBroadcast(actor.tenantId!, branchId, 'CashShift', doc._id, 1, 'CashShiftUpdated', 'orders', dto);
+  sendOk(res, dto, req);
 }));
 
 billingRouter.post('/cash-shifts/:shiftId/movements', asyncHandler(async (req, res) => {
@@ -593,7 +595,9 @@ billingRouter.post('/cash-shifts/:shiftId/movements', asyncHandler(async (req, r
     }
   );
   await recordAudit(actor, actor.tenantId, shift.branchId, `SHIFT_${type}`, 'CashShift', String(shift._id), `₹${(amountMinor / 100).toFixed(2)}${movement.reason ? ` · ${movement.reason}` : ''}`);
-  sendOk(res, toDto(await col(COLLECTIONS.cashShifts).findOne({ _id: shift._id })), req);
+  const updated = toDto(await col(COLLECTIONS.cashShifts).findOne({ _id: shift._id }))!;
+  await recordAndBroadcast(actor.tenantId!, shift.branchId, 'CashShift', String(shift._id), 2, 'CashShiftUpdated', 'orders', updated);
+  sendOk(res, updated, req);
 }));
 
 billingRouter.post('/cash-shifts/:shiftId/close', asyncHandler(async (req, res) => {
@@ -616,7 +620,9 @@ billingRouter.post('/cash-shifts/:shiftId/close', asyncHandler(async (req, res) 
     }
   );
   await recordAudit(actor, actor.tenantId, shift.branchId, 'SHIFT_CLOSED', 'CashShift', String(shift._id), `Counted ₹${(countedCashMinor / 100).toFixed(2)} (diff ₹${(varianceMinor / 100).toFixed(2)})`);
-  sendOk(res, toDto(await col(COLLECTIONS.cashShifts).findOne({ _id: shift._id })), req);
+  const updated = toDto(await col(COLLECTIONS.cashShifts).findOne({ _id: shift._id }))!;
+  await recordAndBroadcast(actor.tenantId!, shift.branchId, 'CashShift', String(shift._id), 3, 'CashShiftUpdated', 'orders', updated);
+  sendOk(res, updated, req);
 }));
 
 /**

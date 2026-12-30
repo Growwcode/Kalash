@@ -95,19 +95,18 @@ export default function App() {
     setAddToOrderTarget(null);
   }, [activeBranchId, user?.id]);
 
-  const loadData = useCallback(async () => {
+  const liveSyncTimerRef = useRef<number | null>(null);
+  const pendingWaiterScopesRef = useRef<Set<'full' | 'orders'>>(new Set());
+
+  const loadCatalog = useCallback(async () => {
     if (!user || !activeBranchId) return;
     try {
-      const [tbls, cats, items, ords, calls, hotelSettings] = await Promise.all([
-        api.get<DiningTableDto[]>(`/api/v1/waiter/tables?branchId=${activeBranchId}`),
+      const [cats, items, hotelSettings] = await Promise.all([
         api.get<MenuCategoryDto[]>('/api/v1/menu/categories'),
         api.get<MenuItemDto[]>('/api/v1/menu/items'),
-        api.get<OrderDto[]>(`/api/v1/orders/assigned?branchId=${activeBranchId}`),
-        api.get<WaiterCallDto[]>(`/api/v1/waiter/calls?branchId=${activeBranchId}`),
         api.get<HotelSettingsDto>('/api/v1/business/settings').catch(() => null),
       ]);
       const apiBase = api.getBaseUrl().replace(/\/+$/, '');
-      setTables(tbls);
       setCategories(cats);
       setMenuItems(
         items.map((m) => ({
@@ -115,9 +114,23 @@ export default function App() {
           imageUrl: m.imageUrl && m.imageUrl.startsWith('/') ? `${apiBase}${m.imageUrl}` : m.imageUrl,
         }))
       );
+      if (hotelSettings) setSettings(hotelSettings);
+    } catch {
+      // ignore background catalog errors; live data still loads
+    }
+  }, [activeBranchId, api, user]);
+
+  const loadData = useCallback(async () => {
+    if (!user || !activeBranchId) return;
+    try {
+      const [tbls, ords, calls] = await Promise.all([
+        api.get<DiningTableDto[]>(`/api/v1/waiter/tables?branchId=${activeBranchId}`),
+        api.get<OrderDto[]>(`/api/v1/orders/assigned?branchId=${activeBranchId}`),
+        api.get<WaiterCallDto[]>(`/api/v1/waiter/calls?branchId=${activeBranchId}`),
+      ]);
+      setTables(tbls);
       setOrders(ords);
       setWaiterCalls(calls);
-      if (hotelSettings) setSettings(hotelSettings);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Unable to load waiter data', 'error');
     } finally {
@@ -125,9 +138,49 @@ export default function App() {
     }
   }, [activeBranchId, api, pushToast, user]);
 
+  const flushWaiterScopes = useCallback(async () => {
+    if (!user || !activeBranchId) return;
+    const scopes = Array.from(pendingWaiterScopesRef.current);
+    pendingWaiterScopesRef.current.clear();
+    if (scopes.length === 0) return;
+    if (scopes.includes('full')) {
+      await loadData();
+      return;
+    }
+    if (scopes.includes('orders')) {
+      try {
+        const ords = await api.get<OrderDto[]>(`/api/v1/orders/assigned?branchId=${activeBranchId}`);
+        setOrders(ords);
+      } catch {
+        // ignore transient refresh failure
+      }
+    }
+  }, [activeBranchId, api, loadData, user]);
+
+  const scheduleLiveReload = useCallback(
+    (delayMs = 250, scope: 'full' | 'orders' = 'full') => {
+      pendingWaiterScopesRef.current.add(scope);
+      if (liveSyncTimerRef.current !== null) {
+        window.clearTimeout(liveSyncTimerRef.current);
+      }
+      liveSyncTimerRef.current = window.setTimeout(() => {
+        liveSyncTimerRef.current = null;
+        void flushWaiterScopes();
+      }, delayMs);
+    },
+    [flushWaiterScopes]
+  );
+
   useEffect(() => {
+    void loadCatalog();
     void loadData();
-  }, [loadData]);
+    return () => {
+      if (liveSyncTimerRef.current !== null) {
+        window.clearTimeout(liveSyncTimerRef.current);
+        liveSyncTimerRef.current = null;
+      }
+    };
+  }, [loadCatalog, loadData]);
 
   const { connected } = useRealtimeBranch({
     baseUrl: api.getBaseUrl(),
@@ -135,30 +188,84 @@ export default function App() {
     branchId: activeBranchId || null,
     topics: ['orders', 'kitchen'],
     onEvent: (msg) => {
-      if (msg.eventType === 'WaiterCalled' || msg.eventType === 'WaiterCallCreated') {
-        const seat = String(msg.payload.seatLabel ?? (msg.payload.tableNumber ? `Table ${msg.payload.tableNumber}` : 'A table'));
+      const evt = msg.eventType;
+      const payload = msg.payload as Record<string, unknown> | undefined;
+
+      if (evt === 'WaiterCalled' || evt === 'WaiterCallCreated') {
+        const seat = String(payload?.seatLabel ?? (payload?.tableNumber ? `Table ${payload.tableNumber}` : 'A table'));
         pushToast(`${seat} is calling you`, 'info');
-      } else if (msg.eventType === 'BillRequested') {
-        const seat = String(msg.payload.seatLabel ?? (msg.payload.tableNumber ? `Table ${msg.payload.tableNumber}` : 'A table'));
+      } else if (evt === 'BillRequested') {
+        const seat = String(payload?.seatLabel ?? (payload?.tableNumber ? `Table ${payload.tableNumber}` : 'A table'));
         pushToast(`${seat} asked for the bill`, 'info');
-      } else if (msg.eventType === 'OrderCreated' && String(msg.payload.status ?? '') === 'PENDING_WAITER') {
-        const table = msg.payload.tableNumber ? `Table ${String(msg.payload.tableNumber)}` : 'New order';
+      } else if (evt === 'OrderCreated' && String(payload?.status ?? '') === 'PENDING_WAITER') {
+        const table = payload?.tableNumber ? `Table ${String(payload.tableNumber)}` : 'New order';
         pushToast(`${table}: confirm order to send to kitchen`, 'info');
-      } else if (msg.eventType === 'KitchenItemReady' || msg.eventType === 'KitchenTicketCompleted') {
-        const num = String(msg.payload.orderNumber ?? msg.payload.ticketNumber ?? '');
+      } else if (evt === 'KitchenItemReady' || evt === 'KitchenTicketCompleted') {
+        const num = String(payload?.orderNumber ?? payload?.ticketNumber ?? '');
         pushToast(num ? `Food ready for ${num}` : 'Food is ready in kitchen!', 'success');
       }
-      void loadData();
+
+      if (payload && typeof payload.id === 'string' && Array.isArray(payload.items) && typeof payload.status === 'string') {
+        const ord = payload as unknown as OrderDto;
+        setOrders((prev) => {
+          if (['PAID', 'CANCELLED'].includes(ord.status)) {
+            return prev.filter((o) => o.id !== ord.id);
+          }
+          const idx = prev.findIndex((o) => o.id === ord.id);
+          if (idx >= 0) {
+            const copy = [...prev];
+            copy[idx] = ord;
+            return copy;
+          }
+          return [ord, ...prev];
+        });
+        return;
+      }
+      if (evt === 'TableDeleted' && typeof payload?.id === 'string') {
+        setTables((prev) => prev.filter((t) => t.id !== payload.id));
+        return;
+      }
+      if (payload && typeof payload.id === 'string' && typeof payload.tableNumber === 'string' && typeof payload.capacity === 'number') {
+        const tbl = payload as unknown as DiningTableDto;
+        setTables((prev) => {
+          const idx = prev.findIndex((t) => t.id === tbl.id);
+          if (idx >= 0) {
+            const copy = [...prev];
+            copy[idx] = tbl;
+            return copy;
+          }
+          return [...prev, tbl];
+        });
+        return;
+      }
+      if (payload && typeof payload.id === 'string' && typeof payload.reason === 'string') {
+        const call = payload as unknown as WaiterCallDto;
+        setWaiterCalls((prev) => {
+          const idx = prev.findIndex((c) => c.id === call.id);
+          if (idx >= 0) {
+            const copy = [...prev];
+            copy[idx] = call;
+            return copy;
+          }
+          return [call, ...prev];
+        });
+        return;
+      }
+      if (evt === 'KitchenTicketStarted' || evt === 'KitchenItemReady' || evt === 'KitchenTicketCompleted' || evt === 'KitchenTicketRecalled') {
+        scheduleLiveReload(250, 'orders');
+        return;
+      }
+      scheduleLiveReload(250, 'full');
     },
   });
 
   const prevConnectedRef = useRef(false);
   useEffect(() => {
     if (connected && !prevConnectedRef.current && user && activeBranchId) {
-      void loadData();
+      scheduleLiveReload(150, 'full');
     }
     prevConnectedRef.current = connected;
-  }, [activeBranchId, connected, loadData, user]);
+  }, [activeBranchId, connected, scheduleLiveReload, user]);
 
   if (loading || (user && activeBranchId && !initialLoaded)) {
     return <PanelLoader title="Waiter Panel" subtitle="Loading tables, orders & menu..." />;

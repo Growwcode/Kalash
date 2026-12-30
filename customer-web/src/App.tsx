@@ -829,6 +829,9 @@ export default function App() {
       setQuote(null);
       return;
     }
+    if (section !== 'cart' && section !== 'checkout') {
+      return;
+    }
     const timer = window.setTimeout(async () => {
       try {
         const res = await api.post<CartQuoteResponse>('/api/v1/customer/cart/quote', {
@@ -849,9 +852,9 @@ export default function App() {
       } catch (err) {
         pushToast(err instanceof Error ? err.message : 'Quote calculation error', 'error');
       }
-    }, 150);
+    }, 250);
     return () => window.clearTimeout(timer);
-  }, [api, cart, couponCode, orderType, pushToast, redeemPoints, selectedRestaurant, user]);
+  }, [api, cart, couponCode, orderType, pushToast, redeemPoints, section, selectedRestaurant, user]);
 
   const appendCartLine = (line: CustomerSelectedLine) => {
     const key = `${line.item.id}::${line.variantId ?? ''}::${[...line.modifierIds].sort().join(',')}::${line.notes}`;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ClipboardList,
   FileBarChart,
@@ -75,6 +75,32 @@ const ROUTES = [
 
 type HotelAdminRoute = (typeof ROUTES)[number];
 
+function upsertById<T extends { id: string }>(prev: T[], nextItem: T, prepend = false): T[] {
+  const idx = prev.findIndex((x) => x.id === nextItem.id);
+  if (idx >= 0) {
+    const copy = [...prev];
+    copy[idx] = nextItem;
+    return copy;
+  }
+  return prepend ? [nextItem, ...prev] : [...prev, nextItem];
+}
+
+function isOrderPayload(payload: Record<string, unknown> | undefined): payload is Record<string, unknown> & OrderDto {
+  return Boolean(payload && typeof payload.id === 'string' && Array.isArray(payload.items) && typeof payload.status === 'string');
+}
+
+function isTablePayload(payload: Record<string, unknown> | undefined): payload is Record<string, unknown> & DiningTableDto {
+  return Boolean(payload && typeof payload.id === 'string' && typeof payload.tableNumber === 'string' && typeof payload.capacity === 'number');
+}
+
+function isWaiterCallPayload(payload: Record<string, unknown> | undefined): payload is Record<string, unknown> & WaiterCallDto {
+  return Boolean(payload && typeof payload.id === 'string' && typeof payload.reason === 'string');
+}
+
+function isApprovalPayload(payload: Record<string, unknown> | undefined): payload is Record<string, unknown> & ApprovalRequestDto {
+  return Boolean(payload && typeof payload.id === 'string' && typeof payload.orderId === 'string' && typeof payload.status === 'string');
+}
+
 const NAV: (NavSectionItem & { id: HotelAdminRoute })[] = [
   { id: 'dashboard', label: 'Dashboard', group: 'Overview', icon: <LayoutDashboard size={16} /> },
 
@@ -130,19 +156,91 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
   const [dataLoading, setDataLoading] = useState(false);
   const [initialLoaded, setInitialLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const reportsLoadedRef = useRef(false);
+  const pendingScopesRef = useRef<Set<'live' | 'tickets' | 'billing' | 'dashboard'>>(new Set());
+  const debounceTimerRef = useRef<number | null>(null);
+  const prevConnectedRef = useRef(false);
 
   useEffect(() => {
     setInitialLoaded(false);
+    reportsLoadedRef.current = false;
+    pendingScopesRef.current.clear();
   }, [activeBranchId, user?.id]);
 
   const bQuery = activeBranchId ? `?branchId=${encodeURIComponent(activeBranchId)}` : '';
   const scopedQuery = bQuery;
 
-  const loadData = useCallback(async () => {
+  const loadStaticCatalog = useCallback(async () => {
     if (!user || !activeBranchId) return;
-    setDataLoading(true);
-    setLoadError(null);
+    const results = await Promise.allSettled([
+      api.get<HotelSettingsDto>('/api/v1/business/settings'),
+      api.get<StaffMemberDto[]>(`/api/v1/staff${bQuery}`),
+      api.get<MenuItemDto[]>('/api/v1/menu/items'),
+      api.get<MenuCategoryDto[]>('/api/v1/menu/categories'),
+      api.get<FloorSectionDto[]>(`/api/v1/tables/sections${scopedQuery}`),
+      api.get<IngredientDto[]>(`/api/v1/inventory/summary${scopedQuery}`),
+      api.get<FeedbackDto[]>(`/api/v1/feedback${scopedQuery}`),
+      api.get<CustomerProfileDto[]>('/api/v1/customers'),
+      api.get<KitchenStationDto[]>(`/api/v1/kitchen/stations?branchId=${encodeURIComponent(activeBranchId)}`),
+      api.get<PromoCouponDto[]>('/api/v1/business/coupons'),
+      api.get<CampaignRecordDto[]>('/api/v1/business/campaigns'),
+      api.get<StaffShiftLogDto[]>(`/api/v1/staff/shifts${bQuery}`),
+      api.get<ExpenseDto[]>(`/api/v1/expenses${scopedQuery}`),
+    ]);
+    const pick = <T,>(res: PromiseSettledResult<unknown>, apply: (val: T) => void) => {
+      if (res.status === 'fulfilled') apply(res.value as T);
+    };
+    pick<HotelSettingsDto>(results[0], setSettings);
+    pick<StaffMemberDto[]>(results[1], setStaff);
+    pick<MenuItemDto[]>(results[2], setMenuItems);
+    pick<MenuCategoryDto[]>(results[3], setCategories);
+    pick<FloorSectionDto[]>(results[4], setSections);
+    pick<IngredientDto[]>(results[5], setIngredients);
+    pick<FeedbackDto[]>(results[6], setFeedbacks);
+    pick<CustomerProfileDto[]>(results[7], setCustomers);
+    pick<KitchenStationDto[]>(results[8], setStations);
+    pick<PromoCouponDto[]>(results[9], setCoupons);
+    pick<CampaignRecordDto[]>(results[10], setCampaigns);
+    pick<StaffShiftLogDto[]>(results[11], setStaffShifts);
+    pick<ExpenseDto[]>(results[12], setExpenses);
+  }, [activeBranchId, api, bQuery, scopedQuery, user]);
+
+  const loadReportsSnapshot = useCallback(async () => {
+    if (!user || !activeBranchId) return;
+    const results = await Promise.allSettled([
+      api.get<Record<string, unknown>>(`/api/v1/finance/summary${bQuery}`),
+      api.get<AuditLogDto[]>(`/api/v1/business/audit-logs${bQuery}`),
+      api.get<StockMovementDto[]>(`/api/v1/inventory/movements${scopedQuery}`),
+      api.get<ZReportDto>(`/api/v1/reports/z-report${bQuery}`),
+      api.get<DayCloseRecordDto[]>(`/api/v1/reports/day-closes${bQuery}`),
+      api.get<Gstr1SummaryDto>(`/api/v1/reports/gstr1${bQuery}`),
+    ]);
+    const pick = <T,>(res: PromiseSettledResult<unknown>, apply: (val: T) => void) => {
+      if (res.status === 'fulfilled') apply(res.value as T);
+    };
+    pick<Record<string, unknown>>(results[0], setFinance);
+    pick<AuditLogDto[]>(results[1], setAuditLogs);
+    pick<StockMovementDto[]>(results[2], setStockMovements);
+    pick<ZReportDto>(results[3], setZReport);
+    pick<DayCloseRecordDto[]>(results[4], setDayCloses);
+    pick<Gstr1SummaryDto>(results[5], setGstr1);
+    reportsLoadedRef.current = true;
+  }, [activeBranchId, api, bQuery, scopedQuery, user]);
+
+  const loadLiveSnapshot = useCallback(async () => {
+    if (!user || !activeBranchId) return;
     const errors: string[] = [];
+    const results = await Promise.allSettled([
+      api.get<Record<string, unknown>>(`/api/v1/business/dashboard${bQuery}`),
+      api.get<DiningTableDto[]>(`/api/v1/tables${scopedQuery}`),
+      api.get<OrderDto[]>(`/api/v1/orders${scopedQuery}`),
+      api.get<ApprovalRequestDto[]>(`/api/v1/approvals${scopedQuery}`),
+      api.get<CashShiftDto[]>(`/api/v1/cash-shifts${scopedQuery}`),
+      api.get<KitchenTicketDto[]>(`/api/v1/kitchen/tickets${scopedQuery}`),
+      api.get<WaiterCallDto[]>(`/api/v1/waiter/calls?branchId=${encodeURIComponent(activeBranchId)}`),
+      api.get<InvoiceDto[]>(`/api/v1/bills${scopedQuery}`),
+      api.get<PaymentDto[]>(`/api/v1/payments${scopedQuery}`),
+    ]);
     const pick = <T,>(res: PromiseSettledResult<unknown>, apply: (val: T) => void) => {
       if (res.status === 'fulfilled') {
         apply(res.value as T);
@@ -151,90 +249,162 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
         errors.push(msg);
       }
     };
-
-    // Phase 1: Critical operational data needed for immediate Dashboard / Floor / Order render
-    const primary = await Promise.allSettled([
-      api.get<Record<string, unknown>>(`/api/v1/business/dashboard${bQuery}`),
-      api.get<HotelSettingsDto>('/api/v1/business/settings'),
-      api.get<StaffMemberDto[]>(`/api/v1/staff${bQuery}`),
-      api.get<MenuItemDto[]>('/api/v1/menu/items'),
-      api.get<DiningTableDto[]>(`/api/v1/tables${scopedQuery}`),
-      api.get<OrderDto[]>(`/api/v1/orders${scopedQuery}`),
-      api.get<ApprovalRequestDto[]>(`/api/v1/approvals${scopedQuery}`),
-      api.get<IngredientDto[]>(`/api/v1/inventory/summary${scopedQuery}`),
-      api.get<ExpenseDto[]>(`/api/v1/expenses${scopedQuery}`),
-      api.get<CashShiftDto[]>(`/api/v1/cash-shifts${scopedQuery}`),
-      api.get<KitchenTicketDto[]>(`/api/v1/kitchen/tickets${scopedQuery}`),
-      api.get<FeedbackDto[]>(`/api/v1/feedback${scopedQuery}`),
-      api.get<WaiterCallDto[]>(`/api/v1/waiter/calls?branchId=${encodeURIComponent(activeBranchId)}`),
-    ]);
-
-    pick<Record<string, unknown>>(primary[0], setDashboard);
-    pick<HotelSettingsDto>(primary[1], setSettings);
-    pick<StaffMemberDto[]>(primary[2], setStaff);
-    pick<MenuItemDto[]>(primary[3], setMenuItems);
-    pick<DiningTableDto[]>(primary[4], setTables);
-    pick<OrderDto[]>(primary[5], setOrders);
-    pick<ApprovalRequestDto[]>(primary[6], setApprovals);
-    pick<IngredientDto[]>(primary[7], setIngredients);
-    pick<ExpenseDto[]>(primary[8], setExpenses);
-    pick<CashShiftDto[]>(primary[9], setCashShifts);
-    pick<KitchenTicketDto[]>(primary[10], setTickets);
-    pick<FeedbackDto[]>(primary[11], setFeedbacks);
-    pick<WaiterCallDto[]>(primary[12], setWaiterCalls);
-    setInitialLoaded(true);
-    setDataLoading(false);
-
-    // Phase 2: Secondary tabs & heavy reports in parallel without blocking initial screen
-    const secondary = await Promise.allSettled([
-      api.get<MenuCategoryDto[]>('/api/v1/menu/categories'),
-      api.get<FloorSectionDto[]>(`/api/v1/tables/sections${scopedQuery}`),
-      api.get<InvoiceDto[]>(`/api/v1/bills${scopedQuery}`),
-      api.get<PaymentDto[]>(`/api/v1/payments${scopedQuery}`),
-      api.get<Record<string, unknown>>(`/api/v1/finance/summary${bQuery}`),
-      api.get<CustomerProfileDto[]>('/api/v1/customers'),
-      api.get<AuditLogDto[]>(`/api/v1/business/audit-logs${bQuery}`),
-      api.get<StockMovementDto[]>(`/api/v1/inventory/movements${scopedQuery}`),
-      api.get<KitchenStationDto[]>(`/api/v1/kitchen/stations?branchId=${encodeURIComponent(activeBranchId)}`),
-      api.get<PromoCouponDto[]>('/api/v1/business/coupons'),
-      api.get<CampaignRecordDto[]>('/api/v1/business/campaigns'),
-      api.get<StaffShiftLogDto[]>(`/api/v1/staff/shifts${bQuery}`),
-      api.get<ZReportDto>(`/api/v1/reports/z-report${bQuery}`),
-      api.get<DayCloseRecordDto[]>(`/api/v1/reports/day-closes${bQuery}`),
-      api.get<Gstr1SummaryDto>(`/api/v1/reports/gstr1${bQuery}`),
-    ]);
-
-    pick<MenuCategoryDto[]>(secondary[0], setCategories);
-    pick<FloorSectionDto[]>(secondary[1], setSections);
-    pick<InvoiceDto[]>(secondary[2], setInvoices);
-    pick<PaymentDto[]>(secondary[3], setPayments);
-    pick<Record<string, unknown>>(secondary[4], setFinance);
-    pick<CustomerProfileDto[]>(secondary[5], setCustomers);
-    pick<AuditLogDto[]>(secondary[6], setAuditLogs);
-    pick<StockMovementDto[]>(secondary[7], setStockMovements);
-    pick<KitchenStationDto[]>(secondary[8], setStations);
-    pick<PromoCouponDto[]>(secondary[9], setCoupons);
-    pick<CampaignRecordDto[]>(secondary[10], setCampaigns);
-    pick<StaffShiftLogDto[]>(secondary[11], setStaffShifts);
-    pick<ZReportDto>(secondary[12], setZReport);
-    pick<DayCloseRecordDto[]>(secondary[13], setDayCloses);
-    pick<Gstr1SummaryDto>(secondary[14], setGstr1);
-
+    pick<Record<string, unknown>>(results[0], setDashboard);
+    pick<DiningTableDto[]>(results[1], setTables);
+    pick<OrderDto[]>(results[2], setOrders);
+    pick<ApprovalRequestDto[]>(results[3], setApprovals);
+    pick<CashShiftDto[]>(results[4], setCashShifts);
+    pick<KitchenTicketDto[]>(results[5], setTickets);
+    pick<WaiterCallDto[]>(results[6], setWaiterCalls);
+    pick<InvoiceDto[]>(results[7], setInvoices);
+    pick<PaymentDto[]>(results[8], setPayments);
     if (errors.length > 0) {
       setLoadError(`${errors.length} data feed(s) failed (${errors[0]})`);
+    } else {
+      setLoadError(null);
     }
   }, [activeBranchId, api, bQuery, scopedQuery, user]);
 
+  const loadData = useCallback(async () => {
+    if (!user || !activeBranchId) return;
+    setDataLoading(true);
+    setLoadError(null);
+    try {
+      await Promise.all([loadLiveSnapshot(), loadStaticCatalog(), loadReportsSnapshot()]);
+    } finally {
+      setInitialLoaded(true);
+      setDataLoading(false);
+    }
+  }, [activeBranchId, loadLiveSnapshot, loadReportsSnapshot, loadStaticCatalog, user]);
+
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    if (!user || !activeBranchId) return;
+    setDataLoading(true);
+    void Promise.all([loadLiveSnapshot(), loadStaticCatalog()]).finally(() => {
+      setInitialLoaded(true);
+      setDataLoading(false);
+    });
+  }, [activeBranchId, loadLiveSnapshot, loadStaticCatalog, user]);
+
+  useEffect(() => {
+    if (!user || !activeBranchId || reportsLoadedRef.current) return;
+    if (section === 'finance' || section === 'reports' || section === 'audit') {
+      void loadReportsSnapshot();
+    }
+  }, [activeBranchId, loadReportsSnapshot, section, user]);
+
+  const flushPendingScopes = useCallback(async () => {
+    if (!user || !activeBranchId) return;
+    const scopes = Array.from(pendingScopesRef.current);
+    pendingScopesRef.current.clear();
+    if (scopes.length === 0) return;
+    if (scopes.includes('live')) {
+      await loadLiveSnapshot();
+      return;
+    }
+    const jobs: Promise<void>[] = [];
+    if (scopes.includes('tickets')) {
+      jobs.push(api.get<KitchenTicketDto[]>(`/api/v1/kitchen/tickets${scopedQuery}`).then(setTickets).catch(() => undefined));
+    }
+    if (scopes.includes('billing')) {
+      jobs.push(
+        Promise.allSettled([
+          api.get<InvoiceDto[]>(`/api/v1/bills${scopedQuery}`),
+          api.get<PaymentDto[]>(`/api/v1/payments${scopedQuery}`),
+          api.get<CashShiftDto[]>(`/api/v1/cash-shifts${scopedQuery}`),
+        ]).then(([b, p, c]) => {
+          if (b.status === 'fulfilled') setInvoices(b.value);
+          if (p.status === 'fulfilled') setPayments(p.value);
+          if (c.status === 'fulfilled') setCashShifts(c.value);
+        })
+      );
+    }
+    if (scopes.includes('dashboard') || scopes.includes('billing')) {
+      jobs.push(api.get<Record<string, unknown>>(`/api/v1/business/dashboard${bQuery}`).then(setDashboard).catch(() => undefined));
+    }
+    await Promise.all(jobs);
+  }, [activeBranchId, api, bQuery, loadLiveSnapshot, scopedQuery, user]);
+
+  const scheduleScopedSync = useCallback(
+    (scope: 'live' | 'tickets' | 'billing' | 'dashboard', delayMs = 1200) => {
+      pendingScopesRef.current.add(scope);
+      if (typeof document !== 'undefined' && document.hidden) {
+        return;
+      }
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null;
+        void flushPendingScopes();
+      }, delayMs);
+    },
+    [flushPendingScopes]
+  );
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (!document.hidden && pendingScopesRef.current.size > 0) {
+        void flushPendingScopes();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+    };
+  }, [flushPendingScopes]);
 
   const { connected } = useRealtimeBranch({
     accessToken,
     branchId: activeBranchId || null,
     topics: ['orders', 'kitchen'],
-    onEvent: () => void loadData(),
+    onEvent: (msg) => {
+      const evt = msg.eventType;
+      const payload = msg.payload as Record<string, unknown> | undefined;
+
+      if (isOrderPayload(payload)) {
+        setOrders((prev) => upsertById(prev, payload, evt === 'OrderCreated'));
+        if (section === 'dashboard') scheduleScopedSync('dashboard', 2000);
+        return;
+      }
+      if (evt === 'TableDeleted' && typeof payload?.id === 'string') {
+        setTables((prev) => prev.filter((t) => t.id !== payload.id));
+        return;
+      }
+      if (isTablePayload(payload)) {
+        setTables((prev) => upsertById(prev, payload));
+        return;
+      }
+      if (isWaiterCallPayload(payload)) {
+        setWaiterCalls((prev) => upsertById(prev, payload, evt === 'WaiterCallCreated' || evt === 'BillRequested'));
+        return;
+      }
+      if (isApprovalPayload(payload)) {
+        setApprovals((prev) => upsertById(prev, payload, evt === 'ApprovalRequested'));
+        return;
+      }
+      if (evt === 'KitchenTicketStarted' || evt === 'KitchenItemReady' || evt === 'KitchenTicketCompleted' || evt === 'KitchenTicketRecalled') {
+        scheduleScopedSync('tickets', 1000);
+        return;
+      }
+      if (evt === 'InvoiceIssued' || evt === 'OrderPaid' || evt === 'CashShiftUpdated') {
+        scheduleScopedSync('billing', 1000);
+        return;
+      }
+      scheduleScopedSync('live', 1500);
+    },
   });
+
+  useEffect(() => {
+    if (connected && !prevConnectedRef.current && user && activeBranchId && initialLoaded) {
+      scheduleScopedSync('live', 250);
+    }
+    prevConnectedRef.current = connected;
+  }, [activeBranchId, connected, initialLoaded, scheduleScopedSync, user]);
 
   if (loading || (user && activeBranchId && !initialLoaded)) {
     return <PanelLoader title="Hotel Admin" subtitle="Loading owner console..." />;
