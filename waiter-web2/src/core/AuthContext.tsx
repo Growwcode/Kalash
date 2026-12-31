@@ -91,16 +91,6 @@ export function AuthProvider({
     localStorage.setItem(`${storagePrefix}:branch`, branchId);
   }, [storagePrefix]);
 
-  const applyBranches = useCallback((profile: UserProfileDto, list: BranchDto[]) => {
-    setBranches(list);
-    if (list.length > 0) {
-      const stored = localStorage.getItem(`${storagePrefix}:branch`);
-      const valid = list.find((b) => b.id === stored) ?? list.find((b) => b.id === profile.activeBranchId) ?? list[0];
-      setActiveBranchIdState(valid.id);
-      localStorage.setItem(`${storagePrefix}:branch`, valid.id);
-    }
-  }, [storagePrefix]);
-
   const loadBranches = useCallback(async (profile: UserProfileDto) => {
     if (profile.platformUser || profile.activeRole === 'CUSTOMER') {
       setBranches([]);
@@ -108,11 +98,17 @@ export function AuthProvider({
     }
     try {
       const list = await api.get<BranchDto[]>('/api/v1/branches');
-      applyBranches(profile, list);
+      setBranches(list);
+      if (list.length > 0) {
+        const stored = localStorage.getItem(`${storagePrefix}:branch`);
+        const valid = list.find((b) => b.id === stored) ?? list.find((b) => b.id === profile.activeBranchId) ?? list[0];
+        setActiveBranchIdState(valid.id);
+        localStorage.setItem(`${storagePrefix}:branch`, valid.id);
+      }
     } catch {
       // ignore if user role doesn't use branches
     }
-  }, [api, applyBranches]);
+  }, [api, storagePrefix]);
 
   const refreshProfile = useCallback(async () => {
     const token = tokenStorage.getAccessToken();
@@ -123,27 +119,14 @@ export function AuthProvider({
       return;
     }
     try {
-      const [profileRes, branchesRes] = await Promise.allSettled([
-        api.get<UserProfileDto>('/api/v1/auth/me'),
-        api.get<BranchDto[]>('/api/v1/branches'),
-      ]);
-      if (profileRes.status !== 'fulfilled') {
-        throw profileRes.reason;
-      }
-      const profile = profileRes.value;
+      const profile = await api.get<UserProfileDto>('/api/v1/auth/me');
       if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(profile.activeRole)) {
         tokenStorage.clear();
         setUser(null);
         setAccessToken(null);
       } else {
         setUser(profile);
-        if (profile.platformUser || profile.activeRole === 'CUSTOMER') {
-          setBranches([]);
-        } else if (branchesRes.status === 'fulfilled') {
-          applyBranches(profile, branchesRes.value);
-        } else {
-          await loadBranches(profile);
-        }
+        await loadBranches(profile);
       }
     } catch {
       tokenStorage.clear();
@@ -152,7 +135,7 @@ export function AuthProvider({
     } finally {
       setLoading(false);
     }
-  }, [allowedRoles, api, applyBranches, loadBranches, tokenStorage]);
+  }, [allowedRoles, api, loadBranches, tokenStorage]);
 
   useEffect(() => {
     void refreshProfile();

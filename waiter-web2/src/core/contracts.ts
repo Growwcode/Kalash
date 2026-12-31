@@ -47,20 +47,11 @@ export type WaiterCallDto = {
   seatLabel?: string | null;
   customerName?: string | null;
   customerPhone?: string | null;
-  reason?: 'ASSISTANCE' | 'BILL_REQUEST' | string | null;
-  orderId?: string | null;
-  orderNumber?: string | null;
-  totalMinor?: number | null;
+  reason?: string | null;
   note?: string | null;
-  status: 'OPEN' | 'ACKNOWLEDGED' | 'COMPLETED' | 'CLOSED' | string;
-  acknowledgedBy?: string | null;
+  status: 'OPEN' | 'ACKNOWLEDGED' | 'CLOSED' | string;
   acknowledgedByName?: string | null;
-  acknowledgedByRole?: string | null;
   acknowledgedAt?: string | null;
-  completedBy?: string | null;
-  completedByName?: string | null;
-  completedByRole?: string | null;
-  completedAt?: string | null;
   createdAt: string;
 };
 
@@ -353,7 +344,6 @@ export interface MenuItemDto {
   variants: MenuVariantDto[];
   modifiers: MenuModifierDto[];
   addonGroups?: MenuAddonGroupDto[];
-  includedItems?: string[];
   imageUrl?: string;
 }
 
