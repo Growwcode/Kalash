@@ -257,7 +257,7 @@ export function HomePage({
               <ShoppingBag size={19} strokeWidth={1.9} />
               {cartCount > 0 && <span className="cust-lux-dock-badge">{cartCount}</span>}
             </span>
-            <span className="cust-lux-dock-label">CART</span>
+            <span className="cust-lux-dock-label">MY PLATE</span>
           </button>
         </section>
 
@@ -439,11 +439,11 @@ export function HomePage({
             />
             <div className="cust-lux-banner-overlay" aria-hidden="true" />
             <div className="cust-lux-banner-content">
-              <span className="cust-lux-pill-tag">{cartCount > 0 ? 'CART' : 'SPECIALS'}</span>
-              <h2 className="cust-lux-banner-title">{cartCount > 0 ? 'Your Order' : 'Featured Dishes'}</h2>
+              <span className="cust-lux-pill-tag">{cartCount > 0 ? 'MY PLATE' : 'SPECIALS'}</span>
+              <h2 className="cust-lux-banner-title">{cartCount > 0 ? 'Your Plate' : 'Featured Dishes'}</h2>
               <p className="cust-lux-banner-sub">
                 {cartCount > 0
-                  ? `${cartCount} item${cartCount === 1 ? '' : 's'} ready for checkout`
+                  ? `${cartCount} item${cartCount === 1 ? '' : 's'} ready to order`
                   : specialsCount > 0
                     ? `${specialsCount} featured dish${specialsCount === 1 ? '' : 'es'} available`
                     : 'View chef-highlighted dishes'}

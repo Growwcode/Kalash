@@ -232,6 +232,32 @@ export interface AggregatorConfigDto {
   autoAcceptOrders: boolean;
 }
 
+export interface HotelWebsiteConfigDto {
+  templateStyle?: 'forest' | 'classic' | 'bistro' | 'dark' | string;
+  primaryBgColor?: string;
+  surfaceBgColor?: string;
+  accentColor?: string;
+  textColor?: string;
+  headline?: string;
+  tagline?: string;
+  aboutText?: string;
+  logoImageUrl?: string;
+  heroImageUrl?: string;
+  experienceTitle?: string;
+  experienceText?: string;
+  experienceImageUrl?: string;
+  experienceSecondaryImageUrl?: string;
+  galleryImageUrls?: string[];
+  ctaLabel?: string;
+  badgeText?: string;
+  highlights?: string;
+  address?: string;
+  phone?: string;
+  email?: string;
+  businessHours?: string;
+  showPopularMenu?: boolean;
+}
+
 export interface HotelSettingsDto {
   id: string;
   tenantId: string;
@@ -249,6 +275,7 @@ export interface HotelSettingsDto {
   maxManagerRefundMinor: number;
   printerRoutes?: PrinterRouteConfigDto[];
   aggregators?: AggregatorConfigDto;
+  website?: HotelWebsiteConfigDto;
 }
 
 export interface BranchDto {

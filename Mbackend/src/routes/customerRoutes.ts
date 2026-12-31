@@ -35,24 +35,143 @@ customerRouter.get('/public/restaurants', asyncHandler(async (req, res) => {
   const tenants = await col(COLLECTIONS.tenants).find({ status: { $in: ['ACTIVE', 'TRIAL'] } }).toArray();
   const result: any[] = [];
   for (const t of tenants) {
-    const branches = await col(COLLECTIONS.branches).find({ tenantId: String(t._id), status: { $in: ['OPEN', 'ACTIVE'] } }).toArray();
+    const [branches, hotel] = await Promise.all([
+      col(COLLECTIONS.branches).find({ tenantId: String(t._id), status: { $in: ['OPEN', 'ACTIVE'] } }).toArray(),
+      col(COLLECTIONS.hotels).findOne({ tenantId: String(t._id) }),
+    ]);
     for (const b of branches) {
       result.push({
         tenantId: String(t._id),
-        tenantName: t.name,
+        tenantName: hotel?.businessName || t.name,
         slug: t.slug,
         branchId: String(b._id),
         branchName: b.name,
-        address: b.address || '',
-        businessHours: b.businessHours || '09:00 - 23:00',
-        currency: 'INR',
+        address: hotel?.website?.address || b.address || '',
+        businessHours: hotel?.website?.businessHours || b.businessHours || '09:00 - 23:00',
+        phone: hotel?.website?.phone || b.phone || '',
+        currency: hotel?.currency || 'INR',
         deliveryEnabled: b.deliveryEnabled !== false,
         pickupEnabled: b.pickupEnabled !== false,
+        website: hotel?.website ?? null,
       });
     }
   }
   publicCache.set('public:restaurants', result, 30_000);
   sendOk(res, result, req);
+}));
+
+customerRouter.get('/public/website', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const slugParam = String(req.query.slug ?? '').trim();
+  const cacheKey = `public:website:${slugParam || 'default'}`;
+  const cached = publicCache.get<any>(cacheKey);
+  if (cached) {
+    sendOk(res, cached, req);
+    return;
+  }
+
+  let tenant = slugParam
+    ? await col(COLLECTIONS.tenants).findOne({ slug: slugParam, status: { $in: ['ACTIVE', 'TRIAL'] } })
+    : null;
+
+  if (!tenant && !slugParam) {
+    const activeTenants = await col(COLLECTIONS.tenants)
+      .find({ status: { $in: ['ACTIVE', 'TRIAL'] } })
+      .toArray();
+    const activeById = new Map(activeTenants.map((t) => [String(t._id), t]));
+    const latestHotel = await col(COLLECTIONS.hotels)
+      .find({ tenantId: { $in: Array.from(activeById.keys()) } })
+      .sort({ updatedAt: -1 })
+      .limit(1)
+      .next();
+    tenant = (latestHotel ? activeById.get(String(latestHotel.tenantId)) : undefined) ?? activeTenants[0] ?? null;
+  }
+
+  if (!tenant) {
+    throw ApiException.notFound('RESTAURANT_NOT_FOUND', 'No active hotel website is available.');
+  }
+
+  const tenantId = String(tenant._id);
+  const [hotel, branches, categories, items] = await Promise.all([
+    col(COLLECTIONS.hotels).findOne({ tenantId }),
+    col(COLLECTIONS.branches).find({ tenantId, status: { $in: ['OPEN', 'ACTIVE'] } }).toArray(),
+    col(COLLECTIONS.menuCategories).find({ tenantId, active: { $ne: false } }).sort({ sortOrder: 1 }).toArray(),
+    col(COLLECTIONS.menuItems).find({ tenantId }).toArray(),
+  ]);
+
+  const primaryBranch = branches[0] ?? null;
+  const rawWebsite = (hotel?.website && typeof hotel.website === 'object') ? hotel.website : {};
+  const businessName = String(hotel?.businessName || tenant.name || 'Restaurant').trim();
+  const website = {
+    templateStyle: ['forest', 'classic', 'bistro', 'dark'].includes(String(rawWebsite.templateStyle))
+      ? String(rawWebsite.templateStyle)
+      : 'forest',
+    primaryBgColor: String(rawWebsite.primaryBgColor || ''),
+    surfaceBgColor: String(rawWebsite.surfaceBgColor || ''),
+    accentColor: String(rawWebsite.accentColor || ''),
+    textColor: String(rawWebsite.textColor || ''),
+    headline: String(rawWebsite.headline || businessName),
+    tagline: String(rawWebsite.tagline || hotel?.receiptHeader || ''),
+    aboutText: String(rawWebsite.aboutText || ''),
+    logoImageUrl: String(rawWebsite.logoImageUrl || ''),
+    heroImageUrl: String(rawWebsite.heroImageUrl || ''),
+    experienceTitle: String(rawWebsite.experienceTitle || 'More Than Just a Meal'),
+    experienceText: String(rawWebsite.experienceText || rawWebsite.aboutText || ''),
+    experienceImageUrl: String(rawWebsite.experienceImageUrl || ''),
+    experienceSecondaryImageUrl: String(rawWebsite.experienceSecondaryImageUrl || ''),
+    galleryImageUrls: Array.isArray(rawWebsite.galleryImageUrls)
+      ? rawWebsite.galleryImageUrls.map((u: unknown) => String(u ?? '').trim()).filter(Boolean)
+      : [],
+    ctaLabel: String(rawWebsite.ctaLabel || 'Explore Menu'),
+    badgeText: String(rawWebsite.badgeText || ''),
+    highlights: String(rawWebsite.highlights || ''),
+    address: String(rawWebsite.address || primaryBranch?.address || ''),
+    phone: String(rawWebsite.phone || primaryBranch?.phone || ''),
+    email: String(rawWebsite.email || ''),
+    businessHours: String(rawWebsite.businessHours || primaryBranch?.businessHours || '09:00 - 23:00'),
+    showPopularMenu: rawWebsite.showPopularMenu !== false,
+  };
+
+  const categoryDtos = toDtoList(categories);
+  const categoryNameMap = new Map(categoryDtos.map((c: any) => [String(c.id), String(c.name || '')]));
+  const itemDtos = toDtoList(items).map((item: any) => ({
+    ...item,
+    categoryName: item.categoryName || categoryNameMap.get(String(item.categoryId)) || '',
+  }));
+
+  const payload = {
+    tenantId,
+    tenantName: businessName,
+    slug: tenant.slug,
+    branchId: primaryBranch ? String(primaryBranch._id) : '',
+    branchName: primaryBranch?.name ?? '',
+    address: website.address,
+    businessHours: website.businessHours,
+    phone: website.phone,
+    currency: hotel?.currency || 'INR',
+    deliveryEnabled: primaryBranch?.deliveryEnabled !== false,
+    pickupEnabled: primaryBranch?.pickupEnabled !== false,
+    website,
+    branches: branches.map((b) => ({
+      tenantId,
+      tenantName: businessName,
+      slug: tenant.slug,
+      branchId: String(b._id),
+      branchName: b.name,
+      address: b.address || website.address,
+      businessHours: b.businessHours || website.businessHours,
+      phone: b.phone || website.phone,
+      currency: hotel?.currency || 'INR',
+      deliveryEnabled: b.deliveryEnabled !== false,
+      pickupEnabled: b.pickupEnabled !== false,
+      website,
+    })),
+    categories: categoryDtos,
+    items: itemDtos,
+  };
+
+  publicCache.set(cacheKey, payload, 20_000);
+  sendOk(res, payload, req);
 }));
 
 customerRouter.get('/public/restaurants/:slug/menu', asyncHandler(async (req, res) => {
@@ -252,21 +371,26 @@ customerRouter.get('/public/table-qr/:tableId', asyncHandler(async (req, res) =>
   if (!tenant || tenant.status === 'SUSPENDED') {
     throw ApiException.forbidden('RESTAURANT_UNAVAILABLE', 'Restaurant is currently unavailable.');
   }
-  const branch = await col(COLLECTIONS.branches).findOne({ _id: table.branchId, tenantId: table.tenantId });
-  const section = table.sectionId
-    ? await col(COLLECTIONS.floorSections).findOne({ _id: table.sectionId, tenantId: table.tenantId })
-    : null;
+  const [branch, hotel, section] = await Promise.all([
+    col(COLLECTIONS.branches).findOne({ _id: table.branchId, tenantId: table.tenantId }),
+    col(COLLECTIONS.hotels).findOne({ tenantId: table.tenantId }),
+    table.sectionId
+      ? col(COLLECTIONS.floorSections).findOne({ _id: table.sectionId, tenantId: table.tenantId })
+      : Promise.resolve(null),
+  ]);
   sendOk(res, {
     tenantId: String(tenant._id),
-    tenantName: tenant.name,
+    tenantName: hotel?.businessName || tenant.name,
     slug: tenant.slug,
     branchId: String(branch?._id ?? table.branchId),
     branchName: branch?.name ?? '',
-    address: branch?.address ?? '',
-    businessHours: branch?.businessHours ?? '09:00 - 23:00',
-    currency: 'INR',
+    address: hotel?.website?.address || branch?.address || '',
+    businessHours: hotel?.website?.businessHours || branch?.businessHours || '09:00 - 23:00',
+    phone: hotel?.website?.phone || branch?.phone || '',
+    currency: hotel?.currency || 'INR',
     deliveryEnabled: branch?.deliveryEnabled !== false,
     pickupEnabled: branch?.pickupEnabled !== false,
+    website: hotel?.website ?? null,
     tableId: String(table._id),
     tableNumber: table.tableNumber,
     sectionName: section?.name ?? table.sectionName ?? '',

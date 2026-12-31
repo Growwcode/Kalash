@@ -244,7 +244,7 @@ export function VariationAddonModal({
               Cancel
             </button>
             <button type="button" className="k-btn k-btn-primary" onClick={handleSave}>
-              Add to Cart
+              Add to Plate
             </button>
           </div>
         </div>

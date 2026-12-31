@@ -1,0 +1,1456 @@
+/* ── Botanical Forest & Cream Hotel Website (.vw-*) ─────────────────────────── */
+.vw-site {
+  overflow-x: clip;
+  --vw-forest: #19271b;
+  --vw-forest-deep: #131f15;
+  --vw-cream: #f4f0e6;
+  --vw-cream-soft: #faf7f0;
+  --vw-card: #ffffff;
+  --vw-ink: #1e241c;
+  --vw-muted: #5d6557;
+  --vw-line: rgba(30, 36, 28, 0.11);
+  --vw-accent: #526728;
+  --vw-accent-hover: #42541f;
+  --vw-accent-dark: #2c3818;
+  --vw-accent-ink: #ffffff;
+  --vw-hero-ink: #f7f3ea;
+  --vw-hero-muted: rgba(247, 243, 234, 0.8);
+  min-height: 100dvh;
+  background: var(--vw-cream);
+  color: var(--vw-ink);
+  font-family: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.vw-site.is-classic {
+  --vw-forest: #241916;
+  --vw-forest-deep: #1a110f;
+  --vw-cream: #faf6ef;
+  --vw-cream-soft: #fdfaf5;
+  --vw-accent: #a63429;
+  --vw-accent-hover: #89281f;
+  --vw-accent-dark: #6b1d16;
+}
+
+.vw-site.is-bistro {
+  --vw-forest: #282118;
+  --vw-forest-deep: #1c1710;
+  --vw-cream: #f3ece0;
+  --vw-cream-soft: #faf5eb;
+  --vw-accent: #9a4d1c;
+  --vw-accent-hover: #7d3c14;
+  --vw-accent-dark: #54280d;
+}
+
+.vw-site.is-dark {
+  --vw-forest: #121512;
+  --vw-forest-deep: #0b0d0b;
+  --vw-cream: #181b17;
+  --vw-cream-soft: #1e221d;
+  --vw-card: #222621;
+  --vw-ink: #f2efe7;
+  --vw-muted: #aba89d;
+  --vw-line: rgba(242, 239, 231, 0.14);
+  --vw-accent: #6c8738;
+  --vw-accent-hover: #58702b;
+  --vw-accent-dark: #4c6124;
+}
+
+.vw-serif {
+  font-family: "Cormorant Garamond", "Playfair Display", Georgia, serif;
+}
+
+.vw-kicker {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--vw-muted);
+}
+
+.vw-container {
+  width: min(1180px, calc(100% - 40px));
+  margin: 0 auto;
+}
+
+/* ── Hero & Overlaid Header ───────────────────────────────────────────────── */
+.vw-hero-wrap {
+  position: relative;
+  min-height: 600px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: var(--vw-forest-deep);
+  color: var(--vw-hero-ink);
+  overflow: hidden;
+}
+
+.vw-hero-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  opacity: 0.88;
+}
+
+.vw-hero-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(14, 21, 15, 0.72) 0%, rgba(14, 21, 15, 0.18) 38%, rgba(14, 21, 15, 0.78) 100%),
+    linear-gradient(90deg, rgba(13, 21, 14, 0.88) 0%, rgba(13, 21, 14, 0.6) 44%, rgba(13, 21, 14, 0.18) 100%);
+  pointer-events: none;
+}
+
+.vw-nav {
+  position: relative;
+  z-index: 4;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.vw-nav-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 76px;
+}
+
+.vw-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-decoration: none;
+  color: inherit;
+  min-width: 0;
+}
+
+.vw-brand-logo {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.vw-brand-mark {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #cfe0a6;
+  flex-shrink: 0;
+}
+
+.vw-brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.vw-brand-name {
+  font-family: "Cormorant Garamond", "Playfair Display", Georgia, serif;
+  font-size: 25px;
+  font-weight: 700;
+  line-height: 1;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vw-brand-sub {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(247, 243, 234, 0.72);
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vw-nav-links {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
+.vw-nav-link {
+  position: relative;
+  background: none;
+  border: 0;
+  padding: 8px 2px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: rgba(247, 243, 234, 0.86);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vw-nav-link:hover,
+.vw-nav-link.is-active {
+  color: #ffffff;
+}
+
+.vw-nav-link.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 1.5px;
+  background: #ffffff;
+}
+
+.vw-plate-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--vw-accent);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.vw-nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.vw-btn-olive {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--vw-accent);
+  color: var(--vw-accent-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vw-btn-olive:hover {
+  background: var(--vw-accent-hover);
+}
+
+.vw-btn-olive:active,
+.vw-btn-glass:active,
+.vw-btn-dark:active,
+.vw-circle-add:active {
+  transform: scale(0.98);
+}
+
+.vw-btn-glass {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.48);
+  background: rgba(16, 24, 17, 0.42);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  backdrop-filter: blur(6px);
+}
+
+.vw-btn-glass:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.vw-mobile-nav-group {
+  display: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.vw-icon-btn-dark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 38px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(16, 24, 17, 0.56);
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.vw-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  background: rgba(10, 16, 11, 0.52);
+  backdrop-filter: blur(3px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.28s ease;
+}
+
+.vw-drawer-backdrop.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.vw-mobile-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(320px, 84vw);
+  z-index: 90;
+  background: var(--vw-forest-deep);
+  color: #f7f3ea;
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: -14px 0 38px rgba(0, 0, 0, 0.38);
+  padding: 18px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transform: translateX(100%);
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+  overflow-y: auto;
+}
+
+.vw-mobile-drawer.is-open {
+  transform: translateX(0);
+}
+
+.vw-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 14px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.vw-mobile-drawer .vw-drawer-item {
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: #f7f3ea;
+  font-size: 15px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.vw-mobile-drawer .vw-drawer-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.vw-mobile-drawer .vw-drawer-cta {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  display: grid;
+  gap: 10px;
+}
+
+.vw-hero-body {
+  position: relative;
+  z-index: 3;
+  padding: 64px 0 74px;
+}
+
+.vw-hero-copy {
+  max-width: 560px;
+}
+
+.vw-hero-kicker {
+  color: rgba(247, 243, 234, 0.86);
+  margin-bottom: 14px;
+}
+
+.vw-hero-title {
+  margin: 0;
+  font-size: clamp(40px, 5.8vw, 68px);
+  line-height: 1.03;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: #ffffff;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35);
+}
+
+.vw-hero-sub {
+  margin: 16px 0 0;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--vw-hero-muted);
+  max-width: 45ch;
+}
+
+.vw-hero-cta {
+  margin-top: 26px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.vw-hero-cta .vw-btn-olive,
+.vw-hero-cta .vw-btn-glass {
+  min-height: 46px;
+  padding: 11px 22px;
+}
+
+.vw-hero-utility {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.vw-ghost-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  color: rgba(247, 243, 234, 0.85);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vw-ghost-link:hover {
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+/* ── Chef's Picks / Signature Selections (Cream Band) ────────────────────── */
+.vw-signature-band {
+  background: var(--vw-cream);
+  padding: 58px 0 64px;
+  border-bottom: 1px solid var(--vw-line);
+}
+
+.vw-signature-grid {
+  display: grid;
+  grid-template-columns: minmax(230px, 290px) minmax(0, 1fr);
+  gap: 36px;
+  align-items: center;
+}
+
+.vw-section-title {
+  margin: 8px 0 0;
+  font-size: clamp(32px, 3.8vw, 44px);
+  line-height: 1.08;
+  font-weight: 700;
+  color: var(--vw-ink);
+}
+
+.vw-section-sub {
+  margin: 12px 0 0;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--vw-muted);
+}
+
+.vw-text-arrow-btn {
+  margin-top: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--vw-ink);
+  cursor: pointer;
+}
+
+.vw-text-arrow-btn:hover {
+  color: var(--vw-accent);
+}
+
+.vw-sig-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.vw-sig-card {
+  background: var(--vw-card);
+  border: 1px solid var(--vw-line);
+  border-radius: 14px;
+  padding: 10px 10px 14px;
+  box-shadow: 0 8px 24px rgba(25, 39, 27, 0.05);
+  display: flex;
+  flex-direction: column;
+}
+
+.vw-sig-media {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  aspect-ratio: 4 / 3;
+  background: var(--vw-cream-soft);
+}
+
+.vw-sig-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.vw-sig-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--vw-muted);
+}
+
+.vw-bestseller-pill {
+  position: absolute;
+  top: 9px;
+  left: 9px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--vw-accent);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.vw-sig-meta {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 0 4px;
+}
+
+.vw-sig-name {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--vw-ink);
+  line-height: 1.25;
+}
+
+.vw-sig-price {
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--vw-muted);
+}
+
+.vw-circle-add {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--vw-accent);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.vw-circle-add:hover {
+  background: var(--vw-accent-hover);
+}
+
+.vw-mini-stepper {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--vw-accent);
+  background: var(--vw-card);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.vw-mini-stepper button {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--vw-accent);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vw-mini-stepper span {
+  min-width: 22px;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--vw-ink);
+}
+
+/* ── On-Page Menu & My Plate Sections ────────────────────────────────────── */
+.vw-menu-band {
+  background: var(--vw-cream-soft);
+  padding: 58px 0;
+  border-bottom: 1px solid var(--vw-line);
+}
+
+.vw-menu-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 24px;
+}
+
+.vw-menu-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.vw-diet-group {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--vw-card);
+  border: 1px solid var(--vw-line);
+}
+
+.vw-diet-pill {
+  border: 0;
+  background: transparent;
+  color: var(--vw-muted);
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vw-diet-pill.is-active {
+  background: var(--vw-accent);
+  color: #ffffff;
+}
+
+.vw-search-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: var(--vw-card);
+  border: 1px solid var(--vw-line);
+  color: var(--vw-muted);
+}
+
+.vw-search-box input {
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--vw-ink);
+  font-size: 13px;
+  width: 155px;
+}
+
+.vw-cat-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  margin-bottom: 22px;
+  scrollbar-width: thin;
+}
+
+.vw-cat-tab {
+  border: 1px solid var(--vw-line);
+  background: var(--vw-card);
+  color: var(--vw-ink);
+  padding: 7px 15px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vw-cat-tab.is-active {
+  background: var(--vw-forest);
+  border-color: var(--vw-forest);
+  color: #ffffff;
+}
+
+.vw-menu-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.vw-dish-card {
+  background: var(--vw-card);
+  border: 1px solid var(--vw-line);
+  border-radius: 14px;
+  padding: 13px;
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+}
+
+.vw-dish-thumb {
+  width: 88px;
+  height: 88px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--vw-cream);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--vw-muted);
+}
+
+.vw-dish-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.vw-dish-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vw-dish-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.vw-veg-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1.5px solid #2b7a3d;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.vw-veg-dot::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #2b7a3d;
+}
+
+.vw-veg-dot.is-nonveg {
+  border-color: #a93226;
+}
+
+.vw-veg-dot.is-nonveg::after {
+  background: #a93226;
+}
+
+.vw-dish-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--vw-ink);
+  line-height: 1.25;
+}
+
+.vw-dish-desc {
+  margin: 5px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--vw-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.vw-dish-foot {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vw-dish-price {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--vw-ink);
+}
+
+.vw-add-btn {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--vw-accent);
+  background: transparent;
+  color: var(--vw-accent);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.vw-add-btn:hover {
+  background: var(--vw-accent);
+  color: #ffffff;
+}
+
+.vw-menu-more-bar {
+  margin-top: 22px;
+  display: flex;
+  justify-content: center;
+}
+
+/* ── On-Page My Plate (Cart) Panel ───────────────────────────────────────── */
+.vw-plate-band {
+  margin-top: 34px;
+  background: var(--vw-card);
+  border: 1px solid rgba(82, 103, 40, 0.25);
+  border-radius: 16px;
+  padding: 22px;
+  box-shadow: 0 10px 28px rgba(25, 39, 27, 0.06);
+}
+
+.vw-plate-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--vw-line);
+}
+
+.vw-plate-title-group h3 {
+  margin: 2px 0 0;
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--vw-ink);
+}
+
+.vw-plate-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.vw-plate-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--vw-cream-soft);
+}
+
+.vw-plate-item-info {
+  min-width: 180px;
+  flex: 1;
+}
+
+.vw-plate-item-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--vw-ink);
+}
+
+.vw-plate-item-sub {
+  font-size: 12px;
+  color: var(--vw-muted);
+  margin-top: 2px;
+}
+
+.vw-plate-foot {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--vw-line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vw-plate-total strong {
+  font-size: 19px;
+  color: var(--vw-ink);
+}
+
+.vw-plate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.vw-btn-outline-dark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--vw-line);
+  background: var(--vw-cream-soft);
+  color: var(--vw-ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vw-btn-dark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 11px 18px;
+  border-radius: 8px;
+  border: 0;
+  background: var(--vw-accent-dark);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vw-btn-dark:hover {
+  background: var(--vw-accent);
+}
+
+/* ── Deep Forest Experience Band ("More Than Just a Meal") ───────────────── */
+.vw-experience-band {
+  position: relative;
+  background: var(--vw-forest);
+  color: #f7f3ea;
+  padding: 68px 0;
+  overflow: hidden;
+}
+
+.vw-leaf-watermark-left,
+.vw-leaf-watermark-right {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0.08;
+  color: #cfe0a6;
+}
+
+.vw-leaf-watermark-left {
+  left: -24px;
+  top: 20px;
+  width: 220px;
+}
+
+.vw-leaf-watermark-right {
+  right: -20px;
+  bottom: 12px;
+  width: 260px;
+}
+
+.vw-exp-grid {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 54px;
+  align-items: center;
+}
+
+.vw-collage {
+  position: relative;
+  padding-bottom: 24px;
+  padding-right: 26px;
+}
+
+.vw-photo-tilted-main {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 6px;
+  border: 6px solid #ffffff;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+  transform: rotate(-2.2deg);
+  background: #273728;
+}
+
+.vw-photo-tilted-main img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.vw-photo-tilted-inset {
+  position: absolute;
+  right: 0;
+  bottom: -6px;
+  width: 32%;
+  max-width: 155px;
+  aspect-ratio: 4 / 4.2;
+  border-radius: 5px;
+  border: 5px solid #ffffff;
+  box-shadow: 0 18px 34px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  transform: rotate(3.2deg);
+  background: #273728;
+}
+
+.vw-photo-tilted-inset img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.vw-exp-copy .vw-kicker {
+  color: rgba(247, 243, 234, 0.68);
+}
+
+.vw-exp-title {
+  margin: 10px 0 0;
+  font-size: clamp(32px, 4vw, 46px);
+  line-height: 1.08;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.vw-exp-text {
+  margin: 16px 0 0;
+  font-size: 15px;
+  line-height: 1.65;
+  color: rgba(247, 243, 234, 0.8);
+  max-width: 46ch;
+}
+
+.vw-highlights-row {
+  margin-top: 28px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.vw-highlight-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: rgba(247, 243, 234, 0.9);
+}
+
+.vw-highlight-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #d7e5b4;
+}
+
+/* ── Gallery Grid ────────────────────────────────────────────────────────── */
+.vw-gallery-band {
+  background: var(--vw-cream-soft);
+  padding: 54px 0;
+  border-bottom: 1px solid var(--vw-line);
+}
+
+.vw-gallery-grid {
+  margin-top: 22px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.vw-gallery-tile {
+  border-radius: 12px;
+  overflow: hidden;
+  aspect-ratio: 4 / 3;
+  border: 1px solid var(--vw-line);
+  background: var(--vw-card);
+}
+
+.vw-gallery-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* ── Reserve Your Table Cream Band ───────────────────────────────────────── */
+.vw-reserve-band {
+  position: relative;
+  background: var(--vw-cream);
+  padding: 54px 0;
+  overflow: hidden;
+}
+
+.vw-reserve-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.8fr) minmax(0, 1.35fr);
+  gap: 32px;
+  align-items: center;
+}
+
+.vw-sketch-art {
+  color: var(--vw-ink);
+  opacity: 0.24;
+  max-width: 320px;
+}
+
+.vw-reserve-bar {
+  margin-top: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.vw-reserve-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 13px;
+  border-radius: 8px;
+  border: 1px solid var(--vw-line);
+  background: var(--vw-card);
+  color: var(--vw-ink);
+  font-size: 13.5px;
+}
+
+.vw-reserve-field input,
+.vw-reserve-field select {
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--vw-ink);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+/* ── Forest Footer ───────────────────────────────────────────────────────── */
+.vw-footer {
+  background: var(--vw-forest-deep);
+  color: rgba(247, 243, 234, 0.86);
+  padding: 28px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.vw-footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.vw-footer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+  font-size: 13px;
+}
+
+.vw-footer-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: rgba(247, 243, 234, 0.85);
+  text-decoration: none;
+}
+
+/* ── Sticky Floating Mobile Plate Bar ────────────────────────────────────── */
+.vw-floating-plate-bar {
+  position: fixed;
+  left: 14px;
+  right: 14px;
+  bottom: 14px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--vw-forest);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+}
+
+/* ── Responsive Adjustments (matches mobile mockup) ──────────────────────── */
+@media (max-width: 960px) {
+  .vw-nav-links,
+  .vw-nav-actions {
+    display: none;
+  }
+
+  .vw-mobile-nav-group {
+    display: flex;
+  }
+
+  .vw-signature-grid {
+    grid-template-columns: 1fr;
+    gap: 22px;
+  }
+
+  .vw-menu-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .vw-exp-grid,
+  .vw-reserve-grid {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+
+  .vw-gallery-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .vw-sketch-art {
+    display: none;
+  }
+}
+
+@media (max-width: 680px) {
+  .vw-container {
+    width: calc(100% - 28px);
+  }
+
+  .vw-nav-inner {
+    min-height: 64px;
+    gap: 10px;
+  }
+
+  .vw-brand-name {
+    font-size: 21px;
+  }
+
+  .vw-hero-wrap {
+    min-height: 500px;
+  }
+
+  .vw-hero-body {
+    padding: 28px 0 40px;
+  }
+
+  .vw-hero-title {
+    font-size: 38px;
+  }
+
+  .vw-hero-sub {
+    font-size: 14.5px;
+  }
+
+  .vw-hero-cta {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .vw-hero-utility {
+    gap: 12px;
+    justify-content: space-between;
+  }
+
+  .vw-signature-band,
+  .vw-menu-band,
+  .vw-experience-band,
+  .vw-gallery-band,
+  .vw-reserve-band {
+    padding: 38px 0;
+  }
+
+  .vw-sig-cards {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    gap: 12px;
+    padding-bottom: 6px;
+    scrollbar-width: none;
+  }
+
+  .vw-sig-cards::-webkit-scrollbar {
+    display: none;
+  }
+
+  .vw-sig-card {
+    flex: 0 0 74%;
+    scroll-snap-align: start;
+  }
+
+  .vw-sig-cards:has(> :only-child) .vw-sig-card {
+    flex: 1 1 100%;
+  }
+
+  .vw-menu-controls {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+    align-items: center;
+  }
+
+  .vw-search-box {
+    grid-column: 1 / -1;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 9px 14px;
+  }
+
+  .vw-search-box input {
+    width: 100%;
+    font-size: 14px;
+  }
+
+  .vw-cat-strip {
+    margin-bottom: 16px;
+  }
+
+  .vw-dish-card {
+    grid-template-columns: 74px minmax(0, 1fr);
+    gap: 12px;
+    padding: 11px;
+  }
+
+  .vw-dish-thumb {
+    width: 74px;
+    height: 74px;
+  }
+
+  .vw-mini-stepper button {
+    width: 32px;
+    height: 32px;
+  }
+
+  .vw-add-btn {
+    padding: 8px 14px;
+    font-size: 12.5px;
+  }
+
+  .vw-plate-band {
+    padding: 16px;
+  }
+
+  .vw-plate-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .vw-plate-actions {
+    flex-direction: column-reverse;
+  }
+
+  .vw-plate-actions button {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .vw-collage {
+    padding-right: 12px;
+    padding-bottom: 14px;
+    margin: 0 4px;
+  }
+
+  .vw-photo-tilted-inset {
+    width: 34%;
+    right: -2px;
+    bottom: -8px;
+  }
+
+  .vw-highlights-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 22px;
+  }
+
+  .vw-highlight-item {
+    align-items: center;
+    text-align: center;
+    font-size: 11.5px;
+  }
+
+  .vw-reserve-bar {
+    gap: 8px;
+  }
+
+  .vw-reserve-field {
+    flex: 1 1 calc(50% - 4px);
+    min-width: 135px;
+    box-sizing: border-box;
+  }
+
+  .vw-reserve-bar .vw-btn-dark {
+    width: 100%;
+    min-height: 46px;
+  }
+
+  .vw-footer {
+    padding: 24px 0 92px;
+  }
+
+  .vw-footer-meta {
+    gap: 12px;
+    font-size: 12.5px;
+  }
+
+  .vw-floating-plate-bar {
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    padding: 10px 14px;
+  }
+}

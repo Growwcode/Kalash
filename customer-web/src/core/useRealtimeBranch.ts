@@ -113,16 +113,18 @@ export function useRealtimeCustomer(options: {
   baseUrl?: string;
   wsUrl?: string;
   accessToken: string | null;
+  tenantId?: string | null;
   tableId: string | null;
   orderIds: string[];
   onEvent: (msg: RealtimeMessage) => void;
 }) {
-  const { baseUrl, wsUrl: configuredWsUrl, accessToken, tableId, orderIds, onEvent } = options;
+  const { baseUrl, wsUrl: configuredWsUrl, accessToken, tenantId, tableId, orderIds, onEvent } = options;
   const [connected, setConnected] = useState(false);
   const onEventRef = useRef(onEvent);
   onEventRef.current = onEvent;
 
   const destinations = [
+    ...(tenantId ? [`/topic/public/website/${tenantId}`] : []),
     ...(tableId ? [`/topic/public/tables/${tableId}`] : []),
     ...orderIds.filter(Boolean).map((id) => `/topic/public/orders/${id}`),
   ];

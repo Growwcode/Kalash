@@ -621,6 +621,32 @@ export interface SyncStatusDto {
   cursorPosition: number;
 }
 
+export interface HotelWebsiteConfigDto {
+  templateStyle?: 'forest' | 'classic' | 'bistro' | 'dark' | string;
+  primaryBgColor?: string;
+  surfaceBgColor?: string;
+  accentColor?: string;
+  textColor?: string;
+  headline?: string;
+  tagline?: string;
+  aboutText?: string;
+  logoImageUrl?: string;
+  heroImageUrl?: string;
+  experienceTitle?: string;
+  experienceText?: string;
+  experienceImageUrl?: string;
+  experienceSecondaryImageUrl?: string;
+  galleryImageUrls?: string[];
+  ctaLabel?: string;
+  badgeText?: string;
+  highlights?: string;
+  address?: string;
+  phone?: string;
+  email?: string;
+  businessHours?: string;
+  showPopularMenu?: boolean;
+}
+
 export interface PublicRestaurantDto {
   tenantId: string;
   tenantName: string;
@@ -629,9 +655,18 @@ export interface PublicRestaurantDto {
   branchName: string;
   address: string;
   businessHours: string;
+  phone?: string;
   currency: string;
   deliveryEnabled: boolean;
   pickupEnabled: boolean;
+  website?: HotelWebsiteConfigDto | null;
+}
+
+export interface PublicWebsiteDto extends PublicRestaurantDto {
+  website: HotelWebsiteConfigDto;
+  branches: PublicRestaurantDto[];
+  categories: MenuCategoryDto[];
+  items: MenuItemDto[];
 }
 
 export interface PublicReservationSlotDto {

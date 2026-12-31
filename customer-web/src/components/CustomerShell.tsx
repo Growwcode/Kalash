@@ -36,8 +36,8 @@ export function CustomerShell({
           <button type="button" className="cust-menu-icon-btn" onClick={onMenu} aria-label="Menu" title="Menu">
             <UtensilsCrossed size={19} strokeWidth={2.1} />
           </button>
-          {title !== 'Cart' && (
-            <button type="button" className="cust-menu-icon-btn cust-menu-bag" onClick={onCart} aria-label="Cart" title="Cart">
+          {title !== 'My Plate' && (
+            <button type="button" className="cust-menu-icon-btn cust-menu-bag" onClick={onCart} aria-label="My Plate" title="My Plate">
               <ShoppingBag size={19} strokeWidth={2.1} />
               {cartCount > 0 && <span className="cust-menu-bag-count">{cartCount}</span>}
             </button>

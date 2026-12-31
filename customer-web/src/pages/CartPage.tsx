@@ -48,10 +48,10 @@ export function CartPage({
 
   return (
     <div style={{ maxWidth: 680, margin: '0 auto' }}>
-      <PageHeader title="Your Cart" subtitle="Review your dishes before placing the order" />
+      <PageHeader title="Your Plate" subtitle="Review your selected dishes before placing the order" />
       {cart.length === 0 ? (
         <EmptyState
-          title="Your cart is empty"
+          title="Your plate is empty"
           description="Pick your favorite dishes from the menu to get started."
           action={
             <button type="button" className="k-btn k-btn-primary" onClick={onBrowseMenu}>
@@ -183,7 +183,7 @@ export function CartPage({
               style={{ width: '100%', marginTop: 16, padding: '13px 16px', fontSize: 15, fontWeight: 700 }}
               onClick={onProceedCheckout}
             >
-              Continue to Checkout →
+              Continue to Order →
             </button>
           </div>
         </div>

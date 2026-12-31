@@ -3,6 +3,7 @@ import {
   ClipboardList,
   FileBarChart,
   Flame,
+  Globe,
   Grid,
   HeartHandshake,
   IndianRupee,
@@ -55,6 +56,7 @@ import { FinancePage } from './pages/FinancePage';
 import { CustomersCrmPage } from './pages/CustomersCrmPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { WebsiteSettingsPage } from './pages/WebsiteSettingsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 
 const ROUTES = [
@@ -69,6 +71,7 @@ const ROUTES = [
   'finance',
   'reports',
   'customers',
+  'website',
   'settings',
   'audit',
 ] as const;
@@ -116,6 +119,7 @@ const NAV: (NavSectionItem & { id: HotelAdminRoute })[] = [
   { id: 'finance', label: 'Accounting', group: 'Money, Guests & Setup', icon: <IndianRupee size={16} /> },
   { id: 'reports', label: 'Reports', group: 'Money, Guests & Setup', icon: <FileBarChart size={16} /> },
   { id: 'customers', label: 'Guests & Feedback', group: 'Money, Guests & Setup', icon: <HeartHandshake size={16} /> },
+  { id: 'website', label: 'Hotel Website', group: 'Money, Guests & Setup', icon: <Globe size={16} /> },
   { id: 'settings', label: 'Tax & Receipt Setup', group: 'Money, Guests & Setup', icon: <Settings size={16} /> },
   { id: 'audit', label: 'Audit Logs', group: 'Money, Guests & Setup', icon: <ScrollText size={16} /> },
 ];
@@ -585,6 +589,17 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
           cashShifts={cashShifts}
           gstr1={gstr1}
           dayCloses={dayCloses}
+        />
+      )}
+      {section === 'website' && (
+        <WebsiteSettingsPage
+          api={api}
+          settings={settings}
+          categories={categories}
+          menuItems={menuItems}
+          onSettingsChange={setSettings}
+          onReload={loadData}
+          pushToast={pushToast}
         />
       )}
       {section === 'settings' && (

@@ -1,0 +1,404 @@
+/* ── Standalone Botanical Table Reservation Page (.tb-*) ───────────────────── */
+.tb-page {
+  overflow-x: clip;
+  --tb-forest: #19271b;
+  --tb-cream: #f4f0e6;
+  --tb-card: #ffffff;
+  --tb-ink: #1e241c;
+  --tb-muted: #5d6557;
+  --tb-line: rgba(30, 36, 28, 0.11);
+  --tb-accent: #526728;
+  min-height: 100dvh;
+  background: var(--tb-cream);
+  color: var(--tb-ink);
+  font-family: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.tb-topbar {
+  background: var(--tb-forest);
+  color: #ffffff;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.tb-topbar-inner {
+  width: min(1100px, calc(100% - 32px));
+  margin: 0 auto;
+  min-height: 68px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.tb-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tb-back-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.tb-serif {
+  font-family: "Cormorant Garamond", "Playfair Display", Georgia, serif;
+}
+
+.tb-wrap {
+  width: min(1100px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 24px 0 60px;
+  display: grid;
+  gap: 20px;
+}
+
+.tb-hero-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tb-hero-note h1 {
+  margin: 4px 0 0;
+  font-size: clamp(30px, 4vw, 40px);
+  line-height: 1.06;
+  color: var(--tb-ink);
+}
+
+.tb-step-badge {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--tb-accent);
+}
+
+/* ── Control Panel (Guests / Date / Time) ────────────────────────────────── */
+.tb-controls-card {
+  background: var(--tb-card);
+  border: 1px solid var(--tb-line);
+  border-radius: 18px;
+  padding: 20px;
+  display: grid;
+  gap: 18px;
+  box-shadow: 0 8px 26px rgba(25, 39, 27, 0.05);
+}
+
+.tb-control-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.tb-control-box {
+  background: #faf8f2;
+  border: 1px solid rgba(30, 36, 28, 0.08);
+  border-radius: 14px;
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.tb-control-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--tb-ink);
+}
+
+.tb-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+}
+
+.tb-chip {
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--tb-line);
+  background: #ffffff;
+  color: var(--tb-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tb-chip.is-active {
+  background: var(--tb-accent);
+  border-color: var(--tb-accent);
+  color: #ffffff;
+}
+
+.tb-date-input {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--tb-line);
+  background: #ffffff;
+  color: var(--tb-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+/* ── Live Availability Summary Bar ───────────────────────────────────────── */
+.tb-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--tb-card);
+  border: 1px solid var(--tb-line);
+}
+
+.tb-status-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.tb-pill-free {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: #e6f6ea;
+  color: #166534;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.tb-pill-busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+/* ── Visual Table Cards ──────────────────────────────────────────────────── */
+.tb-area-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.tb-table-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+  gap: 14px;
+}
+
+.tb-table-card {
+  background: var(--tb-card);
+  border: 1.5px solid var(--tb-line);
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  box-shadow: 0 4px 14px rgba(25, 39, 27, 0.04);
+}
+
+.tb-table-card.is-free {
+  border-color: rgba(22, 101, 52, 0.25);
+}
+
+.tb-table-card.is-busy {
+  background: #faf9f6;
+  border-style: dashed;
+  opacity: 0.78;
+}
+
+.tb-table-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tb-table-name {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--tb-ink);
+  line-height: 1.15;
+}
+
+.tb-table-seats {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--tb-muted);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tb-badge-free {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #dcfce7;
+  color: #166534;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.tb-badge-busy {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #991b1b;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.tb-badge-small {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.tb-book-btn {
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--tb-accent);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tb-book-btn:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+
+.tb-book-btn:disabled {
+  background: #e2e8f0;
+  color: #64748b;
+  cursor: not-allowed;
+}
+
+@media (max-width: 860px) {
+  .tb-control-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .tb-topbar-inner {
+    width: calc(100% - 24px);
+    min-height: 58px;
+    gap: 8px;
+  }
+
+  .tb-back-btn {
+    padding: 7px 10px;
+    font-size: 12px;
+    gap: 5px;
+    max-width: 170px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tb-wrap {
+    width: calc(100% - 24px);
+    padding: 16px 0 44px;
+    gap: 14px;
+  }
+
+  .tb-hero-note h1 {
+    font-size: 28px;
+  }
+
+  .tb-controls-card {
+    padding: 14px;
+    gap: 12px;
+    border-radius: 16px;
+  }
+
+  .tb-control-box {
+    padding: 12px;
+    gap: 8px;
+  }
+
+  .tb-chip {
+    min-height: 36px;
+    padding: 7px 12px;
+    font-size: 12.5px;
+  }
+
+  .tb-date-input {
+    min-height: 36px;
+    flex: 1 1 120px;
+  }
+
+  .tb-summary-bar {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .tb-table-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .tb-table-card {
+    padding: 12px;
+    gap: 10px;
+    border-radius: 14px;
+  }
+
+  .tb-table-name {
+    font-size: 16px;
+  }
+
+  .tb-table-seats {
+    font-size: 12px;
+  }
+
+  .tb-badge-free,
+  .tb-badge-busy,
+  .tb-badge-small {
+    padding: 3px 8px;
+    font-size: 10.5px;
+  }
+
+  .tb-book-btn {
+    padding: 9px 10px;
+    font-size: 12px;
+    min-height: 38px;
+  }
+}

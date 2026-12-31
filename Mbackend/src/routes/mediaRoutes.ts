@@ -3,6 +3,7 @@ import path from 'node:path';
 import { Router } from 'express';
 import { Binary } from 'mongodb';
 import multer from 'multer';
+import sharp from 'sharp';
 import { col, COLLECTIONS } from '../config/db.js';
 import { env } from '../config/env.js';
 import { asyncHandler } from '../common/asyncHandler.js';
@@ -64,24 +65,43 @@ mediaRouter.post(
         'Invalid image file. Only genuine JPEG, PNG, WebP, or GIF files are accepted.'
       );
     }
-    const ext = ALLOWED_EXT[detectedMime];
+    const purpose = String(req.query.purpose ?? '').toLowerCase();
+    const maxDim = purpose === 'hero' ? 1600 : purpose === 'logo' ? 512 : 1000;
+    const webpQuality = purpose === 'logo' ? 82 : 78;
+
+    let outBuffer: Buffer;
+    let outMime = 'image/webp';
+    let outExt = '.webp';
+    try {
+      outBuffer = await sharp(file.buffer)
+        .rotate()
+        .resize({ width: maxDim, height: maxDim, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: webpQuality, effort: 5, smartSubsample: true })
+        .toBuffer();
+    } catch {
+      // Fallback to verified original only if an edge-case image fails WebP transcoding
+      outBuffer = file.buffer;
+      outMime = detectedMime;
+      outExt = ALLOWED_EXT[detectedMime];
+    }
+
     const safeTenant = String(actor.tenantId || 'common').replace(/[^a-zA-Z0-9_-]/g, '');
     const tenantDir = path.join(env.uploadDir, safeTenant, 'menu');
     fs.mkdirSync(tenantDir, { recursive: true });
-    const filename = `${newId()}${ext}`;
+    const filename = `${newId()}${outExt}`;
     const targetPath = path.resolve(tenantDir, filename);
     if (!targetPath.startsWith(path.resolve(env.uploadDir))) {
       throw ApiException.badRequest('INVALID_PATH', 'Invalid upload destination.');
     }
-    fs.writeFileSync(targetPath, file.buffer);
+    fs.writeFileSync(targetPath, outBuffer);
     const imageUrl = `/uploads/${safeTenant}/menu/${filename}`;
     await col(COLLECTIONS.mediaFiles).updateOne(
       { _id: imageUrl },
       {
         $set: {
           tenantId: actor.tenantId,
-          contentType: detectedMime,
-          data: new Binary(file.buffer),
+          contentType: outMime,
+          data: new Binary(outBuffer),
           updatedAt: new Date(),
         },
         $setOnInsert: { createdAt: new Date() },

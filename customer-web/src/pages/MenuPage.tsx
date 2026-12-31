@@ -207,7 +207,7 @@ export function MenuPage({
             <button
               type="button"
               className="cust-menu-icon-btn cust-menu-bag"
-              aria-label="Cart"
+              aria-label="My Plate"
               tabIndex={searchOpen ? -1 : 0}
               onClick={onViewCart}
             >
@@ -563,7 +563,7 @@ export function MenuPage({
               </div>
             </div>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 800, fontSize: 14.5 }}>
-              View Cart <ArrowRight size={17} />
+              View Plate <ArrowRight size={17} />
             </span>
           </button>
         </div>

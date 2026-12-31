@@ -1,12 +1,22 @@
-import { useMemo, useState } from 'react';
-import { Calendar, CheckCircle2, Clock, RefreshCw, Users, Utensils } from 'lucide-react';
-import { EmptyState, Modal, PageHeader, StatusBadge } from '../core/ui';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
+  ArrowLeft,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  MapPin,
+  RefreshCw,
+  ShoppingBag,
+  Sparkles,
+  Users,
+  UtensilsCrossed,
+} from 'lucide-react';
+import { EmptyState, Modal } from '../core/ui';
+import {
+  addDaysToDateStr,
   createDefaultReservationSchedule,
   formatReservationSlotPreview,
   toLocalDateString,
-  updateReservationEndDate,
-  updateReservationEndTime,
   updateReservationStartDate,
   updateReservationStartTime,
   validateReservationSchedule,
@@ -14,33 +24,128 @@ import {
 } from '../core/reservationSchedule';
 import type {
   FloorSectionDto,
+  HotelWebsiteConfigDto,
+  PublicReservationSlotDto,
   PublicRestaurantDto,
   PublicTableAvailabilityDto,
   UserProfileDto,
 } from '../core/contracts';
+import './tablesBooking.css';
+
+const QUICK_GUEST_COUNTS = [1, 2, 4, 6, 8];
+const QUICK_TIME_SLOTS = [
+  { label: '12:30 PM', value: '12:30' },
+  { label: '1:30 PM', value: '13:30' },
+  { label: '7:00 PM', value: '19:00' },
+  { label: '8:00 PM', value: '20:00' },
+  { label: '9:00 PM', value: '21:00' },
+];
+
+function formatTime12h(hhmm: string): string {
+  const [hStr, mStr] = (hhmm || '19:00').split(':');
+  const h = Number(hStr) || 0;
+  const m = Number(mStr) || 0;
+  const period = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${period}`;
+}
+
+function parseSlotMs(dateStr: string, timeStr: string, isoFallback?: string): number {
+  if (isoFallback) {
+    const t = Date.parse(isoFallback);
+    if (!Number.isNaN(t)) return t;
+  }
+  const t = Date.parse(`${dateStr}T${timeStr || '00:00'}:00`);
+  return Number.isNaN(t) ? 0 : t;
+}
+
+type TableAvailabilityVerdict =
+  | { state: 'FREE'; reason: string }
+  | { state: 'OCCUPIED_NOW'; reason: string }
+  | { state: 'RESERVED_CONFLICT'; reason: string }
+  | { state: 'TOO_SMALL'; reason: string };
+
+function evaluateTableForSlot(
+  tbl: PublicTableAvailabilityDto,
+  schedule: ReservationScheduleState,
+  guestCount: number
+): TableAvailabilityVerdict {
+  const reqStartMs = parseSlotMs(schedule.startDate, schedule.startTime);
+  const reqEndMs = parseSlotMs(schedule.endDate, schedule.endTime);
+
+  // 1. Check overlapping reservations for selected date & time
+  const upcoming: PublicReservationSlotDto[] = tbl.upcomingReservations ?? [];
+  for (const res of upcoming) {
+    const resStartMs = parseSlotMs(res.startDate, res.startTime, res.startAt);
+    const resEndMs = parseSlotMs(res.endDate, res.endTime, res.endAt);
+    if (reqStartMs && reqEndMs && resStartMs && resEndMs) {
+      if (resStartMs < reqEndMs && resEndMs > reqStartMs) {
+        return { state: 'RESERVED_CONFLICT', reason: `Booked: ${res.slotLabel}` };
+      }
+    }
+  }
+
+  // Fallback check for tables marked RESERVED without detailed slot list
+  if (upcoming.length === 0 && tbl.status === 'RESERVED' && tbl.reservationStartDate && tbl.reservationStartTime) {
+    const resStartMs = parseSlotMs(tbl.reservationStartDate, tbl.reservationStartTime);
+    const resEndMs = parseSlotMs(
+      tbl.reservationEndDate || tbl.reservationStartDate,
+      tbl.reservationEndTime || tbl.reservationStartTime
+    );
+    if (reqStartMs && reqEndMs && resStartMs && resEndMs && resStartMs < reqEndMs && resEndMs > reqStartMs) {
+      return {
+        state: 'RESERVED_CONFLICT',
+        reason: `Booked: ${tbl.reservationTime || tbl.reservationStartTime}`,
+      };
+    }
+  }
+
+  // 2. Check live walk-in occupation when selected slot is within the next 60 minutes
+  const nowMs = Date.now();
+  const isImmediateSlot = reqStartMs > 0 && reqStartMs <= nowMs + 60 * 60 * 1000 && reqEndMs >= nowMs;
+  if (isImmediateSlot && (tbl.fullTableOccupied || tbl.status === 'OCCUPIED' || tbl.occupiedChairs.length > 0)) {
+    return { state: 'OCCUPIED_NOW', reason: 'Guests currently seated' };
+  }
+
+  // 3. Check seat capacity
+  if (tbl.capacity < guestCount) {
+    return { state: 'TOO_SMALL', reason: `Max ${tbl.capacity} seats (need ${guestCount})` };
+  }
+
+  return { state: 'FREE', reason: 'Free & ready to book' };
+}
 
 export function TablesBookingPage({
   user,
   selectedRestaurant,
+  website,
   sections,
   tables,
-  selectedTableId,
-  selectedChairNumbers,
+  cartCount = 0,
   bookedTable,
+  initialDate,
+  initialGuests,
   onRefresh,
-  onChooseDineInSeat,
+  onOpenMenu,
+  onOpenCart,
   onBookFullTable,
   onGoDiscover,
 }: {
   user: UserProfileDto | null;
   selectedRestaurant: PublicRestaurantDto | null;
+  website?: HotelWebsiteConfigDto | null;
   sections: FloorSectionDto[];
   tables: PublicTableAvailabilityDto[];
-  selectedTableId: string;
-  selectedChairNumbers: number[];
+  selectedTableId?: string;
+  selectedChairNumbers?: number[];
+  cartCount?: number;
   bookedTable: { tableNumber: string; reservationTime: string; guestCount: number } | null;
+  initialDate?: string;
+  initialGuests?: number;
   onRefresh: () => Promise<void>;
-  onChooseDineInSeat: (table: PublicTableAvailabilityDto, chairNumbers: number[]) => void;
+  onOpenMenu: () => void;
+  onOpenCart: () => void;
+  onChooseDineInSeat?: (table: PublicTableAvailabilityDto, chairNumbers: number[]) => void;
   onBookFullTable: (payload: {
     tableId: string;
     customerName: string;
@@ -54,23 +159,45 @@ export function TablesBookingPage({
   }) => Promise<void>;
   onGoDiscover: () => void;
 }) {
+  const todayStr = toLocalDateString(new Date());
+  const tomorrowStr = addDaysToDateStr(todayStr, 1);
+
   const [selectedAreaId, setSelectedAreaId] = useState<string>('ALL');
-  const [chairDraftByTable, setChairDraftByTable] = useState<Record<string, number[]>>({});
+  const [onlyFreeFilter, setOnlyFreeFilter] = useState<boolean>(false);
+  const [guestCount, setGuestCount] = useState<number>(initialGuests && initialGuests > 0 ? initialGuests : 2);
+  const [schedule, setSchedule] = useState<ReservationScheduleState>(() => {
+    const base = createDefaultReservationSchedule();
+    return initialDate ? updateReservationStartDate(base, initialDate) : base;
+  });
   const [bookingTable, setBookingTable] = useState<PublicTableAvailabilityDto | null>(null);
-  const [bookingForm, setBookingForm] = useState<
-    {
-      customerName: string;
-      customerPhone: string;
-      guestCount: number;
-    } & ReservationScheduleState
-  >(() => ({
-    customerName: user?.fullName ?? '',
-    customerPhone: '',
-    guestCount: 4,
-    ...createDefaultReservationSchedule(),
-  }));
+  const [customerName, setCustomerName] = useState<string>(user?.fullName ?? '');
+  const [customerPhone, setCustomerPhone] = useState<string>('');
   const [bookingError, setBookingError] = useState('');
   const [bookingBusy, setBookingBusy] = useState(false);
+
+  useEffect(() => {
+    if (initialGuests && initialGuests > 0) setGuestCount(initialGuests);
+  }, [initialGuests]);
+
+  useEffect(() => {
+    if (initialDate) {
+      setSchedule((prev) => updateReservationStartDate(prev, initialDate));
+    }
+  }, [initialDate]);
+
+  const tableVerdicts = useMemo(() => {
+    const map = new Map<string, TableAvailabilityVerdict>();
+    for (const tbl of tables) {
+      map.set(tbl.id, evaluateTableForSlot(tbl, schedule, guestCount));
+    }
+    return map;
+  }, [tables, schedule, guestCount]);
+
+  const freeCount = useMemo(
+    () => tables.filter((t) => tableVerdicts.get(t.id)?.state === 'FREE').length,
+    [tables, tableVerdicts]
+  );
+  const busyCount = tables.length - freeCount;
 
   const areaGroups = useMemo(() => {
     const map = new Map<string, { id: string; name: string; tables: PublicTableAvailabilityDto[] }>();
@@ -78,6 +205,7 @@ export function TablesBookingPage({
       map.set(s.id, { id: s.id, name: s.name, tables: [] });
     }
     for (const t of tables) {
+      if (onlyFreeFilter && tableVerdicts.get(t.id)?.state !== 'FREE') continue;
       const bucket = map.get(t.sectionId);
       if (bucket) {
         bucket.tables.push(t);
@@ -89,402 +217,405 @@ export function TablesBookingPage({
       }
     }
     return Array.from(map.values()).filter((g) => g.tables.length > 0);
-  }, [sections, tables]);
+  }, [sections, tables, onlyFreeFilter, tableVerdicts]);
 
-  const visibleGroups = selectedAreaId === 'ALL'
-    ? areaGroups
-    : areaGroups.filter((g) => g.id === selectedAreaId);
+  const visibleGroups =
+    selectedAreaId === 'ALL' ? areaGroups : areaGroups.filter((g) => g.id === selectedAreaId);
+
+  const pageThemeVars: CSSProperties = {};
+  const vars = pageThemeVars as Record<string, string>;
+  if (website?.primaryBgColor) vars['--tb-forest'] = website.primaryBgColor;
+  if (website?.surfaceBgColor) vars['--tb-cream'] = website.surfaceBgColor;
+  if (website?.accentColor) vars['--tb-accent'] = website.accentColor;
+  if (website?.textColor) vars['--tb-ink'] = website.textColor;
 
   if (!selectedRestaurant) {
     return (
-      <EmptyState
-        title="No restaurant selected"
-        description="Choose a restaurant first to browse tables and book a seat."
-        action={<button type="button" className="k-btn k-btn-primary" onClick={onGoDiscover}>Discover Restaurants</button>}
-      />
+      <div className="tb-page" style={pageThemeVars}>
+        <div className="tb-wrap">
+          <EmptyState
+            title="No restaurant selected"
+            description="Return to the restaurant website to reserve a table."
+            action={
+              <button type="button" className="tb-book-btn" style={{ width: 'auto' }} onClick={onGoDiscover}>
+                Back to Website
+              </button>
+            }
+          />
+        </div>
+      </div>
     );
   }
 
-  const toggleChair = (tableId: string, chair: number) => {
-    setChairDraftByTable((prev) => {
-      const curr = prev[tableId] ?? [];
-      const next = curr.includes(chair) ? curr.filter((c) => c !== chair) : [...curr, chair].sort((a, b) => a - b);
-      return { ...prev, [tableId]: next };
-    });
-  };
+  const formatTableTitle = (num: string) => (/^table\b/i.test(num.trim()) ? num.trim() : `Table ${num.trim()}`);
+  const slotSummary = `${
+    schedule.startDate === todayStr ? 'Today' : schedule.startDate === tomorrowStr ? 'Tomorrow' : schedule.startDate
+  } · ${formatTime12h(schedule.startTime)} – ${formatTime12h(schedule.endTime)}`;
 
   return (
-    <>
-      <PageHeader
-        title={`${selectedRestaurant.tenantName} — Tables & Booking`}
-        subtitle="Book a full table in advance, or pick a full table / specific free chair(s) to dine in and order directly."
-        actions={
-          <button type="button" className="k-btn k-btn-sm" onClick={() => void onRefresh()}>
-            <RefreshCw size={14} /> Refresh Availability
+    <div className="tb-page" style={pageThemeVars}>
+      {/* Matching Botanical Top Bar */}
+      <header className="tb-topbar">
+        <div className="tb-topbar-inner">
+          <button type="button" className="tb-back-btn" onClick={onGoDiscover}>
+            <ArrowLeft size={16} /> Back to {selectedRestaurant.tenantName}
           </button>
-        }
-      />
 
-      {bookedTable && (
-        <div className="k-banner k-banner-info" style={{ marginBottom: 14 }}>
-          <span>
-            <CheckCircle2 size={15} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
-            <strong>Table {bookedTable.tableNumber} Reserved!</strong> Slot: {bookedTable.reservationTime} · {bookedTable.guestCount} Guests.
-          </span>
-        </div>
-      )}
-
-      {areaGroups.length > 1 && (
-        <div className="k-row" style={{ marginBottom: 14 }}>
-          <button
-            type="button"
-            className={`k-btn k-btn-sm ${selectedAreaId === 'ALL' ? 'k-btn-primary' : ''}`}
-            onClick={() => setSelectedAreaId('ALL')}
-          >
-            All Areas ({tables.length})
-          </button>
-          {areaGroups.map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              className={`k-btn k-btn-sm ${selectedAreaId === g.id ? 'k-btn-primary' : ''}`}
-              onClick={() => setSelectedAreaId(g.id)}
-            >
-              {g.name} ({g.tables.length})
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="tb-back-btn" onClick={onOpenMenu}>
+              <UtensilsCrossed size={15} /> Menu
             </button>
-          ))}
+            <button type="button" className="tb-back-btn" onClick={onOpenCart}>
+              <ShoppingBag size={15} /> My Plate {cartCount > 0 ? `(${cartCount})` : ''}
+            </button>
+          </div>
         </div>
-      )}
+      </header>
 
-      {tables.length === 0 ? (
-        <EmptyState
-          title="No tables configured for online view"
-          description="You can still place Pickup or Delivery orders from the Menu."
-        />
-      ) : (
-        visibleGroups.map((grp) => (
-          <div key={grp.id} style={{ marginBottom: 22 }}>
-            <h2 style={{ fontSize: 16, marginBottom: 10 }}>{grp.name}</h2>
-            <div className="k-grid k-grid-3">
-              {grp.tables.map((tbl) => {
-                const draftChairs = chairDraftByTable[tbl.id] ?? (selectedTableId === tbl.id ? selectedChairNumbers : []);
-                const allowInstantDineIn = tbl.canInstantDineIn ?? (tbl.status !== 'RESERVED' && tbl.freeChairs.length > 0);
-                const canOrderFullNow = allowInstantDineIn && tbl.occupiedChairs.length === 0 && !tbl.fullTableOccupied;
-                const isSelectedTable = selectedTableId === tbl.id;
-                const badgeStatus = tbl.fullTableOccupied || (tbl.status === 'OCCUPIED' && tbl.freeChairs.length === 0)
-                  ? 'OCCUPIED'
-                  : tbl.status === 'RESERVED'
-                  ? 'RESERVED'
-                  : 'AVAILABLE';
-                const slots = tbl.upcomingReservations ?? [];
+      <main className="tb-wrap">
+        <div className="tb-hero-note">
+          <div>
+            <span className="tb-step-badge">Table Reservation</span>
+            <h1 className="tb-serif">Check Free Tables &amp; Reserve</h1>
+          </div>
+          <button type="button" className="tb-chip" onClick={() => void onRefresh()}>
+            <RefreshCw size={13} style={{ marginRight: 5, verticalAlign: 'middle' }} />
+            Refresh Live Status
+          </button>
+        </div>
 
-                return (
-                  <div
-                    key={tbl.id}
-                    className="k-card"
-                    style={{
-                      borderColor: isSelectedTable ? 'var(--primary)' : undefined,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 10,
-                    }}
+        {/* Confirmed Booking Banner */}
+        {bookedTable && (
+          <div
+            style={{
+              background: '#e6f6ea',
+              border: '1.5px solid #86efac',
+              color: '#14532d',
+              borderRadius: 16,
+              padding: '16px 20px',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <CheckCircle2 size={26} />
+              <div>
+                <strong style={{ fontSize: 16.5, display: 'block' }}>
+                  {formatTableTitle(bookedTable.tableNumber)} Reserved!
+                </strong>
+                <span style={{ fontSize: 13.5 }}>
+                  {bookedTable.reservationTime} · {bookedTable.guestCount}{' '}
+                  {bookedTable.guestCount === 1 ? 'Guest' : 'Guests'}
+                </span>
+              </div>
+            </div>
+            <button type="button" className="tb-book-btn" style={{ width: 'auto' }} onClick={onOpenMenu}>
+              Browse Menu While You Wait →
+            </button>
+          </div>
+        )}
+
+        {/* Step 1: Guests, Date & Time */}
+        <section className="tb-controls-card" aria-label="Choose Guests Date and Time">
+          <div className="tb-control-grid">
+            <div className="tb-control-box">
+              <div className="tb-control-label">
+                <Users size={15} /> 1. How many people?
+              </div>
+              <div className="tb-chip-row">
+                {QUICK_GUEST_COUNTS.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    className={`tb-chip ${guestCount === n ? 'is-active' : ''}`}
+                    onClick={() => setGuestCount(n)}
                   >
-                    <div className="k-between">
-                      <div>
-                        <strong style={{ fontSize: 16 }}>Table {tbl.tableNumber}</strong>
-                        <div className="k-muted" style={{ fontSize: 12 }}>
-                          <Users size={12} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
-                          {tbl.freeChairs.length}/{tbl.capacity} Chairs Free
-                        </div>
-                      </div>
-                      <StatusBadge status={badgeStatus} />
-                    </div>
+                    {n} {n === 8 ? '+' : ''}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-                    {(slots.length > 0 || (tbl.status === 'RESERVED' && tbl.reservationTime)) && (
-                      <div className="cust-reserved-box">
-                        <strong>Reserved Slots:</strong>
-                        {slots.length > 0 ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 2 }}>
-                            {slots.map((s) => (
-                              <span key={s.id}>• {s.slotLabel}</span>
-                            ))}
+            <div className="tb-control-box">
+              <div className="tb-control-label">
+                <Calendar size={15} /> 2. Which day?
+              </div>
+              <div className="tb-chip-row">
+                <button
+                  type="button"
+                  className={`tb-chip ${schedule.startDate === todayStr ? 'is-active' : ''}`}
+                  onClick={() => setSchedule((prev) => updateReservationStartDate(prev, todayStr))}
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  className={`tb-chip ${schedule.startDate === tomorrowStr ? 'is-active' : ''}`}
+                  onClick={() => setSchedule((prev) => updateReservationStartDate(prev, tomorrowStr))}
+                >
+                  Tomorrow
+                </button>
+                <input
+                  type="date"
+                  className="tb-date-input"
+                  min={todayStr}
+                  value={schedule.startDate}
+                  onChange={(e) => setSchedule((prev) => updateReservationStartDate(prev, e.target.value))}
+                  aria-label="Pick reservation date"
+                />
+              </div>
+            </div>
+
+            <div className="tb-control-box">
+              <div className="tb-control-label">
+                <Clock size={15} /> 3. Arrival time?
+              </div>
+              <div className="tb-chip-row">
+                {QUICK_TIME_SLOTS.map((slot) => (
+                  <button
+                    key={slot.value}
+                    type="button"
+                    className={`tb-chip ${schedule.startTime === slot.value ? 'is-active' : ''}`}
+                    onClick={() => setSchedule((prev) => updateReservationStartTime(prev, slot.value))}
+                  >
+                    {slot.label}
+                  </button>
+                ))}
+                <input
+                  type="time"
+                  className="tb-date-input"
+                  value={schedule.startTime}
+                  onChange={(e) => setSchedule((prev) => updateReservationStartTime(prev, e.target.value))}
+                  aria-label="Custom arrival time"
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Live Availability Status Strip & Area Filter */}
+        <div className="tb-summary-bar">
+          <div className="tb-status-counts">
+            <span className="tb-pill-free">{freeCount} Free Tables</span>
+            {busyCount > 0 && <span className="tb-pill-busy">{busyCount} Unavailable</span>}
+            <span style={{ fontSize: 13, color: 'var(--tb-muted)' }}>
+              for <strong>{guestCount} {guestCount === 1 ? 'Guest' : 'Guests'}</strong> · <strong>{slotSummary}</strong>
+            </span>
+          </div>
+
+          <div className="tb-chip-row">
+            <button
+              type="button"
+              className={`tb-chip ${onlyFreeFilter ? 'is-active' : ''}`}
+              onClick={() => setOnlyFreeFilter((prev) => !prev)}
+            >
+              {onlyFreeFilter ? '✓ Showing Only Free' : 'Only Free Tables'}
+            </button>
+            {sections.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  className={`tb-chip ${selectedAreaId === 'ALL' ? 'is-active' : ''}`}
+                  onClick={() => setSelectedAreaId('ALL')}
+                >
+                  All Areas
+                </button>
+                {sections.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className={`tb-chip ${selectedAreaId === s.id ? 'is-active' : ''}`}
+                    onClick={() => setSelectedAreaId(s.id)}
+                  >
+                    {s.name}
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Visual Tables Grid */}
+        {visibleGroups.length === 0 ? (
+          <EmptyState
+            title="No free tables match this filter"
+            description="Try turning off 'Only Free Tables' or choosing another arrival time or area."
+            action={
+              <button
+                type="button"
+                className="tb-book-btn"
+                style={{ width: 'auto' }}
+                onClick={() => {
+                  setOnlyFreeFilter(false);
+                  setSelectedAreaId('ALL');
+                }}
+              >
+                Show All Tables
+              </button>
+            }
+          />
+        ) : (
+          visibleGroups.map((grp) => (
+            <section key={grp.id}>
+              <div className="tb-area-head">
+                <h2 style={{ margin: 0, fontSize: 17, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <MapPin size={15} style={{ color: 'var(--tb-accent)' }} /> {grp.name}
+                </h2>
+              </div>
+
+              <div className="tb-table-grid">
+                {grp.tables.map((tbl) => {
+                  const verdict = tableVerdicts.get(tbl.id) ?? { state: 'FREE', reason: 'Free' };
+                  const isFree = verdict.state === 'FREE';
+                  const tblLabel = formatTableTitle(tbl.tableNumber);
+                  return (
+                    <article key={tbl.id} className={`tb-table-card ${isFree ? 'is-free' : 'is-busy'}`}>
+                      <div className="tb-table-top">
+                        <div>
+                          <div className="tb-table-name">{tblLabel}</div>
+                          <div className="tb-table-seats">
+                            <Users size={13} /> {tbl.capacity} Seats
                           </div>
-                        ) : (
-                          <div>{tbl.reservationTime}</div>
-                        )}
-                        <div style={{ marginTop: 2, fontSize: 11, opacity: 0.85 }}>
-                          Other dates &amp; free time slots can still be booked.
                         </div>
-                      </div>
-                    )}
 
-                    {allowInstantDineIn && (
-                      <div>
-                        <div style={{ fontSize: 11.5, fontWeight: 600, marginBottom: 6, color: 'var(--text-muted)' }}>
-                          Select Chair(s) for Dine-In Order:
-                        </div>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                          {Array.from({ length: tbl.capacity }, (_, i) => i + 1).map((c) => {
-                            const occupied = tbl.occupiedChairs.includes(c) || !tbl.freeChairs.includes(c);
-                            const picked = draftChairs.includes(c);
-                            return (
-                              <button
-                                key={c}
-                                type="button"
-                                disabled={occupied}
-                                className={`k-btn k-btn-sm ${picked ? 'k-btn-primary' : ''}`}
-                                style={{
-                                  padding: '4px 9px',
-                                  fontSize: 11.5,
-                                  opacity: occupied ? 0.5 : 1,
-                                  background: occupied ? 'var(--warning-soft)' : undefined,
-                                  color: occupied ? 'var(--warning)' : undefined,
-                                }}
-                                onClick={() => toggleChair(tbl.id, c)}
-                              >
-                                {occupied ? `C${c} Busy` : picked ? `✓ C${c}` : `C${c}`}
-                              </button>
-                            );
-                          })}
-                        </div>
+                        {verdict.state === 'FREE' && <span className="tb-badge-free">✓ Free</span>}
+                        {verdict.state === 'OCCUPIED_NOW' && <span className="tb-badge-busy">Busy Now</span>}
+                        {verdict.state === 'RESERVED_CONFLICT' && <span className="tb-badge-busy">Booked</span>}
+                        {verdict.state === 'TOO_SMALL' && <span className="tb-badge-small">{tbl.capacity} Seats</span>}
                       </div>
-                    )}
 
-                    <div className="k-row" style={{ marginTop: 'auto', gap: 6, flexWrap: 'wrap' }}>
-                      {canOrderFullNow && (
-                        <button
-                          type="button"
-                          className="k-btn k-btn-sm k-btn-primary"
-                          onClick={() => onChooseDineInSeat(tbl, [])}
-                        >
-                          <Utensils size={13} /> Order Full Table
-                        </button>
-                      )}
+                      <div style={{ fontSize: 12.5, color: isFree ? '#166534' : '#64748b', fontWeight: 500 }}>
+                        {verdict.reason}
+                      </div>
 
                       <button
                         type="button"
-                        className="k-btn k-btn-sm"
+                        className="tb-book-btn"
+                        disabled={!isFree}
                         onClick={() => {
                           setBookingError('');
-                          setBookingForm({
-                            customerName: user?.fullName ?? '',
-                            customerPhone: '',
-                            guestCount: tbl.capacity,
-                            ...createDefaultReservationSchedule(),
-                          });
+                          setCustomerName(user?.fullName ?? '');
                           setBookingTable(tbl);
                         }}
                       >
-                        <Calendar size={13} /> Book Date &amp; Time
+                        {isFree ? `Reserve ${tblLabel}` : 'Unavailable at This Time'}
                       </button>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          ))
+        )}
+      </main>
 
-                      {allowInstantDineIn && tbl.freeChairs.length > 0 && (
-                        <button
-                          type="button"
-                          className="k-btn k-btn-sm k-btn-success"
-                          disabled={draftChairs.length === 0}
-                          onClick={() => onChooseDineInSeat(tbl, draftChairs)}
-                        >
-                          Order Selected ({draftChairs.length > 0 ? draftChairs.map((c) => `C${c}`).join(',') : 'Pick Chair'})
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        ))
-      )}
-
+      {/* Clean 2-Field Booking Modal */}
       <Modal
         open={Boolean(bookingTable)}
-        title={`Reserve Table ${bookingTable?.tableNumber ?? ''}`}
+        title={`Reserve ${bookingTable ? formatTableTitle(bookingTable.tableNumber) : 'Table'}`}
         onClose={() => {
           if (!bookingBusy) setBookingTable(null);
         }}
       >
-        {bookingTable && (() => {
-          const todayStr = toLocalDateString(new Date());
-          const slotPreview = formatReservationSlotPreview(bookingForm);
-          const existingSlots = bookingTable.upcomingReservations ?? [];
-          return (
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setBookingError('');
-                const errMsg = validateReservationSchedule(bookingForm);
-                if (errMsg) {
-                  setBookingError(errMsg);
-                  return;
-                }
-                setBookingBusy(true);
-                try {
-                  await onBookFullTable({
-                    tableId: bookingTable.id,
-                    customerName: bookingForm.customerName,
-                    customerPhone: bookingForm.customerPhone,
-                    reservationTime: slotPreview || `${bookingForm.startTime}–${bookingForm.endTime}`,
-                    reservationStartDate: bookingForm.startDate,
-                    reservationEndDate: bookingForm.endDate,
-                    reservationStartTime: bookingForm.startTime,
-                    reservationEndTime: bookingForm.endTime,
-                    guestCount: bookingForm.guestCount,
-                  });
-                  setBookingTable(null);
-                } catch (err) {
-                  setBookingError(err instanceof Error ? err.message : 'Unable to complete booking.');
-                } finally {
-                  setBookingBusy(false);
-                }
+        {bookingTable && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setBookingError('');
+              const errMsg = validateReservationSchedule(schedule);
+              if (errMsg) {
+                setBookingError(errMsg);
+                return;
+              }
+              setBookingBusy(true);
+              try {
+                await onBookFullTable({
+                  tableId: bookingTable.id,
+                  customerName: customerName.trim() || 'Guest',
+                  customerPhone: customerPhone.trim(),
+                  reservationTime: formatReservationSlotPreview(schedule) || slotSummary,
+                  reservationStartDate: schedule.startDate,
+                  reservationEndDate: schedule.endDate,
+                  reservationStartTime: schedule.startTime,
+                  reservationEndTime: schedule.endTime,
+                  guestCount: Math.min(guestCount, bookingTable.capacity),
+                });
+                setBookingTable(null);
+              } catch (err) {
+                setBookingError(err instanceof Error ? err.message : 'Unable to complete booking.');
+              } finally {
+                setBookingBusy(false);
+              }
+            }}
+          >
+            <div
+              style={{
+                background: '#f4f0e6',
+                borderRadius: 12,
+                padding: 14,
+                marginBottom: 14,
+                display: 'grid',
+                gap: 6,
+                fontSize: 13.5,
               }}
             >
-              <div className="k-muted" style={{ marginBottom: 10 }}>
-                {bookingTable.sectionName} · Capacity: {bookingTable.capacity} Chairs
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 15 }}>
+                <Sparkles size={16} style={{ color: '#526728' }} />
+                {formatTableTitle(bookingTable.tableNumber)} · {bookingTable.sectionName} ({bookingTable.capacity} Seats)
               </div>
-
-              {bookingError && (
-                <div className="k-banner k-banner-danger" style={{ marginBottom: 12 }}>
-                  {bookingError}
-                </div>
-              )}
-
-              {existingSlots.length > 0 && (
-                <div className="k-banner k-banner-warning" style={{ marginBottom: 12, fontSize: 12 }}>
-                  <strong>Already Reserved Slots on Table {bookingTable.tableNumber}:</strong>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 }}>
-                    {existingSlots.map((s) => (
-                      <span key={s.id}>• {s.slotLabel}</span>
-                    ))}
-                  </div>
-                  <div style={{ marginTop: 4 }}>Select any free date or non-overlapping time below.</div>
-                </div>
-              )}
-
-              {!user && (
-                <div className="k-field">
-                  <label className="k-label">Your Name</label>
-                  <input
-                    className="k-input"
-                    required
-                    value={bookingForm.customerName}
-                    onChange={(e) => setBookingForm({ ...bookingForm, customerName: e.target.value })}
-                  />
-                </div>
-              )}
-              <div className="k-grid k-grid-2">
-                <div className="k-field">
-                  <label className="k-label">Phone Number</label>
-                  <input
-                    className="k-input"
-                    required
-                    placeholder="10-digit mobile number"
-                    value={bookingForm.customerPhone}
-                    onChange={(e) => setBookingForm({ ...bookingForm, customerPhone: e.target.value })}
-                  />
-                </div>
-                <div className="k-field">
-                  <label className="k-label">Number of Guests (Max {bookingTable.capacity})</label>
-                  <input
-                    className="k-input"
-                    type="number"
-                    min={1}
-                    max={bookingTable.capacity}
-                    required
-                    value={bookingForm.guestCount}
-                    onChange={(e) => setBookingForm({ ...bookingForm, guestCount: Number(e.target.value) })}
-                  />
-                </div>
+              <div>
+                <Calendar size={14} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
+                {slotSummary}
               </div>
-
-              <div className="k-grid k-grid-2">
-                <div className="k-field">
-                  <label className="k-label">Start Date</label>
-                  <input
-                    className="k-input"
-                    type="date"
-                    min={todayStr}
-                    required
-                    value={bookingForm.startDate}
-                    onChange={(e) => {
-                      setBookingError('');
-                      setBookingForm((prev) => ({
-                        ...prev,
-                        ...updateReservationStartDate(prev, e.target.value),
-                      }));
-                    }}
-                  />
-                </div>
-                <div className="k-field">
-                  <label className="k-label">End Date</label>
-                  <input
-                    className="k-input"
-                    type="date"
-                    min={bookingForm.startDate || todayStr}
-                    required
-                    value={bookingForm.endDate}
-                    onChange={(e) => {
-                      setBookingError('');
-                      setBookingForm((prev) => ({
-                        ...prev,
-                        ...updateReservationEndDate(prev, e.target.value),
-                      }));
-                    }}
-                  />
-                </div>
+              <div>
+                <Users size={14} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
+                {guestCount} {guestCount === 1 ? 'Guest' : 'Guests'}
               </div>
+            </div>
 
-              <div className="k-grid k-grid-2">
-                <div className="k-field">
-                  <label className="k-label">Start Time</label>
-                  <input
-                    className="k-input"
-                    type="time"
-                    required
-                    value={bookingForm.startTime}
-                    onChange={(e) => {
-                      setBookingError('');
-                      setBookingForm((prev) => ({
-                        ...prev,
-                        ...updateReservationStartTime(prev, e.target.value),
-                      }));
-                    }}
-                  />
-                </div>
-                <div className="k-field">
-                  <label className="k-label">End Time (Auto +1 hr, editable)</label>
-                  <input
-                    className="k-input"
-                    type="time"
-                    required
-                    value={bookingForm.endTime}
-                    onChange={(e) => {
-                      setBookingError('');
-                      setBookingForm((prev) => ({
-                        ...prev,
-                        ...updateReservationEndTime(prev, e.target.value),
-                      }));
-                    }}
-                  />
-                </div>
+            {bookingError && (
+              <div className="k-banner k-banner-danger" style={{ marginBottom: 12 }}>
+                {bookingError}
               </div>
+            )}
 
-              {slotPreview && (
-                <div className="cust-reserved-box" style={{ fontSize: 12, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
-                  <Clock size={14} /> Booking Slot: {slotPreview}
-                </div>
-              )}
+            <div className="k-field">
+              <label className="k-label">Your Name</label>
+              <input
+                className="k-input"
+                required
+                placeholder="Enter your name"
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+              />
+            </div>
 
-              <div className="k-row" style={{ justifyContent: 'flex-end', marginTop: 10 }}>
-                <button type="button" className="k-btn" disabled={bookingBusy} onClick={() => setBookingTable(null)}>Cancel</button>
-                <button type="submit" className="k-btn k-btn-primary" disabled={bookingBusy}>
-                  {bookingBusy ? 'Booking...' : 'Confirm Booking'}
-                </button>
-              </div>
-            </form>
-          );
-        })()}
+            <div className="k-field">
+              <label className="k-label">Mobile Number</label>
+              <input
+                className="k-input"
+                required
+                type="tel"
+                placeholder="10-digit mobile number"
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+              />
+            </div>
+
+            <div className="k-row" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
+              <button type="button" className="k-btn" disabled={bookingBusy} onClick={() => setBookingTable(null)}>
+                Cancel
+              </button>
+              <button type="submit" className="tb-book-btn" style={{ width: 'auto', padding: '10px 18px' }} disabled={bookingBusy}>
+                {bookingBusy ? 'Reserving…' : 'Confirm Reservation'}
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
-    </>
+    </div>
   );
 }

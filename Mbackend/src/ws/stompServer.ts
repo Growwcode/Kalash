@@ -176,8 +176,9 @@ export function attachStompServer(server: Server): WebSocketServer {
           const dest = frame.headers.destination || '';
           const isPublicTable = /^\/topic\/public\/tables\/[a-zA-Z0-9_-]{8,}$/.test(dest);
           const isPublicOrder = /^\/topic\/public\/orders\/[a-zA-Z0-9_-]{8,}$/.test(dest);
+          const isPublicWebsite = /^\/topic\/public\/website\/[a-zA-Z0-9_-]{8,}$/.test(dest);
           if (!client.principal) {
-            if (!isPublicTable && !isPublicOrder) {
+            if (!isPublicTable && !isPublicOrder && !isPublicWebsite) {
               ws.send(formatStompFrame('ERROR', { message: 'Guest subscription forbidden' }));
               continue;
             }

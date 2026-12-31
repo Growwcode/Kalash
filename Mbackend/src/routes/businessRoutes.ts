@@ -15,6 +15,7 @@ import {
 import { recordAudit } from '../services/auditService.js';
 import { publicCache } from '../services/cacheService.js';
 import { recordAndBroadcast } from '../services/outboxService.js';
+import { broadcastTopic } from '../ws/stompServer.js';
 
 export const businessRouter = Router();
 
@@ -147,10 +148,16 @@ businessRouter.patch('/business/settings', asyncHandler(async (req, res) => {
       },
       { $set: { taxRateBps: branchSync.taxRateBps, updatedAt: now } }
     );
-    publicCache.invalidatePrefix('public:menu:');
+    publicCache.invalidatePrefix('public:');
   }
 
   await recordAudit(actor, actor.tenantId, actor.branchId, 'SETTINGS_UPDATED', 'HotelSettings', String(settings!._id));
+  publicCache.invalidatePrefix('public:');
+  broadcastTopic(`/topic/public/website/${actor.tenantId}`, {
+    eventType: 'WEBSITE_UPDATED',
+    tenantId: actor.tenantId,
+    occurredAt: now,
+  });
   sendOk(res, toDto(settings), req);
 }));
 
@@ -540,7 +547,8 @@ businessRouter.post('/menu/categories', asyncHandler(async (req, res) => {
     { $set: doc, $setOnInsert: { createdAt: now } },
     { upsert: true }
   );
-  publicCache.invalidatePrefix('public:menu:');
+  publicCache.invalidatePrefix('public:');
+  broadcastTopic(`/topic/public/website/${actor.tenantId}`, { eventType: 'MENU_UPDATED', tenantId: actor.tenantId, occurredAt: now });
   await recordAudit(actor, actor.tenantId, actor.branchId, 'CATEGORY_CREATED', 'MenuCategory', String(id), doc.name);
   sendOk(res, toDto(await col(COLLECTIONS.menuCategories).findOne({ _id: id })), req);
 }));
@@ -580,7 +588,8 @@ businessRouter.post('/menu/items', asyncHandler(async (req, res) => {
   };
   delete doc.id;
   await col(COLLECTIONS.menuItems).insertOne(doc);
-  publicCache.invalidatePrefix('public:menu:');
+  publicCache.invalidatePrefix('public:');
+  broadcastTopic(`/topic/public/website/${actor.tenantId}`, { eventType: 'MENU_UPDATED', tenantId: actor.tenantId, occurredAt: now });
   await recordAudit(actor, actor.tenantId, actor.branchId, 'MENU_ITEM_CREATED', 'MenuItem', doc._id, String(doc.name ?? 'Menu item'));
   sendOk(res, toDto(doc), req);
 }));
@@ -594,7 +603,8 @@ businessRouter.patch('/menu/items/:itemId', asyncHandler(async (req, res) => {
   delete patch.id;
   delete patch.tenantId;
   await col(COLLECTIONS.menuItems).updateOne({ _id: existing._id }, { $set: patch });
-  publicCache.invalidatePrefix('public:menu:');
+  publicCache.invalidatePrefix('public:');
+  broadcastTopic(`/topic/public/website/${actor.tenantId}`, { eventType: 'MENU_UPDATED', tenantId: actor.tenantId, occurredAt: nowIso() });
   await recordAudit(actor, actor.tenantId, actor.branchId, 'MENU_ITEM_UPDATED', 'MenuItem', String(existing._id), String(patch.name ?? existing.name ?? 'Menu item'));
   sendOk(res, toDto(await col(COLLECTIONS.menuItems).findOne({ _id: existing._id })), req);
 }));
@@ -607,7 +617,8 @@ businessRouter.patch('/menu/items/:itemId/availability', asyncHandler(async (req
     { _id: existing._id },
     { $set: { available: Boolean(req.body?.available), updatedAt: nowIso() } }
   );
-  publicCache.invalidatePrefix('public:menu:');
+  publicCache.invalidatePrefix('public:');
+  broadcastTopic(`/topic/public/website/${actor.tenantId}`, { eventType: 'MENU_UPDATED', tenantId: actor.tenantId, occurredAt: nowIso() });
   await recordAudit(
     actor,
     actor.tenantId,
