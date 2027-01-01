@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   ArrowRight,
   BellRing,
@@ -19,7 +19,7 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import type { MenuCategoryDto, MenuItemDto, OrderDto, PublicWebsiteDto } from '../core/contracts';
+import type { MenuCategoryDto, MenuItemDto, OrderDto, PublicWebsiteDto, WaiterCallDto } from '../core/contracts';
 import { formatMoneyMinor } from '../core/permissions';
 import type { CartEntry } from './CartPage';
 import type { DietFilter } from './MenuPage';
@@ -40,11 +40,16 @@ interface HotelWebsitePageProps {
   onOpenPlate: () => void;
   onOpenTables: (initialDate?: string, initialGuests?: number) => void;
   onOpenCheckout: () => void;
-  onCallWaiter: () => void;
+  onCallWaiter: () => void | Promise<void>;
   onAddToPlate: (item: MenuItemDto) => void;
   onDecrementItem: (menuItemId: string) => void;
   onScanTableQr: () => void;
   onChooseTakeAway: () => void;
+  qrBound?: boolean;
+  seatLabel?: string;
+  tableSectionName?: string;
+  activeWaiterCall?: WaiterCallDto | null;
+  waiterCalledAt?: number | null;
   sessionOrders?: OrderDto[];
   trackedKitchenStatus?: string | null;
   onOpenTracking?: () => void;
@@ -92,6 +97,11 @@ export function HotelWebsitePage({
   onDecrementItem,
   onScanTableQr,
   onChooseTakeAway,
+  qrBound = false,
+  seatLabel,
+  tableSectionName,
+  activeWaiterCall = null,
+  waiterCalledAt = null,
   sessionOrders = [],
   trackedKitchenStatus = null,
   onOpenTracking,
@@ -102,6 +112,28 @@ export function HotelWebsitePage({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [reserveDate, setReserveDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [reserveGuests, setReserveGuests] = useState('2');
+  const [callingWaiter, setCallingWaiter] = useState(false);
+
+  const calcCooldown = (startedAt: number | null | undefined) =>
+    startedAt ? Math.max(0, Math.ceil((startedAt + 60_000 - Date.now()) / 1000)) : 0;
+  const [waiterCooldownLeft, setWaiterCooldownLeft] = useState(() => calcCooldown(waiterCalledAt));
+
+  useEffect(() => {
+    setWaiterCooldownLeft(calcCooldown(waiterCalledAt));
+    if (!waiterCalledAt || calcCooldown(waiterCalledAt) <= 0) return;
+    const t = window.setInterval(() => setWaiterCooldownLeft(calcCooldown(waiterCalledAt)), 500);
+    return () => window.clearInterval(t);
+  }, [waiterCalledAt]);
+
+  const handleDockCallWaiter = async () => {
+    if (callingWaiter || (qrBound && waiterCooldownLeft > 0)) return;
+    setCallingWaiter(true);
+    try {
+      await onCallWaiter();
+    } finally {
+      setCallingWaiter(false);
+    }
+  };
 
   const website = websiteData?.website;
   const categories: MenuCategoryDto[] = websiteData?.categories ?? [];
@@ -454,6 +486,29 @@ export function HotelWebsitePage({
               <div className="vw-kicker vw-hero-kicker">
                 {website?.badgeText || 'DINE • UNWIND • CELEBRATE'}
               </div>
+              {qrBound && seatLabel && (
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '5px 12px',
+                    marginBottom: 12,
+                    borderRadius: 999,
+                    background: 'rgba(255, 255, 255, 0.16)',
+                    border: '1px solid rgba(255, 255, 255, 0.28)',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    color: '#ffffff',
+                  }}
+                >
+                  <QrCode size={13} />
+                  <span>
+                    {seatLabel}
+                    {tableSectionName ? ` · ${tableSectionName}` : ''}
+                  </span>
+                </div>
+              )}
               <h1 className="vw-hero-title vw-serif">
                 {website?.headline || 'Food, Vibes and Good Company'}
               </h1>
@@ -472,13 +527,21 @@ export function HotelWebsitePage({
               </div>
 
               <div className="vw-hero-utility">
-                <button type="button" className="vw-ghost-link" onClick={onScanTableQr}>
-                  <QrCode size={14} /> Already seated? Scan Table QR
-                </button>
+                {!qrBound && (
+                  <button type="button" className="vw-ghost-link" onClick={onScanTableQr}>
+                    <QrCode size={14} /> Already seated? Scan Table QR
+                  </button>
+                )}
                 {websiteData?.pickupEnabled !== false && (
                   <button type="button" className="vw-ghost-link" onClick={onChooseTakeAway}>
                     <ShoppingBag size={14} /> Order Take Away
                   </button>
+                )}
+                {activeWaiterCall && (
+                  <span style={{ fontSize: 12.5, color: '#d7e5b4', fontWeight: 600 }}>
+                    <BellRing size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                    {activeWaiterCall.status === 'ACKNOWLEDGED' ? 'Waiter is on the way' : 'Waiter called · waiting'}
+                  </span>
                 )}
               </div>
             </div>
@@ -490,11 +553,18 @@ export function HotelWebsitePage({
       <section className="vw-quick-dock-wrap" aria-label="Quick dining actions">
         <div className="vw-container">
           <div className="vw-quick-dock">
-            <button type="button" className="vw-dock-btn" onClick={onCallWaiter}>
+            <button
+              type="button"
+              className="vw-dock-btn"
+              onClick={() => void handleDockCallWaiter()}
+              disabled={callingWaiter || (qrBound && waiterCooldownLeft > 0)}
+            >
               <span className="vw-dock-circle">
                 <BellRing size={19} strokeWidth={1.9} />
               </span>
-              <span className="vw-dock-label">Call Waiter</span>
+              <span className="vw-dock-label">
+                {callingWaiter ? 'Calling…' : qrBound && waiterCooldownLeft > 0 ? `Wait ${waiterCooldownLeft}s` : 'Call Waiter'}
+              </span>
             </button>
 
             <button type="button" className="vw-dock-btn" onClick={onOpenFullMenu}>
