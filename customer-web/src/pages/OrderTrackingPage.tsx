@@ -154,39 +154,31 @@ export function OrderTrackingPage({
           )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {displayOrders.map((ord, idx) => (
-              <div
-                key={ord.id}
-                style={{
-                  paddingBottom: idx < displayOrders.length - 1 ? 12 : 0,
-                  borderBottom: idx < displayOrders.length - 1 ? '1px dashed var(--border)' : 'none',
-                }}
-              >
-                <div className="k-between" style={{ marginBottom: 8 }}>
-                  <div>
-                    <strong className="k-mono" style={{ fontSize: 16 }}>{ord.orderNumber}</strong>
-                    <div className="k-muted" style={{ fontSize: 12.5, marginTop: 2 }}>
-                      {ord.orderType === 'TAKEAWAY' ? 'Take Away' : 'Dine In'}
-                      {ord.tableNumber ? ` · Table ${ord.tableNumber}` : ''}
-                      {displayOrders.length > 1 ? ` · Round ${idx + 1}` : ''}
+            {displayOrders.map((ord, idx) => {
+              const itemCount = ord.items.reduce((sum, it) => sum + Number(it.quantity ?? 0), 0);
+              return (
+                <div
+                  key={ord.id}
+                  style={{
+                    paddingBottom: idx < displayOrders.length - 1 ? 12 : 0,
+                    borderBottom: idx < displayOrders.length - 1 ? '1px dashed var(--border)' : 'none',
+                  }}
+                >
+                  <div className="k-between">
+                    <div>
+                      <strong className="k-mono" style={{ fontSize: 16 }}>{ord.orderNumber}</strong>
+                      <div className="k-muted" style={{ fontSize: 12.5, marginTop: 2 }}>
+                        {ord.orderType === 'TAKEAWAY' ? 'Take Away' : 'Dine In'}
+                        {ord.tableNumber ? ` · Table ${ord.tableNumber}` : ''}
+                        {displayOrders.length > 1 ? ` · Round ${idx + 1}` : ''}
+                        {itemCount > 0 ? ` · ${itemCount} ${itemCount === 1 ? 'item' : 'items'}` : ''}
+                      </div>
                     </div>
+                    <StatusBadge status={ord.status} />
                   </div>
-                  <StatusBadge status={ord.status} />
                 </div>
-
-                <div>
-                  {ord.items.map((it) => (
-                    <div key={it.lineId} className="k-between" style={{ padding: '7px 0', borderBottom: '1px solid var(--border)' }}>
-                      <span>
-                        <strong>{it.quantity}×</strong> {it.nameSnapshot}
-                        {it.variantName ? ` (${it.variantName})` : ''}
-                      </span>
-                      <StatusBadge status={it.kitchenStatus} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="k-between" style={{ fontSize: 17, marginTop: 14, paddingTop: 10, borderTop: '1.5px solid var(--border)' }}>

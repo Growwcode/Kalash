@@ -43,18 +43,6 @@ function formatOrderStatusMeta(status: string): { label: string; badgeClass: str
   }
 }
 
-function formatKitchenItemMeta(status: string): { label: string; badgeClass: string } {
-  switch ((status || '').toUpperCase()) {
-    case 'READY':
-      return { label: 'Ready', badgeClass: 'k-badge-success' };
-    case 'IN_PROGRESS':
-      return { label: 'Cooking', badgeClass: 'k-badge-warning' };
-    case 'PENDING':
-    default:
-      return { label: 'Waiting', badgeClass: 'k-badge-neutral' };
-  }
-}
-
 export function HomePage({
   restaurantName,
   branchName,
@@ -339,6 +327,7 @@ export function HomePage({
               <div className="cust-lux-orders-list">
                 {sessionOrders.map((ord, idx) => {
                   const statusMeta = formatOrderStatusMeta(ord.status);
+                  const itemCount = ord.items.reduce((sum, it) => sum + Number(it.quantity ?? 0), 0);
                   return (
                     <div key={ord.id} className="cust-lux-order-card">
                       <div className="cust-lux-order-top">
@@ -351,23 +340,10 @@ export function HomePage({
                         <span className={`k-badge ${statusMeta.badgeClass}`}>{statusMeta.label}</span>
                       </div>
 
-                      <div className="cust-lux-order-items">
-                        {ord.items.map((it) => {
-                          const itemMeta = formatKitchenItemMeta(it.kitchenStatus);
-                          return (
-                            <div key={it.lineId} className="cust-lux-order-item">
-                              <span className="cust-lux-order-item-name">
-                                <strong>{it.quantity}×</strong> {it.nameSnapshot}
-                                {it.variantName ? ` (${it.variantName})` : ''}
-                              </span>
-                              <span className={`k-badge ${itemMeta.badgeClass}`}>{itemMeta.label}</span>
-                            </div>
-                          );
-                        })}
-                      </div>
-
                       <div className="cust-lux-order-foot">
-                        <span>Order Total</span>
+                        <span>
+                          {itemCount} {itemCount === 1 ? 'item' : 'items'} · Order Total
+                        </span>
                         <strong>{formatMoneyMinor(ord.totals?.totalMinor ?? 0, ord.totals?.currency || currency)}</strong>
                       </div>
                     </div>
