@@ -3,6 +3,8 @@ node_modules/
 dist/
 !Mbackend/dist/
 !Mbackend/dist/**
+!management/dist/
+!management/dist/**
 .vite/
 *.tsbuildinfo
 
