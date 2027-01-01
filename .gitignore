@@ -1,6 +1,8 @@
 # Node / Frontend
 node_modules/
 dist/
+!Mbackend/dist/
+!Mbackend/dist/**
 .vite/
 *.tsbuildinfo
 
