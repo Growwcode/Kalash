@@ -15,11 +15,12 @@ import {
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { ConfirmModal, EmptyState, Modal, PageHeader, StatusBadge } from '../../../core/ui';
+import { getCustomerPortalBaseUrl } from '../../../core/env';
 import type { KalasApiClient } from '../../../core/api';
 import type { DiningTableDto, FloorSectionDto, ReservationSummaryDto, WaiterCallDto } from '../../../core/contracts';
 
 function customerPortalBase(): string {
-  return 'http://localhost:5177';
+  return getCustomerPortalBaseUrl();
 }
 
 function tableQrUrl(tableId: string): string {

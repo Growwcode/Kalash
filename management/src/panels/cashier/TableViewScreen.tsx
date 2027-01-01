@@ -14,6 +14,7 @@ import {
   validateReservationSchedule,
   type ReservationScheduleState,
 } from '../../core/reservationSchedule';
+import { getCustomerPortalBaseUrl } from '../../core/env';
 import { Modal } from '../../core/ui';
 
 export interface TableDraftSummary {
@@ -1183,8 +1184,8 @@ export function TableViewScreen({
             Print each table QR from <strong>Hotel Admin → Tables & Floors → Table QR</strong>, place it on the table, then guests scan to open the Customer Portal seated at that table.
             Call Waiter notifies staff with that table number.
           </p>
-          <div className="k-mono" style={{ padding: 10, background: '#f3f4f6', borderRadius: 4 }}>
-            Customer Portal: http://localhost:5177/home?table=TABLE_ID
+          <div className="k-mono" style={{ padding: 10, background: '#f3f4f6', borderRadius: 4, wordBreak: 'break-all' }}>
+            Customer Portal: {getCustomerPortalBaseUrl()}/home?table=TABLE_ID
           </div>
         </div>
       </Modal>

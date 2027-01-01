@@ -18,6 +18,46 @@ export function getApiBaseUrl(): string {
     .replace(/\/$/, '');
 }
 
+/**
+ * Resolves the live Customer QR Menu portal base URL:
+ * 1. Explicit `VITE_CUSTOMER_PORTAL_URL` env var (if set)
+ * 2. When hosted on a subdomain (e.g. managemnet.growwcode.com), strips the subdomain -> https://growwcode.com
+ * 3. Local dev fallback -> http://localhost:5177
+ */
+export function getCustomerPortalBaseUrl(): string {
+  const configured = ((import.meta.env.VITE_CUSTOMER_PORTAL_URL as string | undefined) ?? '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (configured) return configured;
+
+  if (typeof window !== 'undefined') {
+    const { protocol, hostname } = window.location;
+    const isLocalHost =
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '::1' ||
+      /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname);
+
+    if (!isLocalHost && hostname.includes('.')) {
+      const parts = hostname.split('.').filter(Boolean);
+      const secondLevelSuffixes = new Set(['co', 'com', 'org', 'net', 'in', 'ac', 'gov']);
+      const rootParts =
+        parts.length >= 3 &&
+        parts[parts.length - 1].length === 2 &&
+        secondLevelSuffixes.has(parts[parts.length - 2].toLowerCase())
+          ? parts.slice(-3)
+          : parts.slice(-2);
+      return `${protocol}//${rootParts.join('.')}`;
+    }
+
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname)) {
+      return `${protocol}//${hostname}:5177`;
+    }
+  }
+
+  return 'http://localhost:5177';
+}
+
 export function getPanelEnv(defaults: {
   panelId: string;
   panelName: string;
