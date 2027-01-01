@@ -18,16 +18,24 @@ export function getApiBaseUrl(): string {
     .replace(/\/$/, '');
 }
 
+let runtimeCustomerPortalUrl = '';
+let runtimeConfigPromise: Promise<string> | null = null;
+
+function normalizeBaseUrl(raw?: string | null): string {
+  return (raw ?? '').trim().replace(/\/+$/, '');
+}
+
 /**
  * Resolves the live Customer QR Menu portal base URL:
- * 1. Explicit `VITE_CUSTOMER_PORTAL_URL` env var (if set)
- * 2. When hosted on a subdomain (e.g. managemnet.growwcode.com), strips the subdomain -> https://growwcode.com
- * 3. Local dev fallback -> http://localhost:5177
+ * 1. Backend runtime config `CUSTOMER_PORTAL_URL` (works for BOTH web and Desktop `.exe` with zero rebuild!)
+ * 2. Optional `VITE_CUSTOMER_PORTAL_URL` env var (if set)
+ * 3. When hosted on a subdomain (e.g. managemnet.growwcode.com), strips the subdomain -> https://growwcode.com
+ * 4. Local dev fallback -> http://localhost:5177
  */
 export function getCustomerPortalBaseUrl(): string {
-  const configured = ((import.meta.env.VITE_CUSTOMER_PORTAL_URL as string | undefined) ?? '')
-    .trim()
-    .replace(/\/+$/, '');
+  if (runtimeCustomerPortalUrl) return runtimeCustomerPortalUrl;
+
+  const configured = normalizeBaseUrl(import.meta.env.VITE_CUSTOMER_PORTAL_URL as string | undefined);
   if (configured) return configured;
 
   if (typeof window !== 'undefined') {
@@ -56,6 +64,34 @@ export function getCustomerPortalBaseUrl(): string {
   }
 
   return 'http://localhost:5177';
+}
+
+/**
+ * Fetches `CUSTOMER_PORTAL_URL` from Mbackend (`GET /api/v1/public/app-config`)
+ * so both live web management and the Windows `.exe` desktop app always use the backend `.env`.
+ */
+export function fetchRuntimeCustomerPortalUrl(): Promise<string> {
+  if (runtimeCustomerPortalUrl) return Promise.resolve(runtimeCustomerPortalUrl);
+  if (runtimeConfigPromise) return runtimeConfigPromise;
+
+  const apiBase = getApiBaseUrl();
+  runtimeConfigPromise = fetch(`${apiBase}/api/v1/public/app-config`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  })
+    .then(async (res) => {
+      if (!res.ok) return getCustomerPortalBaseUrl();
+      const json = (await res.json()) as { data?: { customerPortalUrl?: string } };
+      const clean = normalizeBaseUrl(json?.data?.customerPortalUrl);
+      if (clean) runtimeCustomerPortalUrl = clean;
+      return getCustomerPortalBaseUrl();
+    })
+    .catch(() => getCustomerPortalBaseUrl())
+    .finally(() => {
+      runtimeConfigPromise = null;
+    });
+
+  return runtimeConfigPromise;
 }
 
 export function getPanelEnv(defaults: {

@@ -13,11 +13,18 @@ import { publicCache } from '../services/cacheService.js';
 
 export const customerRouter = Router();
 
+customerRouter.get('/public/app-config', (_req, res) => {
+  sendOk(res, {
+    customerPortalUrl: env.customerPortalUrl,
+  });
+});
+
 customerRouter.get('/public/panel-config/customer', (_req, res) => {
   sendOk(res, {
     panelId: env.customerPanel.panelId,
     panelName: env.customerPanel.panelName,
     wsUrl: env.customerPanel.wsUrl,
+    customerPortalUrl: env.customerPortalUrl,
     allowedRoles: env.customerPanel.allowedRoles,
     tokenStorage: env.customerPanel.tokenStorage,
     idleTimeoutMinutes: env.customerPanel.idleTimeoutMinutes,

@@ -14,7 +14,7 @@ import {
   validateReservationSchedule,
   type ReservationScheduleState,
 } from '../../core/reservationSchedule';
-import { getCustomerPortalBaseUrl } from '../../core/env';
+import { fetchRuntimeCustomerPortalUrl, getCustomerPortalBaseUrl } from '../../core/env';
 import { Modal } from '../../core/ui';
 
 export interface TableDraftSummary {
@@ -104,6 +104,17 @@ export function TableViewScreen({
   const [reserveBusy, setReserveBusy] = useState(false);
   const [reservedActionTableId, setReservedActionTableId] = useState<string | null>(null);
   const [contactlessOpen, setContactlessOpen] = useState(false);
+  const [customerPortalBaseUrl, setCustomerPortalBaseUrl] = useState<string>(() => getCustomerPortalBaseUrl());
+
+  useEffect(() => {
+    let alive = true;
+    void fetchRuntimeCustomerPortalUrl().then((url) => {
+      if (alive && url) setCustomerPortalBaseUrl(url);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
   const [chairPickerTable, setChairPickerTable] = useState<DiningTableDto | null>(null);
   const [pickedChairs, setPickedChairs] = useState<number[]>([]);
   const [kbdTableIdx, setKbdTableIdx] = useState(0);
@@ -1185,7 +1196,7 @@ export function TableViewScreen({
             Call Waiter notifies staff with that table number.
           </p>
           <div className="k-mono" style={{ padding: 10, background: '#f3f4f6', borderRadius: 4, wordBreak: 'break-all' }}>
-            Customer Portal: {getCustomerPortalBaseUrl()}/home?table=TABLE_ID
+            Customer Portal: {customerPortalBaseUrl}/home?table=TABLE_ID
           </div>
         </div>
       </Modal>

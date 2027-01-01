@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { col, COLLECTIONS, toDto, toDtoList } from '../config/db.js';
+import { env } from '../config/env.js';
 import { asyncHandler } from '../common/asyncHandler.js';
 import { ApiException } from '../common/errors.js';
 import { sendOk } from '../common/response.js';
@@ -104,7 +105,7 @@ businessRouter.get('/business/settings', asyncHandler(async (req, res) => {
     };
     await col(COLLECTIONS.hotels).insertOne(settings);
   }
-  sendOk(res, toDto(settings), req);
+  sendOk(res, { ...toDto(settings), customerPortalUrl: env.customerPortalUrl || undefined }, req);
 }));
 
 businessRouter.patch('/business/settings', asyncHandler(async (req, res) => {
@@ -158,7 +159,7 @@ businessRouter.patch('/business/settings', asyncHandler(async (req, res) => {
     tenantId: actor.tenantId,
     occurredAt: now,
   });
-  sendOk(res, toDto(settings), req);
+  sendOk(res, { ...toDto(settings), customerPortalUrl: env.customerPortalUrl || undefined }, req);
 }));
 
 // Branches

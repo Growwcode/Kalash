@@ -43,6 +43,7 @@ export const env = {
     jwtAccessTtlSeconds: Number(process.env.JWT_ACCESS_TTL_SECONDS || 3600),
     jwtRefreshTtlDays: Number(process.env.JWT_REFRESH_TTL_DAYS || 14),
     corsAllowedOrigins: parseAllowedOrigins(process.env.CORS_ALLOWED_ORIGINS),
+    customerPortalUrl: (process.env.CUSTOMER_PORTAL_URL || '').trim().replace(/\/+$/, ''),
     uploadDir: path.resolve(process.cwd(), process.env.APP_UPLOAD_DIR || 'uploads'),
     smtp: {
         host: process.env.SMTP_HOST || '',

@@ -15,16 +15,12 @@ import {
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { ConfirmModal, EmptyState, Modal, PageHeader, StatusBadge } from '../../../core/ui';
-import { getCustomerPortalBaseUrl } from '../../../core/env';
+import { fetchRuntimeCustomerPortalUrl, getCustomerPortalBaseUrl } from '../../../core/env';
 import type { KalasApiClient } from '../../../core/api';
 import type { DiningTableDto, FloorSectionDto, ReservationSummaryDto, WaiterCallDto } from '../../../core/contracts';
 
-function customerPortalBase(): string {
-  return getCustomerPortalBaseUrl();
-}
-
-function tableQrUrl(tableId: string): string {
-  return `${customerPortalBase()}/home?table=${encodeURIComponent(tableId)}`;
+function tableQrUrl(tableId: string, baseUrl: string = getCustomerPortalBaseUrl()): string {
+  return `${baseUrl}/home?table=${encodeURIComponent(tableId)}`;
 }
 
 function LocalQrImage({ value, size = 210, alt }: { value: string; size?: number; alt: string }) {
@@ -269,6 +265,17 @@ export function TablesFloorsPage({
 
   const [qrTable, setQrTable] = useState<DiningTableDto | null>(null);
   const [bulkQrOpen, setBulkQrOpen] = useState(false);
+  const [customerPortalBaseUrl, setCustomerPortalBaseUrl] = useState<string>(() => getCustomerPortalBaseUrl());
+
+  useEffect(() => {
+    let alive = true;
+    void fetchRuntimeCustomerPortalUrl().then((url) => {
+      if (alive && url) setCustomerPortalBaseUrl(url);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const [reserveModalOpen, setReserveModalOpen] = useState(false);
   const [reserveForm, setReserveForm] = useState({
@@ -813,9 +820,9 @@ export function TablesFloorsPage({
             <p className="k-muted" style={{ margin: 0, fontSize: 13.5 }}>
               Generated locally (works even offline). Guests scan to browse the menu or call a waiter to <strong>Table {qrTable.tableNumber}</strong>.
             </p>
-            <LocalQrImage value={tableQrUrl(qrTable.id)} size={210} alt={`QR for Table ${qrTable.tableNumber}`} />
+            <LocalQrImage value={tableQrUrl(qrTable.id, customerPortalBaseUrl)} size={210} alt={`QR for Table ${qrTable.tableNumber}`} />
             <div className="k-mono" style={{ fontSize: 12, wordBreak: 'break-all', padding: 10, background: '#f3f4f6', borderRadius: 8, width: '100%' }}>
-              {tableQrUrl(qrTable.id)}
+              {tableQrUrl(qrTable.id, customerPortalBaseUrl)}
             </div>
             <div className="k-row" style={{ gap: 8 }}>
               <button
@@ -823,7 +830,7 @@ export function TablesFloorsPage({
                 className="k-btn k-btn-primary"
                 onClick={async () => {
                   try {
-                    await navigator.clipboard.writeText(tableQrUrl(qrTable.id));
+                    await navigator.clipboard.writeText(tableQrUrl(qrTable.id, customerPortalBaseUrl));
                     pushToast('QR link copied', 'success');
                   } catch {
                     pushToast('Unable to copy link', 'error');
@@ -832,7 +839,7 @@ export function TablesFloorsPage({
               >
                 Copy link
               </button>
-              <button type="button" className="k-btn" onClick={() => window.open(tableQrUrl(qrTable.id), '_blank', 'noopener,noreferrer')}>
+              <button type="button" className="k-btn" onClick={() => window.open(tableQrUrl(qrTable.id, customerPortalBaseUrl), '_blank', 'noopener,noreferrer')}>
                 Open guest link
               </button>
             </div>
@@ -869,7 +876,7 @@ export function TablesFloorsPage({
               }}
             >
               <div style={{ fontWeight: 800, fontSize: 16 }}>Table {t.tableNumber}</div>
-              <LocalQrImage value={tableQrUrl(t.id)} size={145} alt={`QR Table ${t.tableNumber}`} />
+              <LocalQrImage value={tableQrUrl(t.id, customerPortalBaseUrl)} size={145} alt={`QR Table ${t.tableNumber}`} />
               <div className="k-muted" style={{ fontSize: 11 }}>{selectedSection?.name} · Scan to Order</div>
             </div>
           ))}
