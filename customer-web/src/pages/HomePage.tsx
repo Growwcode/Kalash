@@ -63,6 +63,7 @@ export function HomePage({
   sessionOrders = [],
   sessionOrdersCount = 0,
   sessionTotalMinor = 0,
+  trackedKitchenStatus = null,
   currency = 'INR',
   activeWaiterCall = null,
   waiterCalledAt = null,
@@ -96,6 +97,7 @@ export function HomePage({
   sessionOrders?: OrderDto[];
   sessionOrdersCount?: number;
   sessionTotalMinor?: number;
+  trackedKitchenStatus?: string | null;
   currency?: string;
   activeWaiterCall?: WaiterCallDto | null;
   waiterCalledAt?: number | null;
@@ -131,6 +133,22 @@ export function HomePage({
     return dietFilter === 'VEG' ? diet === 'VEG' : diet !== 'VEG';
   });
 
+  const unreceivedOrders = sessionOrders.filter((ord) =>
+    ord.orderType === 'TAKEAWAY'
+      ? !['SERVED', 'CANCELLED'].includes(ord.status) && trackedKitchenStatus !== 'SERVED'
+      : ['PENDING_WAITER', 'CONFIRMED', 'IN_KITCHEN', 'READY'].includes(ord.status)
+  );
+  const latestPendingOrder = unreceivedOrders[unreceivedOrders.length - 1] ?? null;
+  const pendingStatusMeta = latestPendingOrder
+    ? formatOrderStatusMeta(
+        latestPendingOrder.orderType === 'TAKEAWAY' &&
+          ['PAID', 'BILLED'].includes(latestPendingOrder.status) &&
+          trackedKitchenStatus
+          ? trackedKitchenStatus
+          : latestPendingOrder.status
+      )
+    : null;
+
   useEffect(() => {
     if (!waiterCalledAt) return;
     const update = () => setCooldownLeft(calcSecondsLeft(waiterCalledAt));
@@ -152,7 +170,7 @@ export function HomePage({
   };
 
   return (
-    <div className="cust-lux-page">
+    <div className="cust-lux-page" style={{ paddingBottom: latestPendingOrder && onOpenTracking ? 92 : undefined }}>
       <div className="cust-lux-container">
         {/* Hero Banner */}
         <header className="cust-lux-hero">
@@ -173,15 +191,28 @@ export function HomePage({
               <div />
             )}
 
-            <button
-              type="button"
-              className="cust-lux-orb-toggle"
-              onClick={onToggleTheme}
-              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            >
-              {theme === 'dark' ? <Sun size={18} strokeWidth={2} /> : <Moon size={18} strokeWidth={2} />}
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {latestPendingOrder && onOpenTracking && (
+                <button
+                  type="button"
+                  className="cust-lux-top-track-btn"
+                  onClick={onOpenTracking}
+                >
+                  <Clock size={14} strokeWidth={2.2} />
+                  <span>Track Order</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="cust-lux-orb-toggle"
+                onClick={onToggleTheme}
+                aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              >
+                {theme === 'dark' ? <Sun size={18} strokeWidth={2} /> : <Moon size={18} strokeWidth={2} />}
+              </button>
+            </div>
           </div>
 
           <div className="cust-lux-hero-brand">
@@ -485,6 +516,25 @@ export function HomePage({
           </footer>
         )}
       </div>
+
+      {/* Sticky Bottom Track Order Bar */}
+      {latestPendingOrder && pendingStatusMeta && onOpenTracking && (
+        <div className="cust-track-sticky-bar">
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 11.5, opacity: 0.82 }}>
+              <span className="k-mono" style={{ fontWeight: 700 }}>{latestPendingOrder.orderNumber}</span>
+              {' · '}
+              {pendingStatusMeta.label}
+            </div>
+            <strong style={{ fontSize: 14, display: 'block' }}>
+              Your order is not received yet
+            </strong>
+          </div>
+          <button type="button" className="cust-track-sticky-cta" onClick={onOpenTracking}>
+            Track Order <ArrowRight size={15} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

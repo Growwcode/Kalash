@@ -19,7 +19,7 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import type { MenuCategoryDto, MenuItemDto, PublicWebsiteDto } from '../core/contracts';
+import type { MenuCategoryDto, MenuItemDto, OrderDto, PublicWebsiteDto } from '../core/contracts';
 import { formatMoneyMinor } from '../core/permissions';
 import type { CartEntry } from './CartPage';
 import type { DietFilter } from './MenuPage';
@@ -45,6 +45,9 @@ interface HotelWebsitePageProps {
   onDecrementItem: (menuItemId: string) => void;
   onScanTableQr: () => void;
   onChooseTakeAway: () => void;
+  sessionOrders?: OrderDto[];
+  trackedKitchenStatus?: string | null;
+  onOpenTracking?: () => void;
   onRetry: () => void;
 }
 
@@ -89,6 +92,9 @@ export function HotelWebsitePage({
   onDecrementItem,
   onScanTableQr,
   onChooseTakeAway,
+  sessionOrders = [],
+  trackedKitchenStatus = null,
+  onOpenTracking,
   onRetry,
 }: HotelWebsitePageProps) {
   const [activeCategoryId, setActiveCategoryId] = useState<string>('ALL');
@@ -230,6 +236,28 @@ export function HotelWebsitePage({
     vars['--vw-ink'] = website.textColor;
   }
 
+  const unreceivedOrders = sessionOrders.filter((ord) =>
+    ord.orderType === 'TAKEAWAY'
+      ? !['SERVED', 'CANCELLED'].includes(ord.status) && trackedKitchenStatus !== 'SERVED'
+      : ['PENDING_WAITER', 'CONFIRMED', 'IN_KITCHEN', 'READY'].includes(ord.status)
+  );
+  const latestPendingOrder = unreceivedOrders[unreceivedOrders.length - 1] ?? null;
+  const pendingOrderLabel = latestPendingOrder
+    ? (() => {
+        const eff =
+          latestPendingOrder.orderType === 'TAKEAWAY' &&
+          ['PAID', 'BILLED'].includes(latestPendingOrder.status) &&
+          trackedKitchenStatus
+            ? trackedKitchenStatus
+            : latestPendingOrder.status;
+        if (eff === 'PENDING_WAITER') return 'Waiting Confirmation';
+        if (eff === 'CONFIRMED') return 'Confirmed';
+        if (eff === 'IN_KITCHEN') return 'Cooking in Kitchen';
+        if (eff === 'READY') return 'Ready';
+        return eff.replace(/_/g, ' ');
+      })()
+    : '';
+
   return (
     <div className={`vw-site is-${templateStyle}`} style={customThemeVars}>
       {/* ── Hero + Overlaid Navbar ─────────────────────────────────────────── */}
@@ -287,12 +315,27 @@ export function HotelWebsitePage({
             </div>
 
             <div className="vw-nav-actions">
+              {latestPendingOrder && onOpenTracking && (
+                <button type="button" className="vw-btn-glass" onClick={onOpenTracking}>
+                  <Clock size={15} /> Track Order
+                </button>
+              )}
               <button type="button" className="vw-btn-olive" onClick={() => onOpenTables(reserveDate, Number(reserveGuests) || 2)}>
                 <Calendar size={15} /> {website?.ctaLabel || 'Reserve a Table'}
               </button>
             </div>
 
             <div className="vw-mobile-nav-group">
+              {latestPendingOrder && onOpenTracking && (
+                <button
+                  type="button"
+                  className="vw-icon-btn-dark"
+                  style={{ width: 'auto', padding: '0 10px', fontSize: 12, fontWeight: 700, background: 'var(--vw-accent)' }}
+                  onClick={onOpenTracking}
+                >
+                  <Clock size={14} /> Track Order
+                </button>
+              )}
               <button type="button" className="vw-icon-btn-dark" onClick={onOpenPlate} aria-label="Open My Plate">
                 <ShoppingBag size={16} />
                 {cartCount > 0 && <span className="vw-plate-badge">{cartCount}</span>}
@@ -917,23 +960,47 @@ export function HotelWebsitePage({
         </div>
       </footer>
 
-      {/* ── Floating Bottom Plate Bar When Items Added ─────────────────────── */}
-      {cartCount > 0 && (
+      {/* ── Sticky Bottom Plate / Track Order Bar ──────────────────────────── */}
+      {(cartCount > 0 || (latestPendingOrder && onOpenTracking)) && (
         <div className="vw-floating-plate-bar">
-          <div>
-            <div style={{ fontSize: 12, opacity: 0.78 }}>
-              My Plate • {cartCount} {cartCount === 1 ? 'item' : 'items'}
-            </div>
-            <strong style={{ fontSize: 15 }}>{formatMoneyMinor(cartSubtotalMinor)}</strong>
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="vw-btn-glass" style={{ padding: '8px 13px' }} onClick={onOpenPlate}>
-              View Plate
-            </button>
-            <button type="button" className="vw-btn-olive" style={{ padding: '8px 14px' }} onClick={onOpenCheckout}>
-              Checkout <ArrowRight size={14} />
-            </button>
-          </div>
+          {cartCount > 0 ? (
+            <>
+              <div>
+                <div style={{ fontSize: 12, opacity: 0.78 }}>
+                  My Plate • {cartCount} {cartCount === 1 ? 'item' : 'items'}
+                </div>
+                <strong style={{ fontSize: 15 }}>{formatMoneyMinor(cartSubtotalMinor)}</strong>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {latestPendingOrder && onOpenTracking && (
+                  <button type="button" className="vw-btn-glass" style={{ padding: '8px 12px' }} onClick={onOpenTracking}>
+                    Track Order
+                  </button>
+                )}
+                <button type="button" className="vw-btn-glass" style={{ padding: '8px 13px' }} onClick={onOpenPlate}>
+                  View Plate
+                </button>
+                <button type="button" className="vw-btn-olive" style={{ padding: '8px 14px' }} onClick={onOpenCheckout}>
+                  Checkout <ArrowRight size={14} />
+                </button>
+              </div>
+            </>
+          ) : (
+            latestPendingOrder &&
+            onOpenTracking && (
+              <>
+                <div>
+                  <div style={{ fontSize: 12, opacity: 0.82 }}>
+                    <strong>{latestPendingOrder.orderNumber}</strong> · {pendingOrderLabel}
+                  </div>
+                  <strong style={{ fontSize: 14.5 }}>Your order is in progress</strong>
+                </div>
+                <button type="button" className="vw-btn-olive" style={{ padding: '9px 15px' }} onClick={onOpenTracking}>
+                  Track Order <ArrowRight size={14} />
+                </button>
+              </>
+            )
+          )}
         </div>
       )}
     </div>

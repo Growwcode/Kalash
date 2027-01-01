@@ -1343,6 +1343,9 @@ export default function App() {
           onDecrementItem={decrementCartItem}
           onScanTableQr={() => setQrScannerPromptOpen(true)}
           onChooseTakeAway={() => void startTakeAwayFlow()}
+          sessionOrders={sessionOrders}
+          trackedKitchenStatus={trackedKitchenStatus}
+          onOpenTracking={() => setSection('tracking')}
           onRetry={() => void loadPublicWebsite()}
         />
         <VariationAddonModal
@@ -1436,6 +1439,7 @@ export default function App() {
         sessionOrders={sessionOrders}
         sessionOrdersCount={sessionOrders.length}
         sessionTotalMinor={sessionTotalMinor}
+        trackedKitchenStatus={trackedKitchenStatus}
         currency={selectedRestaurant?.currency || 'INR'}
         activeWaiterCall={activeWaiterCall}
         waiterCalledAt={waiterCalledAt}
