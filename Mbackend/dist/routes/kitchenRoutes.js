@@ -54,21 +54,25 @@ async function syncOrderStatusFromTickets(tenantId, orderId) {
     if (!orderId)
         return;
     const order = await col(COLLECTIONS.orders).findOne({ _id: orderId, tenantId });
-    if (!order || ['PAID', 'BILLED', 'CANCELLED'].includes(order.status))
+    if (!order || ['PAID', 'BILLED', 'CANCELLED', 'BILL_REQUESTED'].includes(order.status))
         return;
     const tickets = await col(COLLECTIONS.kitchenTickets).find({ tenantId, orderId }).toArray();
     const active = tickets.filter((t) => t.status !== 'CANCELLED');
     if (active.length === 0)
         return;
     let nextStatus = order.status;
-    if (active.every((t) => t.status === 'READY' || t.status === 'COMPLETED')) {
+    if (active.every((t) => t.status === 'READY' || t.status === 'COMPLETED' || t.status === 'SERVED')) {
         nextStatus = 'READY';
     }
-    else if (active.some((t) => t.status === 'IN_PROGRESS' || t.status === 'READY')) {
+    else if (active.some((t) => ['IN_PROGRESS', 'READY', 'COMPLETED', 'SERVED'].includes(t.status))) {
         nextStatus = 'IN_KITCHEN';
     }
     if (nextStatus !== order.status) {
         await col(COLLECTIONS.orders).updateOne({ _id: order._id }, { $set: { status: nextStatus, updatedAt: nowIso() }, $inc: { version: 1 } });
+        const updatedOrder = await col(COLLECTIONS.orders).findOne({ _id: order._id });
+        if (updatedOrder) {
+            await recordAndBroadcast(tenantId, updatedOrder.branchId, 'Order', String(updatedOrder._id), Number(updatedOrder.version ?? 1), 'OrderStatusUpdated', 'orders', toDto(updatedOrder));
+        }
     }
 }
 function getTicketItems(ticket) {
@@ -164,6 +168,7 @@ kitchenRouter.post('/tickets/:ticketId/recall', asyncHandler(async (req, res) =>
     const now = nowIso();
     const items = getTicketItems(ticket).map((l) => l.status === 'CANCELLED' ? l : { ...l, status: 'IN_PROGRESS' });
     await col(COLLECTIONS.kitchenTickets).updateOne({ _id: ticket._id }, { $set: { status: 'IN_PROGRESS', completedAt: null, items, updatedAt: now } });
+    await syncOrderStatusFromTickets(actor.tenantId, ticket.orderId);
     const updated = await col(COLLECTIONS.kitchenTickets).findOne({ _id: ticket._id });
     await recordAndBroadcast(actor.tenantId, ticket.branchId, 'KITCHEN_TICKET', String(ticket._id), 1, 'KitchenTicketRecalled', 'kitchen', {
         ticketNumber: ticket.ticketNumber,

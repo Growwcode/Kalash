@@ -174,7 +174,15 @@ export function OrderTrackingPage({
                         {itemCount > 0 ? ` · ${itemCount} ${itemCount === 1 ? 'item' : 'items'}` : ''}
                       </div>
                     </div>
-                    <StatusBadge status={ord.status} />
+                    <StatusBadge
+                      status={
+                        ord.orderType === 'TAKEAWAY' &&
+                        ['PAID', 'BILLED'].includes(ord.status) &&
+                        kitchenStatus
+                          ? kitchenStatus
+                          : ord.status
+                      }
+                    />
                   </div>
                 </div>
               );

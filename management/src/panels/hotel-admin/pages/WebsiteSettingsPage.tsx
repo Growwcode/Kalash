@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
+  BellRing,
   Calendar,
   Clock,
   Edit3,
@@ -12,11 +13,13 @@ import {
   Phone,
   Plus,
   Save,
+  ShoppingBag,
   Smartphone,
   Sparkles,
   Trash2,
   Upload,
   Utensils,
+  UtensilsCrossed,
   X,
 } from 'lucide-react';
 import { EmptyState, PageHeader, useAuth } from '../../../core/ui';
@@ -426,6 +429,60 @@ export function WebsiteSettingsPage({
                 </div>
               </div>
             </header>
+
+            {/* 4 Quick-Action Options Dock */}
+            <section className="wb-band" style={{ padding: '18px 0 6px', borderBottom: 0 }}>
+              <div className="wb-container">
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                    background: 'var(--wb-card)',
+                    border: '1px solid var(--wb-line)',
+                    borderRadius: 14,
+                    overflow: 'hidden',
+                  }}
+                >
+                  {[
+                    { label: 'Call Waiter', icon: <BellRing size={17} /> },
+                    { label: 'Menu', icon: <UtensilsCrossed size={17} /> },
+                    { label: 'Specials', icon: <Sparkles size={17} /> },
+                    { label: 'My Plate', icon: <ShoppingBag size={17} /> },
+                  ].map((item, i) => (
+                    <div
+                      key={item.label}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6,
+                        padding: '12px 6px',
+                        borderRight: i < 3 ? '1px solid var(--wb-line)' : 0,
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: '50%',
+                          background: `color-mix(in srgb, ${accentColor} 12%, transparent)`,
+                          color: accentColor,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        {item.icon}
+                      </span>
+                      <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                        {item.label}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
 
             {/* Chef's Picks / Signature Selections */}
             <section

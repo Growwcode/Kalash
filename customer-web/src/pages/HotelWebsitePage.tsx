@@ -1,6 +1,7 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import {
   ArrowRight,
+  BellRing,
   Calendar,
   Clock,
   Leaf,
@@ -15,6 +16,7 @@ import {
   Sparkles,
   Users,
   Utensils,
+  UtensilsCrossed,
   X,
 } from 'lucide-react';
 import type { MenuCategoryDto, MenuItemDto, PublicWebsiteDto } from '../core/contracts';
@@ -34,9 +36,11 @@ interface HotelWebsitePageProps {
   dietFilter: DietFilter;
   onChangeDietFilter: (filter: DietFilter) => void;
   onOpenFullMenu: () => void;
+  onOpenSpecials: () => void;
   onOpenPlate: () => void;
   onOpenTables: (initialDate?: string, initialGuests?: number) => void;
   onOpenCheckout: () => void;
+  onCallWaiter: () => void;
   onAddToPlate: (item: MenuItemDto) => void;
   onDecrementItem: (menuItemId: string) => void;
   onScanTableQr: () => void;
@@ -76,9 +80,11 @@ export function HotelWebsitePage({
   dietFilter,
   onChangeDietFilter,
   onOpenFullMenu,
+  onOpenSpecials,
   onOpenPlate,
   onOpenTables,
   onOpenCheckout,
+  onCallWaiter,
   onAddToPlate,
   onDecrementItem,
   onScanTableQr,
@@ -436,6 +442,42 @@ export function HotelWebsitePage({
           </div>
         </div>
       </header>
+
+      {/* ── 4 Quick-Action Options Directly Under Hero ─────────────────────── */}
+      <section className="vw-quick-dock-wrap" aria-label="Quick dining actions">
+        <div className="vw-container">
+          <div className="vw-quick-dock">
+            <button type="button" className="vw-dock-btn" onClick={onCallWaiter}>
+              <span className="vw-dock-circle">
+                <BellRing size={19} strokeWidth={1.9} />
+              </span>
+              <span className="vw-dock-label">Call Waiter</span>
+            </button>
+
+            <button type="button" className="vw-dock-btn" onClick={onOpenFullMenu}>
+              <span className="vw-dock-circle">
+                <UtensilsCrossed size={19} strokeWidth={1.9} />
+              </span>
+              <span className="vw-dock-label">Menu</span>
+            </button>
+
+            <button type="button" className="vw-dock-btn" onClick={onOpenSpecials}>
+              <span className="vw-dock-circle">
+                <Sparkles size={19} strokeWidth={1.9} />
+              </span>
+              <span className="vw-dock-label">Specials</span>
+            </button>
+
+            <button type="button" className="vw-dock-btn" onClick={onOpenPlate}>
+              <span className="vw-dock-circle">
+                <ShoppingBag size={19} strokeWidth={1.9} />
+                {cartCount > 0 && <span className="vw-dock-badge">{cartCount}</span>}
+              </span>
+              <span className="vw-dock-label">My Plate</span>
+            </button>
+          </div>
+        </div>
+      </section>
 
       {/* ── Chef's Picks / Signature Selections ────────────────────────────── */}
       {signatureDishes.length > 0 && website?.showPopularMenu !== false && (

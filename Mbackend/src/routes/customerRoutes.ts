@@ -644,8 +644,8 @@ customerRouter.get('/public/orders/:orderId/status', asyncHandler(async (req, re
   if (tickets.length > 0) {
     const statuses = tickets.map((t) => String(t.status));
     if (statuses.every((s) => s === 'SERVED')) kitchenStatus = 'SERVED';
-    else if (statuses.every((s) => ['READY', 'SERVED'].includes(s))) kitchenStatus = 'READY';
-    else if (statuses.some((s) => ['IN_PROGRESS', 'READY', 'SERVED'].includes(s))) kitchenStatus = 'IN_KITCHEN';
+    else if (statuses.every((s) => ['READY', 'COMPLETED', 'SERVED'].includes(s))) kitchenStatus = 'READY';
+    else if (statuses.some((s) => ['IN_PROGRESS', 'READY', 'COMPLETED', 'SERVED'].includes(s))) kitchenStatus = 'IN_KITCHEN';
     else kitchenStatus = 'PENDING';
   }
   const dto = toDto(order) as Record<string, any>;
