@@ -223,10 +223,20 @@ export function OrderTrackingPage({
         displayOrders.some((o) => o.status === 'BILL_REQUESTED')
     );
 
+  const nonCancelledOrders = displayOrders.filter(
+    (o) => !['CANCELLED', 'DRAFT', 'HOLD'].includes((o.status || '').toUpperCase())
+  );
+  const allOrdersServed =
+    nonCancelledOrders.length > 0 &&
+    nonCancelledOrders.every((o) =>
+      ['SERVED', 'BILL_REQUESTED'].includes((o.status || '').toUpperCase())
+    );
+
   const canRequestBill = Boolean(
     primaryOrder &&
       primaryOrder.tableId &&
       onRequestBill &&
+      allOrdersServed &&
       !isBillAccepted &&
       !['BILLED', 'PAID', 'CANCELLED', 'DRAFT'].includes(primaryOrder.status) &&
       (!isBillWaiting || billCooldownLeft === 0)
