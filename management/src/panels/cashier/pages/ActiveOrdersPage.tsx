@@ -569,29 +569,6 @@ export function ActiveOrdersPage({
                     </button>
                   )}
 
-                  {isActiveOrRunning && o.status !== 'BILLED' && o.status !== 'BILL_REQUESTED' && (
-                    <button
-                      type="button"
-                      className="pp-btn-outline"
-                      style={{ padding: '7px 12px', fontSize: 12.5, borderRadius: 0 }}
-                      disabled={busyId === o.id}
-                      onClick={async () => {
-                        setBusyId(o.id);
-                        try {
-                          await api.post(`/api/v1/orders/${o.id}/bill-requests`);
-                          pushToast(`Marked ${o.orderNumber} as Bill Requested`, 'success');
-                          await onReload();
-                        } catch (err) {
-                          pushToast(err instanceof Error ? err.message : 'Unable to request bill', 'error');
-                        } finally {
-                          setBusyId(null);
-                        }
-                      }}
-                    >
-                      <Receipt size={13} /> Bill Req
-                    </button>
-                  )}
-
                   {inv && inv.status === 'PAID' ? (
                     <button
                       type="button"
