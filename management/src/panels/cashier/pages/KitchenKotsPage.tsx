@@ -162,6 +162,8 @@ function KotTicketSlip({
                 style={{
                   background: '#f3f4f6',
                   color: '#4b5563',
+                  border: '1px solid #d1d5db',
+                  borderRadius: 0,
                   fontSize: 10,
                   padding: '1px 6px',
                 }}
@@ -173,8 +175,9 @@ function KotTicketSlip({
               <span
                 className="k-badge"
                 style={{
-                  background: kt.priority === 'RUSH' ? '#dc2626' : '#f59e0b',
+                  background: kt.priority === 'RUSH' ? '#b91c1c' : '#d97706',
                   color: '#ffffff',
+                  borderRadius: 0,
                   fontSize: 10,
                   padding: '1px 6px',
                 }}
@@ -244,8 +247,9 @@ function KotTicketSlip({
                             fontSize: 11,
                             color: '#4b5563',
                             background: '#f3f4f6',
+                            border: '1px solid #d1d5db',
                             padding: '1px 6px',
-                            borderRadius: 4,
+                            borderRadius: 0,
                           }}
                         >
                           + {mod}
@@ -263,8 +267,10 @@ function KotTicketSlip({
                   style={{
                     fontSize: 10,
                     padding: '2px 7px',
-                    background: itemReady ? '#ecfdf5' : itemCooking ? '#eff6ff' : '#fffbeb',
-                    color: itemReady ? '#047857' : itemCooking ? '#1d4ed8' : '#b45309',
+                    borderRadius: 0,
+                    border: `1px solid ${itemReady ? '#d1d5db' : itemCooking ? '#93c5fd' : '#fcd34d'}`,
+                    background: itemReady ? '#f3f4f6' : itemCooking ? '#eff6ff' : '#fef3c7',
+                    color: itemReady ? '#18181b' : itemCooking ? '#1d4ed8' : '#92400e',
                     flexShrink: 0,
                   }}
                 >
@@ -277,9 +283,10 @@ function KotTicketSlip({
                     style={{
                       width: 18,
                       height: 18,
-                      borderRadius: 999,
-                      background: '#ecfdf5',
-                      color: '#059669',
+                      borderRadius: 0,
+                      background: '#f3f4f6',
+                      border: '1px solid #d1d5db',
+                      color: '#18181b',
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -477,7 +484,7 @@ export function KitchenKotsPage({
     {
       key: 'ready',
       title: 'Ready at Pass',
-      dot: '#10b981',
+      dot: '#18181b',
       items: lanes.ready,
       emptyText: 'No dishes waiting at pass',
     },
@@ -521,7 +528,7 @@ export function KitchenKotsPage({
           <button
             type="button"
             className="pp-btn-outline"
-            style={{ padding: '6px 12px', fontSize: 12.5, borderRadius: 7 }}
+            style={{ padding: '6px 12px', fontSize: 12.5, borderRadius: 0 }}
             disabled={refreshing}
             onClick={() => void handleRefresh()}
           >
@@ -574,7 +581,7 @@ export function KitchenKotsPage({
               key={ch.id}
               type="button"
               className={`pp-kds-pill-btn${channelFilter === ch.id ? ' active-dark' : ''}`}
-              style={{ borderColor: channelFilter === ch.id ? '#1f2937' : '#e5e7eb' }}
+              style={{ borderColor: channelFilter === ch.id ? '#94a3b8' : '#d1d5db' }}
               onClick={() => setChannelFilter(ch.id as 'ALL' | OrderType)}
             >
               {ch.label}
@@ -584,7 +591,7 @@ export function KitchenKotsPage({
           <button
             type="button"
             className={`pp-kds-pill-btn${focus === 'COMPLETED' ? ' active' : ''}`}
-            style={{ borderColor: focus === 'COMPLETED' ? '#fecaca' : '#d1d5db' }}
+            style={{ borderColor: focus === 'COMPLETED' ? '#94a3b8' : '#d1d5db' }}
             onClick={() => toggleFocus('COMPLETED')}
           >
             <History size={13} />
@@ -670,7 +677,7 @@ export function KitchenKotsPage({
               <button
                 type="button"
                 className="pp-btn-outline"
-                style={{ padding: '4px 10px', fontSize: 12, borderRadius: 7 }}
+                style={{ padding: '4px 10px', fontSize: 12, borderRadius: 0 }}
                 onClick={() => setFocus('ACTIVE_BOARD')}
               >
                 Show Full 3-Column Board
