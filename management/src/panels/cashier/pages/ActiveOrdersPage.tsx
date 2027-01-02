@@ -98,7 +98,7 @@ export function ActiveOrdersPage({
               const matchedOrder = req.orderId
                 ? orders.find((o) => o.id === req.orderId)
                 : orders.find((o) => o.tableId === req.tableId && !['PAID', 'CANCELLED'].includes(o.status));
-              const label = req.seatLabel || `Table ${req.tableNumber}`;
+              const label = req.seatLabel || String(req.tableNumber ?? '');
               const isAccepted = req.status === 'ACKNOWLEDGED';
               return (
                 <div
@@ -261,8 +261,8 @@ export function ActiveOrdersPage({
                         <div>{formatTableWithArea(o.tableNumber, o.sectionName) || o.orderType.replace(/_/g, ' ')}</div>
                         {o.customerName && <div className="k-muted">{o.customerName}</div>}
                       </td>
-                      <td>{o.items.map((i) => `${i.quantity}× ${i.nameSnapshot}`).join(', ')}</td>
-                      <td><strong>{formatMoneyMinor(o.totals.totalMinor, o.totals.currency)}</strong></td>
+                      <td>{(o.items ?? []).map((i) => `${i.quantity}× ${i.nameSnapshot}`).join(', ')}</td>
+                      <td><strong>{formatMoneyMinor(o.totals?.totalMinor ?? 0, o.totals?.currency)}</strong></td>
                       <td><StatusBadge status={o.status} /></td>
                       <td className="k-muted">{new Date(o.createdAt).toLocaleTimeString()}</td>
                       <td>
@@ -387,7 +387,7 @@ export function ActiveOrdersPage({
                   .filter((t) => t.id !== moveOrder.tableId)
                   .map((t) => (
                     <option key={t.id} value={t.id}>
-                      Table {t.tableNumber} ({t.sectionName} · {t.status})
+                      {t.tableNumber} ({t.sectionName} · {t.status})
                     </option>
                   ))}
               </select>

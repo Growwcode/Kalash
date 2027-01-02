@@ -6,6 +6,7 @@ import { ApiException } from '../common/errors.js';
 import { sendOk } from '../common/response.js';
 import { applyPercent, newId, nowIso } from '../common/moneyMath.js';
 import { resolveTableSectionName } from '../common/tableDisplay.js';
+import { assertNoReservationOverlap, buildReservationDoc, isReservationImminent, isReservationUpcoming, toReservationSummaryDto, } from '../common/reservations.js';
 import { requireTenantPermission } from '../security/tenantGuard.js';
 import { buildOrderItemSnapshot, calculateTotals } from '../services/pricingEngine.js';
 import { nextSequence } from '../services/sequenceService.js';
@@ -242,8 +243,7 @@ customerRouter.get('/public/restaurants/:slug/tables', asyncHandler(async (req, 
     for (const r of upcomingRes) {
         if (!r.tableId)
             continue;
-        const endMs = r.endAt ? new Date(r.endAt).getTime() : 0;
-        if (endMs && endMs < nowMs)
+        if (!isReservationUpcoming(r, nowMs))
             continue;
         const arr = resByTable.get(r.tableId) ?? [];
         arr.push(r);
@@ -298,17 +298,9 @@ customerRouter.get('/public/restaurants/:slug/tables', asyncHandler(async (req, 
             reservationEndDate: t.reservationEndDate ?? null,
             reservationStartTime: t.reservationStartTime ?? null,
             reservationEndTime: t.reservationEndTime ?? null,
-            upcomingReservations: upcoming.map((r) => ({
-                id: String(r._id),
-                startDate: r.startDate,
-                endDate: r.endDate,
-                startTime: r.startTime,
-                endTime: r.endTime,
-                startAt: r.startAt,
-                endAt: r.endAt,
-                guestCount: r.guestCount,
-                slotLabel: r.slotLabel || `${r.startDate || ''} ${r.startTime || ''}`.trim(),
-            })),
+            upcomingReservations: upcoming
+                .map((r) => toReservationSummaryDto(r))
+                .sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime()),
             canInstantDineIn: !hasImminentReservation && !fullOccupied && freeChairs.length > 0,
             fullTableOccupied: fullOccupied,
             occupiedChairs: Array.from(occupiedSet).sort((a, b) => a - b),
@@ -689,25 +681,36 @@ async function createBooking(body, customerId) {
     const table = await col(COLLECTIONS.tables).findOne({ _id: tableId });
     if (!table)
         throw ApiException.notFound('TABLE_NOT_FOUND', 'Table not found.');
-    const now = nowIso();
-    const doc = {
-        _id: newId(),
-        tenantId: table.tenantId,
-        branchId: table.branchId,
-        tableId: String(table._id),
-        tableNumber: table.tableNumber,
+    const sectionName = await resolveTableSectionName(String(table.tenantId), table);
+    const doc = buildReservationDoc({
+        table,
+        body: body ?? {},
+        source: 'CUSTOMER',
         customerId,
-        guestName: String(body?.guestName ?? body?.customerName ?? 'Guest'),
-        guestPhone: String(body?.guestPhone ?? body?.phone ?? ''),
-        partySize: Math.max(1, Number(body?.partySize ?? body?.paxCount ?? 2)),
-        reservedFor: body?.reservedFor ?? now,
-        status: 'CONFIRMED',
-        notes: body?.notes ?? '',
-        createdAt: now,
-        updatedAt: now,
-    };
+        createdBy: customerId,
+        createdByName: String(body?.customerName ?? body?.guestName ?? 'Guest'),
+        sectionName,
+    });
+    await assertNoReservationOverlap(doc.tenantId, doc.tableId, doc.startAt, doc.endAt);
     await col(COLLECTIONS.tableReservations).insertOne(doc);
-    return toDto(doc);
+    // If the booking is active/starting within 2 hours and the table is AVAILABLE, mark it RESERVED immediately
+    if (table.status === 'AVAILABLE' && isReservationImminent(doc.startAt, doc.endAt)) {
+        const patch = {
+            status: 'RESERVED',
+            reservationName: doc.customerName,
+            reservationPhone: doc.customerPhone,
+            reservationTime: doc.slotLabel,
+            reservationStartDate: doc.startDate,
+            reservationEndDate: doc.endDate,
+            reservationStartTime: doc.startTime,
+            reservationEndTime: doc.endTime,
+            updatedAt: nowIso(),
+        };
+        await col(COLLECTIONS.tables).updateOne({ _id: table._id }, { $set: patch });
+    }
+    const dto = toReservationSummaryDto(doc);
+    await recordAndBroadcast(doc.tenantId, doc.branchId, 'Reservation', doc._id, 1, 'ReservationCreated', 'orders', dto);
+    return dto;
 }
 customerRouter.post('/customer/tables/book/guest', asyncHandler(async (req, res) => {
     sendOk(res, await createBooking(req.body, null), req);
@@ -725,8 +728,8 @@ async function createWaiterCall(body) {
         ? body.chairNumbers.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0)
         : [];
     const seatLabel = chairNumbers.length > 0
-        ? `Table ${table.tableNumber} (${chairNumbers.map((c) => `C${c}`).join(', ')})`
-        : `Table ${table.tableNumber}`;
+        ? `${table.tableNumber} (${chairNumbers.map((c) => `C${c}`).join(', ')})`
+        : String(table.tableNumber ?? '');
     const now = nowIso();
     let orderId = body?.orderId ? String(body.orderId) : null;
     let orderNumber = null;

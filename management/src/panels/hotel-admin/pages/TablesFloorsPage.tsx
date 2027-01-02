@@ -427,7 +427,7 @@ export function TablesFloorsPage({
           tableNumber: trimmedNumber,
           capacity: chairs,
         });
-        pushToast(`Table ${trimmedNumber} (${chairs} chairs) added`, 'success');
+        pushToast(`${trimmedNumber} (${chairs} chairs) added`, 'success');
       }
       if (selectedAreaId !== null) setSelectedAreaId(tableForm.sectionId);
       setTableModalOpen(false);
@@ -444,7 +444,7 @@ export function TablesFloorsPage({
     setBusyDeleteTable(true);
     try {
       await api.delete(`/api/v1/tables/${deletingTable.id}`);
-      pushToast(`Deleted Table ${deletingTable.tableNumber}`, 'success');
+      pushToast(`Deleted ${deletingTable.tableNumber}`, 'success');
       setDeletingTable(null);
       await onReload();
     } catch (err) {
@@ -548,7 +548,7 @@ export function TablesFloorsPage({
                 <tbody>
                   {allReservations.map((r) => (
                     <tr key={r.id}>
-                      <td><strong>Table {r.tableNumber}</strong></td>
+                      <td><strong>{r.tableNumber}</strong></td>
                       <td>{r.sectionName}</td>
                       <td>
                         <strong>{r.customerName}</strong>
@@ -567,7 +567,7 @@ export function TablesFloorsPage({
                               setBusyResId(r.id);
                               try {
                                 await api.post(`/api/v1/tables/reservations/${r.id}/seat`);
-                                pushToast(`Seated ${r.customerName} at Table ${r.tableNumber}`, 'success');
+                                pushToast(`Seated ${r.customerName} at ${r.tableNumber}`, 'success');
                                 await onReload();
                               } catch (err) {
                                 pushToast(err instanceof Error ? err.message : 'Unable to seat guest', 'error');
@@ -667,7 +667,7 @@ export function TablesFloorsPage({
               {selectedAreaTables.map((t) => (
                 <div key={t.id} className="k-card" style={{ padding: 15 }}>
                   <div className="k-between">
-                    <strong style={{ fontSize: 15 }}>Table {t.tableNumber}</strong>
+                    <strong style={{ fontSize: 15 }}>{t.tableNumber}</strong>
                     <StatusBadge status={t.status} />
                   </div>
 
@@ -814,13 +814,13 @@ export function TablesFloorsPage({
       )}
 
       {/* Single Table Offline QR Modal */}
-      <Modal open={Boolean(qrTable)} title={qrTable ? `Table ${qrTable.tableNumber} QR` : 'Table QR'} onClose={() => setQrTable(null)}>
+      <Modal open={Boolean(qrTable)} title={qrTable ? `${qrTable.tableNumber} QR` : 'Table QR'} onClose={() => setQrTable(null)}>
         {qrTable && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', textAlign: 'center' }}>
             <p className="k-muted" style={{ margin: 0, fontSize: 13.5 }}>
-              Generated locally (works even offline). Guests scan to browse the menu or call a waiter to <strong>Table {qrTable.tableNumber}</strong>.
+              Generated locally (works even offline). Guests scan to browse the menu or call a waiter to <strong>{qrTable.tableNumber}</strong>.
             </p>
-            <LocalQrImage value={tableQrUrl(qrTable.id, customerPortalBaseUrl)} size={210} alt={`QR for Table ${qrTable.tableNumber}`} />
+            <LocalQrImage value={tableQrUrl(qrTable.id, customerPortalBaseUrl)} size={210} alt={`QR for ${qrTable.tableNumber}`} />
             <div className="k-mono" style={{ fontSize: 12, wordBreak: 'break-all', padding: 10, background: '#f3f4f6', borderRadius: 8, width: '100%' }}>
               {tableQrUrl(qrTable.id, customerPortalBaseUrl)}
             </div>
@@ -875,8 +875,8 @@ export function TablesFloorsPage({
                 background: '#fff',
               }}
             >
-              <div style={{ fontWeight: 800, fontSize: 16 }}>Table {t.tableNumber}</div>
-              <LocalQrImage value={tableQrUrl(t.id, customerPortalBaseUrl)} size={145} alt={`QR Table ${t.tableNumber}`} />
+              <div style={{ fontWeight: 800, fontSize: 16 }}>{t.tableNumber}</div>
+              <LocalQrImage value={tableQrUrl(t.id, customerPortalBaseUrl)} size={145} alt={`QR ${t.tableNumber}`} />
               <div className="k-muted" style={{ fontSize: 11 }}>{selectedSection?.name} · Scan to Order</div>
             </div>
           ))}
@@ -993,7 +993,7 @@ export function TablesFloorsPage({
             <select className="k-select" required value={reserveForm.tableId} onChange={(e) => setReserveForm({ ...reserveForm, tableId: e.target.value })}>
               {tables.map((t) => (
                 <option key={t.id} value={t.id}>
-                  Table {t.tableNumber} ({t.sectionName} · {t.capacity} chairs)
+                  {t.tableNumber} ({t.sectionName} · {t.capacity} chairs)
                 </option>
               ))}
             </select>
@@ -1038,7 +1038,7 @@ export function TablesFloorsPage({
       {/* 3D Table Inspector Modal */}
       <Modal
         open={Boolean(inspectedTable)}
-        title={inspectedTable ? `Table ${inspectedTable.tableNumber} (${inspectedTable.sectionName})` : ''}
+        title={inspectedTable ? `${inspectedTable.tableNumber} (${inspectedTable.sectionName})` : ''}
         onClose={() => setInspectedTable(null)}
         maxWidth={440}
       >

@@ -85,7 +85,7 @@ function computeRushPeriods(validOrders: OrderDto[]) {
 function computeTopDishes(validOrders: OrderDto[]) {
   const map = new Map<string, { name: string; qty: number; revenueMinor: number }>();
   for (const o of validOrders) {
-    for (const item of o.items) {
+    for (const item of o.items ?? []) {
       const key = item.nameSnapshot || item.menuItemId;
       const cur = map.get(key) ?? { name: key, qty: 0, revenueMinor: 0 };
       const lineTotal = ((item.unitPriceMinor || 0) + (item.modifierTotalMinor || 0)) * (item.quantity || 1);
@@ -729,9 +729,9 @@ export function DashboardPage({
                 <tr key={o.id}>
                   <td className="k-mono"><strong>{o.orderNumber}</strong></td>
                   <td>{o.orderType.replace(/_/g, ' ')}</td>
-                  <td>{o.tableNumber ? `Table ${o.tableNumber}` : o.customerName ?? '-'}</td>
-                  <td>{o.items.length}</td>
-                  <td>{formatMoneyMinor(o.totals.totalMinor, o.totals.currency)}</td>
+                  <td>{o.tableNumber ? o.tableNumber : o.customerName ?? '-'}</td>
+                  <td>{o.items?.length ?? 0}</td>
+                  <td>{formatMoneyMinor(o.totals?.totalMinor ?? 0, o.totals?.currency)}</td>
                   <td><StatusBadge status={o.status} /></td>
                 </tr>
               ))}

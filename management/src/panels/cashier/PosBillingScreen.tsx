@@ -1065,7 +1065,7 @@ export function PosBillingScreen({
             onClick={onOpenTableView}
             title={
               selectedTable && selectedChairNumbers.length > 0
-                ? `Table ${selectedTable.tableNumber} · Chairs: ${selectedChairNumbers.map((c) => `C${c}`).join(', ')} (Click to switch)`
+                ? `${selectedTable.tableNumber} · Chairs: ${selectedChairNumbers.map((c) => `C${c}`).join(', ')} (Click to switch)`
                 : 'Switch Table'
             }
           >

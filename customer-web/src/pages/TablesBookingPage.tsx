@@ -247,7 +247,7 @@ export function TablesBookingPage({
     );
   }
 
-  const formatTableTitle = (num: string) => (/^table\b/i.test(num.trim()) ? num.trim() : `Table ${num.trim()}`);
+  const formatTableTitle = (num: string) => num.trim();
   const slotSummary = `${
     schedule.startDate === todayStr ? 'Today' : schedule.startDate === tomorrowStr ? 'Tomorrow' : schedule.startDate
   } · ${formatTime12h(schedule.startTime)} – ${formatTime12h(schedule.endTime)}`;

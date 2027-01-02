@@ -1,9 +1,7 @@
 import { col, COLLECTIONS } from '../config/db.js';
 
 export function formatTableName(tableNumber?: string | null): string {
-  const raw = String(tableNumber ?? '').trim();
-  if (!raw) return '';
-  return /^table\b/i.test(raw) ? raw : `Table ${raw}`;
+  return String(tableNumber ?? '').trim();
 }
 
 export async function resolveTableSectionName(

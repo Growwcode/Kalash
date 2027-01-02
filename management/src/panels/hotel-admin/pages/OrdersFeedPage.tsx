@@ -106,7 +106,7 @@ export function OrdersFeedPage({
                 }}
               >
                 <span>
-                  <strong>{formatTableWithArea(call.tableNumber, call.sectionName) || `Table ${call.tableNumber}`}</strong>
+                  <strong>{formatTableWithArea(call.tableNumber, call.sectionName) || call.tableNumber}</strong>
                   {call.note ? ` · ${call.note}` : ''}
                 </span>
                 <button
@@ -117,7 +117,7 @@ export function OrdersFeedPage({
                     setBusyId(call.id);
                     try {
                       await api.post(`/api/v1/waiter/calls/${call.id}/ack`);
-                      pushToast(`Acknowledged ${formatTableWithArea(call.tableNumber, call.sectionName) || `Table ${call.tableNumber}`}`, 'success');
+                      pushToast(`Acknowledged ${formatTableWithArea(call.tableNumber, call.sectionName) || call.tableNumber}`, 'success');
                       await onReload();
                     } catch (err) {
                       pushToast(err instanceof Error ? err.message : 'Unable to acknowledge call', 'error');
@@ -163,7 +163,7 @@ export function OrdersFeedPage({
               <tbody>
                 {billRequestRecords.slice(0, 15).map((req) => (
                   <tr key={req.id}>
-                    <td><strong>{req.sectionName ? `${req.sectionName} · ${req.seatLabel || formatTableWithArea(req.tableNumber)}` : (req.seatLabel || formatTableWithArea(req.tableNumber) || `Table ${req.tableNumber}`)}</strong></td>
+                    <td><strong>{req.sectionName ? `${req.sectionName} · ${req.seatLabel || formatTableWithArea(req.tableNumber)}` : (req.seatLabel || formatTableWithArea(req.tableNumber) || req.tableNumber)}</strong></td>
                     <td className="k-mono">{req.orderNumber || '-'}</td>
                     <td>{req.totalMinor != null ? formatMoneyMinor(req.totalMinor) : '-'}</td>
                     <td className="k-muted">{new Date(req.createdAt).toLocaleString()}</td>
@@ -262,8 +262,8 @@ export function OrdersFeedPage({
                     <td className="k-mono"><strong>{o.orderNumber}</strong></td>
                     <td>{o.orderType.replace(/_/g, ' ')}</td>
                     <td>{formatTableWithArea(o.tableNumber, o.sectionName) || (o.customerName ?? '-')}</td>
-                    <td>{o.items.length}</td>
-                    <td><strong>{formatMoneyMinor(o.totals.totalMinor, o.totals.currency)}</strong></td>
+                    <td>{o.items?.length ?? 0}</td>
+                    <td><strong>{formatMoneyMinor(o.totals?.totalMinor ?? 0, o.totals?.currency)}</strong></td>
                     <td><StatusBadge status={o.status} /></td>
                     <td className="k-muted">{new Date(o.createdAt).toLocaleString()}</td>
                     <td>

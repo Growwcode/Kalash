@@ -692,18 +692,36 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       const payload = msg.payload as Record<string, unknown> | undefined;
 
       if (evt === 'BillRequested') {
-        const seat = String(payload?.seatLabel ?? (payload?.tableNumber ? `Table ${payload.tableNumber}` : 'A table'));
+        const seat = String(payload?.seatLabel ?? (payload?.tableNumber ? String(payload.tableNumber) : 'A table'));
         pushToast(`Bill requested by ${seat}`, 'info');
       } else if (evt === 'OrderCreated') {
         const num = String(payload?.orderNumber ?? '');
-        const tableLabel = payload?.tableNumber ? `Table ${payload.tableNumber}` : 'No Table';
+        const tableLabel = payload?.tableNumber ? String(payload.tableNumber) : 'No Table';
         const by = payload?.createdByName ? ` (${payload.createdByName})` : '';
         if (num) {
           pushToast(`New order ${num} · ${tableLabel}${by}`, 'info');
         }
       }
 
-      if (payload && typeof payload.id === 'string' && Array.isArray(payload.items) && typeof payload.status === 'string') {
+      if (evt === 'ReservationCreated' || evt === 'ReservationUpdated') {
+        void loadData();
+        if (evt === 'ReservationCreated' && payload?.customerName) {
+          pushToast(`New reservation: ${String(payload.customerName)} (${String(payload.tableNumber ?? '')})`, 'info');
+        }
+        return;
+      }
+      if (
+        (evt === 'OrderCreated' || evt === 'OrderUpdated' || evt === 'OrderStatusUpdated' || evt === 'BillRequested' || evt === 'OrderPaid') &&
+        payload &&
+        typeof payload.id === 'string' &&
+        typeof payload.orderNumber === 'string' &&
+        typeof payload.orderType === 'string' &&
+        !('ticketNumber' in payload && payload.ticketNumber) &&
+        payload.totals &&
+        typeof payload.totals === 'object' &&
+        Array.isArray(payload.items) &&
+        typeof payload.status === 'string'
+      ) {
         const ord = payload as unknown as OrderDto;
         upsertOrderLocal(ord);
         if (editingOrderRef.current?.id === ord.id) {
@@ -1901,7 +1919,7 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
           }}
           onAddTable={async (payload) => {
             await api.post(`/api/v1/tables?branchId=${activeBranchId}`, payload);
-            pushToast(`Table ${payload.tableNumber} added`, 'success');
+            pushToast(`${payload.tableNumber} added`, 'success');
             await loadData();
           }}
           onReserveTable={async (tableId, payload) => {

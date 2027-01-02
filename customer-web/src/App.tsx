@@ -1328,11 +1328,7 @@ export default function App() {
   const selectedTableObj = publicTables.find((t) => t.id === selectedTableId) ?? null;
   const tableNumberLabel = selectedTableObj?.tableNumber || qrTableNumber;
   const tableSectionLabel = selectedTableObj?.sectionName || qrSectionName;
-  const formattedTableLabel = tableNumberLabel
-    ? /^table\b/i.test(tableNumberLabel.trim())
-      ? tableNumberLabel.trim()
-      : `Table ${tableNumberLabel.trim()}`
-    : '';
+  const formattedTableLabel = tableNumberLabel ? tableNumberLabel.trim() : '';
   const selectedSeatLabel = selectedTableId && formattedTableLabel
     ? selectedChairNumbers.length > 0
       ? `${formattedTableLabel} (${selectedChairNumbers.map((c) => `C${c}`).join(', ')})`
@@ -1416,7 +1412,7 @@ export default function App() {
             }
             try {
               const endpoint = user ? '/api/v1/customer/waiter-calls' : '/api/v1/customer/waiter-calls/guest';
-              const callLabel = tableNumberLabel ? `Table ${tableNumberLabel}` : selectedSeatLabel || 'A table';
+              const callLabel = tableNumberLabel ? tableNumberLabel.trim() : selectedSeatLabel || 'A table';
               const call = await api.post<WaiterCallDto>(endpoint, {
                 tenantId: selectedRestaurant.tenantId,
                 branchId: selectedRestaurant.branchId,
@@ -1477,9 +1473,9 @@ export default function App() {
     try {
       const endpoint = user ? '/api/v1/customer/waiter-calls' : '/api/v1/customer/waiter-calls/guest';
       const callLabel = targetOrder?.tableNumber
-        ? `Table ${targetOrder.tableNumber}`
+        ? targetOrder.tableNumber.trim()
         : tableNumberLabel
-          ? `Table ${tableNumberLabel}`
+          ? tableNumberLabel.trim()
           : selectedSeatLabel || 'A table';
       const createdCall = await api.post<WaiterCallDto>(endpoint, {
         tenantId: selectedRestaurant.tenantId,
@@ -1594,7 +1590,7 @@ export default function App() {
               setSelectedChairNumbers([]);
               setOrderType('DINE_IN');
             }
-            pushToast(`Table ${reserved.tableNumber} booked!`, 'success');
+            pushToast(`${reserved.tableNumber} booked!`, 'success');
             await loadRestaurantTables(selectedRestaurant);
           } catch (err) {
             pushToast(err instanceof Error ? err.message : 'Unable to book table slot', 'error');

@@ -5,6 +5,7 @@ import { ApiException } from '../common/errors.js';
 import { sendOk } from '../common/response.js';
 import { newId, nowIso } from '../common/moneyMath.js';
 import { enrichDocsWithTableSection, resolveTableSectionName } from '../common/tableDisplay.js';
+import { isReservationUpcoming, toReservationSummaryDto } from '../common/reservations.js';
 import { ROLES, type TenantPrincipal } from '../security/permissions.js';
 import { requireAnyTenantPermission, resolveBranchId } from '../security/tenantGuard.js';
 import { buildOrderItemSnapshot, calculateTotals } from '../services/pricingEngine.js';
@@ -932,7 +933,7 @@ orderRouter.post('/orders/:orderId/transfer-table', asyncHandler(async (req, res
 orderRouter.get('/waiter/tables', asyncHandler(async (req, res) => {
   const actor = await requireAnyTenantPermission(req, 'tables.read_assigned', 'tables.manage', 'tables.assign');
   const branchId = resolveBranchId(actor, req.query.branchId ? String(req.query.branchId) : null);
-  const [sections, tables] = await Promise.all([
+  const [sections, tables, reservations] = await Promise.all([
     col(COLLECTIONS.floorSections)
       .find({ tenantId: actor.tenantId, branchId })
       .sort({ sortOrder: 1, name: 1 })
@@ -941,7 +942,21 @@ orderRouter.get('/waiter/tables', asyncHandler(async (req, res) => {
       .find({ tenantId: actor.tenantId, branchId })
       .sort({ tableNumber: 1 })
       .toArray(),
+    col(COLLECTIONS.tableReservations)
+      .find({ tenantId: actor.tenantId, branchId, status: { $in: ['CONFIRMED', 'RESERVED', 'PENDING'] } })
+      .toArray(),
   ]);
+  const resByTable = new Map<string, any[]>();
+  const nowMs = Date.now();
+  for (const r of reservations) {
+    if (!isReservationUpcoming(r, nowMs)) continue;
+    const arr = resByTable.get(String(r.tableId)) ?? [];
+    arr.push(toReservationSummaryDto(r));
+    resByTable.set(String(r.tableId), arr);
+  }
+  for (const list of resByTable.values()) {
+    list.sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime());
+  }
   const sectionMap = new Map<string, { name: string; sortOrder: number }>();
   for (const s of sections) {
     sectionMap.set(String(s._id), { name: String(s.name ?? '').trim(), sortOrder: Number(s.sortOrder ?? 0) });
@@ -949,9 +964,12 @@ orderRouter.get('/waiter/tables', asyncHandler(async (req, res) => {
   const enriched = tables
     .map((t) => {
       const sec = t.sectionId ? sectionMap.get(String(t.sectionId)) : undefined;
+      const upcoming = resByTable.get(String(t._id)) ?? [];
       return {
         ...toDto(t),
         sectionName: sec?.name || (t.sectionName ? String(t.sectionName).trim() : null),
+        upcomingReservations: upcoming,
+        reservations: upcoming,
         _sortOrder: sec?.sortOrder ?? Number.MAX_SAFE_INTEGER,
       };
     })

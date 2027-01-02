@@ -58,7 +58,17 @@ function upsertById<T extends { id: string }>(prev: T[], nextItem: T, prepend = 
 }
 
 function isOrderPayload(payload: Record<string, unknown> | undefined): payload is Record<string, unknown> & OrderDto {
-  return Boolean(payload && typeof payload.id === 'string' && Array.isArray(payload.items) && typeof payload.status === 'string');
+  return Boolean(
+    payload &&
+      typeof payload.id === 'string' &&
+      typeof payload.orderNumber === 'string' &&
+      typeof payload.orderType === 'string' &&
+      !('ticketNumber' in payload && payload.ticketNumber) &&
+      payload.totals &&
+      typeof payload.totals === 'object' &&
+      Array.isArray(payload.items) &&
+      typeof payload.status === 'string'
+  );
 }
 
 function isTablePayload(payload: Record<string, unknown> | undefined): payload is Record<string, unknown> & DiningTableDto {
@@ -139,8 +149,8 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     const cached = scope ? readPanelCache<ManagerCacheSnapshot>('manager', user?.id, activeBranchId) : null;
     if (cached) {
       setDashboard(cached.dashboard ?? null);
-      setOrders(cached.orders ?? []);
-      setAllOrders(cached.allOrders ?? []);
+      setOrders((cached.orders ?? []).filter((o) => isOrderPayload(o as unknown as Record<string, unknown>)));
+      setAllOrders((cached.allOrders ?? []).filter((o) => isOrderPayload(o as unknown as Record<string, unknown>)));
       setSections(cached.sections ?? []);
       setTables(cached.tables ?? []);
       setStaff(cached.staff ?? []);
@@ -340,7 +350,14 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       const evt = msg.eventType;
       const payload = msg.payload as Record<string, unknown> | undefined;
 
-      if (isOrderPayload(payload)) {
+      if (evt === 'KitchenTicketStarted' || evt === 'KitchenItemReady' || evt === 'KitchenTicketCompleted' || evt === 'KitchenTicketRecalled') {
+        scheduleScopedSync('tickets', 1000);
+        return;
+      }
+      if (
+        (evt === 'OrderCreated' || evt === 'OrderUpdated' || evt === 'OrderStatusUpdated' || evt === 'BillRequested' || evt === 'OrderPaid') &&
+        isOrderPayload(payload)
+      ) {
         setAllOrders((prev) => upsertById(prev, payload, evt === 'OrderCreated'));
         setOrders((prev) => {
           if (['PAID', 'CANCELLED'].includes(payload.status)) {
@@ -349,6 +366,13 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
           return upsertById(prev, payload, evt === 'OrderCreated');
         });
         if (section === 'dashboard') scheduleScopedSync('dashboard', 2000);
+        return;
+      }
+      if (evt === 'ReservationCreated' || evt === 'ReservationUpdated') {
+        scheduleScopedSync('live', 400);
+        if (evt === 'ReservationCreated' && payload?.customerName) {
+          pushToast(`New reservation: ${String(payload.customerName)} (${String(payload.tableNumber ?? '')})`, 'info');
+        }
         return;
       }
       if (evt === 'TableDeleted' && typeof payload?.id === 'string') {
@@ -361,10 +385,6 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
       }
       if (isApprovalPayload(payload)) {
         setApprovals((prev) => upsertById(prev, payload, evt === 'ApprovalRequested'));
-        return;
-      }
-      if (evt === 'KitchenTicketStarted' || evt === 'KitchenItemReady' || evt === 'KitchenTicketCompleted' || evt === 'KitchenTicketRecalled') {
-        scheduleScopedSync('tickets', 1000);
         return;
       }
       if (evt === 'InvoiceIssued' || evt === 'OrderPaid' || evt === 'CashShiftUpdated') {

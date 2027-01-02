@@ -379,9 +379,7 @@ export function OrderTrackingPage({
         const seatText = isTakeAway
           ? 'Take Away'
           : ord.tableNumber
-            ? /^table\b/i.test(ord.tableNumber.trim())
-              ? ord.tableNumber.trim()
-              : `Table ${ord.tableNumber.trim()}`
+            ? ord.tableNumber.trim()
             : 'Dine In';
 
         return (

@@ -165,7 +165,7 @@ export function DashboardPage({
                     <StatusBadge status={o.status} />
                   </div>
                   <div className="k-muted" style={{ marginTop: 3 }}>
-                    {o.tableNumber ? `Table ${o.tableNumber}` : o.orderType} · {o.items.length} items · {formatMoneyMinor(o.totals.totalMinor, o.totals.currency)}
+                    {o.tableNumber ? o.tableNumber : o.orderType} · {o.items?.length ?? 0} items · {formatMoneyMinor(o.totals?.totalMinor ?? 0, o.totals?.currency)}
                   </div>
                 </div>
                 {o.status === 'READY' && (

@@ -12,6 +12,7 @@ import { recordAudit } from '../services/auditService.js';
 import { publicCache } from '../services/cacheService.js';
 import { recordAndBroadcast } from '../services/outboxService.js';
 import { broadcastTopic } from '../ws/stompServer.js';
+import { assertNoReservationOverlap, buildReservationDoc, isReservationImminent, isReservationUpcoming, toReservationSummaryDto, } from '../common/reservations.js';
 export const businessRouter = Router();
 async function buildDashboard(tenantId, branchId) {
     const filter = { tenantId };
@@ -657,16 +658,26 @@ businessRouter.get('/tables', asyncHandler(async (req, res) => {
         sectionNameById.set(String(s._id), String(s.name ?? '').trim());
     }
     const resByTable = new Map();
+    const nowMs = Date.now();
     for (const r of reservations) {
-        const arr = resByTable.get(r.tableId) ?? [];
-        arr.push(toDto(r));
-        resByTable.set(r.tableId, arr);
+        if (!isReservationUpcoming(r, nowMs))
+            continue;
+        const arr = resByTable.get(String(r.tableId)) ?? [];
+        arr.push(toReservationSummaryDto(r));
+        resByTable.set(String(r.tableId), arr);
     }
-    sendOk(res, tables.map((t) => ({
-        ...toDto(t),
-        sectionName: (t.sectionId ? sectionNameById.get(String(t.sectionId)) : null) || t.sectionName || null,
-        reservations: resByTable.get(String(t._id)) ?? [],
-    })), req);
+    for (const list of resByTable.values()) {
+        list.sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime());
+    }
+    sendOk(res, tables.map((t) => {
+        const upcoming = resByTable.get(String(t._id)) ?? [];
+        return {
+            ...toDto(t),
+            sectionName: (t.sectionId ? sectionNameById.get(String(t.sectionId)) : null) || t.sectionName || null,
+            reservations: upcoming,
+            upcomingReservations: upcoming,
+        };
+    }), req);
 }));
 businessRouter.post('/tables', asyncHandler(async (req, res) => {
     const actor = await requireTenantPermission(req, 'tables.manage');
@@ -741,9 +752,69 @@ businessRouter.post('/tables/:tableId/assign', asyncHandler(async (req, res) => 
     const existing = await col(COLLECTIONS.tables).findOne({ _id: req.params.tableId, tenantId: actor.tenantId });
     if (!existing)
         throw ApiException.notFound('TABLE_NOT_FOUND', 'Table not found.');
+    const now = nowIso();
+    const requestedStatus = req.body?.status ? String(req.body.status).toUpperCase() : null;
+    if (requestedStatus === 'RESERVED') {
+        const secName = existing.sectionId
+            ? String((await col(COLLECTIONS.floorSections).findOne({ _id: String(existing.sectionId), tenantId: actor.tenantId }))?.name ?? '').trim() || existing.sectionName || null
+            : existing.sectionName || null;
+        const resDoc = buildReservationDoc({
+            table: existing,
+            body: req.body ?? {},
+            source: 'STAFF',
+            createdBy: actor.userId,
+            createdByName: actor.fullName,
+            sectionName: secName,
+        });
+        await assertNoReservationOverlap(actor.tenantId, String(existing._id), resDoc.startAt, resDoc.endAt);
+        await col(COLLECTIONS.tableReservations).insertOne(resDoc);
+        const tablePatch = {
+            reservationName: resDoc.customerName,
+            reservationPhone: resDoc.customerPhone,
+            reservationTime: resDoc.slotLabel,
+            reservationStartDate: resDoc.startDate,
+            reservationEndDate: resDoc.endDate,
+            reservationStartTime: resDoc.startTime,
+            reservationEndTime: resDoc.endTime,
+            updatedAt: now,
+        };
+        if (existing.status === 'AVAILABLE' && isReservationImminent(resDoc.startAt, resDoc.endAt)) {
+            tablePatch.status = 'RESERVED';
+        }
+        await col(COLLECTIONS.tables).updateOne({ _id: existing._id }, { $set: tablePatch });
+        const resDto = toReservationSummaryDto(resDoc);
+        const updatedTable = toDto(await col(COLLECTIONS.tables).findOne({ _id: existing._id }));
+        await recordAudit(actor, actor.tenantId, existing.branchId, 'RESERVATION_CREATED', 'Reservation', resDoc._id, `${existing.tableNumber} · ${resDoc.customerName} (${resDoc.slotLabel})`);
+        await recordAndBroadcast(actor.tenantId, existing.branchId, 'Reservation', resDoc._id, 1, 'ReservationCreated', 'orders', resDto);
+        await recordAndBroadcast(actor.tenantId, existing.branchId, 'Table', String(existing._id), 1, 'TableUpdated', 'orders', updatedTable);
+        sendOk(res, { ...updatedTable, reservation: resDto }, req);
+        return;
+    }
+    if (requestedStatus && ['AVAILABLE', 'CLEANING', 'OCCUPIED', 'BILL_REQUESTED'].includes(requestedStatus)) {
+        const tablePatch = { status: requestedStatus, updatedAt: now };
+        if (requestedStatus === 'AVAILABLE') {
+            tablePatch.reservationName = null;
+            tablePatch.reservationPhone = null;
+            tablePatch.reservationTime = null;
+            tablePatch.reservationStartDate = null;
+            tablePatch.reservationEndDate = null;
+            tablePatch.reservationStartTime = null;
+            tablePatch.reservationEndTime = null;
+        }
+        if (req.body?.waiterId)
+            tablePatch.assignedWaiterId = String(req.body.waiterId);
+        if (req.body?.waiterName)
+            tablePatch.assignedWaiterName = String(req.body.waiterName);
+        await col(COLLECTIONS.tables).updateOne({ _id: existing._id }, { $set: tablePatch });
+        const updated = toDto(await col(COLLECTIONS.tables).findOne({ _id: existing._id }));
+        await recordAudit(actor, actor.tenantId, existing.branchId, 'TABLE_STATUS_UPDATED', 'Table', String(existing._id), `${existing.tableNumber} -> ${requestedStatus}`);
+        await recordAndBroadcast(actor.tenantId, existing.branchId, 'Table', String(existing._id), 1, 'TableUpdated', 'orders', updated);
+        sendOk(res, updated, req);
+        return;
+    }
     const waiterId = req.body?.waiterId ? String(req.body.waiterId) : actor.userId;
     const waiterName = req.body?.waiterName ? String(req.body.waiterName) : actor.fullName;
-    await col(COLLECTIONS.tables).updateOne({ _id: existing._id }, { $set: { assignedWaiterId: waiterId, assignedWaiterName: waiterName, updatedAt: nowIso() } });
+    await col(COLLECTIONS.tables).updateOne({ _id: existing._id }, { $set: { assignedWaiterId: waiterId, assignedWaiterName: waiterName, updatedAt: now } });
     const updated = toDto(await col(COLLECTIONS.tables).findOne({ _id: existing._id }));
     await recordAudit(actor, actor.tenantId, existing.branchId, 'TABLE_ASSIGNED', 'Table', String(existing._id), `${existing.tableNumber} -> ${waiterName}`);
     await recordAndBroadcast(actor.tenantId, existing.branchId, 'Table', String(existing._id), 1, 'TableUpdated', 'orders', updated);
@@ -754,9 +825,44 @@ businessRouter.post('/tables/reservations/:reservationId/cancel', asyncHandler(a
     const r = await col(COLLECTIONS.tableReservations).findOne({ _id: req.params.reservationId, tenantId: actor.tenantId });
     if (!r)
         throw ApiException.notFound('RESERVATION_NOT_FOUND', 'Reservation not found.');
-    await col(COLLECTIONS.tableReservations).updateOne({ _id: r._id }, { $set: { status: 'CANCELLED', updatedAt: nowIso() } });
+    const now = nowIso();
+    await col(COLLECTIONS.tableReservations).updateOne({ _id: r._id }, { $set: { status: 'CANCELLED', updatedAt: now } });
+    if (r.tableId) {
+        const tbl = await col(COLLECTIONS.tables).findOne({ _id: r.tableId, tenantId: actor.tenantId });
+        if (tbl && tbl.status === 'RESERVED') {
+            const remaining = await col(COLLECTIONS.tableReservations)
+                .find({ tenantId: actor.tenantId, tableId: String(tbl._id), status: { $in: ['CONFIRMED', 'RESERVED'] } })
+                .toArray();
+            const hasOtherImminent = remaining.some((x) => {
+                if (!isReservationUpcoming(x))
+                    return false;
+                const sAt = x.startAt || x.reservedFor;
+                const eAt = x.endAt || (sAt ? new Date(new Date(sAt).getTime() + 90 * 60 * 1000).toISOString() : '');
+                return Boolean(sAt && eAt && isReservationImminent(sAt, eAt));
+            });
+            if (!hasOtherImminent) {
+                await col(COLLECTIONS.tables).updateOne({ _id: tbl._id }, {
+                    $set: {
+                        status: 'AVAILABLE',
+                        reservationName: null,
+                        reservationPhone: null,
+                        reservationTime: null,
+                        reservationStartDate: null,
+                        reservationEndDate: null,
+                        reservationStartTime: null,
+                        reservationEndTime: null,
+                        updatedAt: now,
+                    },
+                });
+            }
+        }
+        const updatedTable = toDto(await col(COLLECTIONS.tables).findOne({ _id: r.tableId, tenantId: actor.tenantId }));
+        if (updatedTable) {
+            await recordAndBroadcast(actor.tenantId, r.branchId, 'Table', String(r.tableId), 1, 'TableUpdated', 'orders', updatedTable);
+        }
+    }
     await recordAudit(actor, actor.tenantId, r.branchId, 'RESERVATION_CANCELLED', 'Reservation', String(r._id), String(r.tableNumber ?? 'Reservation'));
-    await recordAndBroadcast(actor.tenantId, r.branchId, 'Reservation', String(r._id), 1, 'ReservationUpdated', 'orders', { id: String(r._id), status: 'CANCELLED' });
+    await recordAndBroadcast(actor.tenantId, r.branchId, 'Reservation', String(r._id), 1, 'ReservationUpdated', 'orders', { id: String(r._id), status: 'CANCELLED', tableId: r.tableId ?? null });
     sendOk(res, { cancelled: true }, req);
 }));
 businessRouter.post('/tables/reservations/:reservationId/seat', asyncHandler(async (req, res) => {
@@ -768,6 +874,10 @@ businessRouter.post('/tables/reservations/:reservationId/seat', asyncHandler(asy
     await col(COLLECTIONS.tableReservations).updateOne({ _id: r._id }, { $set: { status: 'SEATED', updatedAt: now } });
     if (r.tableId) {
         await col(COLLECTIONS.tables).updateOne({ _id: r.tableId, tenantId: actor.tenantId }, { $set: { status: 'OCCUPIED', updatedAt: now } });
+        const updatedTable = toDto(await col(COLLECTIONS.tables).findOne({ _id: r.tableId, tenantId: actor.tenantId }));
+        if (updatedTable) {
+            await recordAndBroadcast(actor.tenantId, r.branchId, 'Table', String(r.tableId), 1, 'TableUpdated', 'orders', updatedTable);
+        }
     }
     await recordAndBroadcast(actor.tenantId, r.branchId, 'Reservation', String(r._id), 1, 'ReservationUpdated', 'orders', { id: String(r._id), status: 'SEATED', tableId: r.tableId ?? null });
     await recordAudit(actor, actor.tenantId, r.branchId, 'RESERVATION_SEATED', 'Reservation', String(r._id), String(r.tableNumber ?? 'Reservation'));

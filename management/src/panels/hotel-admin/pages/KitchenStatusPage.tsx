@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Flame, PauseCircle, PlayCircle } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import type { KalasApiClient } from '../../../core/api';
 import { formatElapsedSeconds } from '../../../core/permissions';
-import { EmptyState, StatusBadge } from '../../../core/ui';
 import type { KitchenStationDto, KitchenTicketDto } from '../../../core/contracts';
 
 function isTicketDelayed(kt: KitchenTicketDto, nowMs: number): boolean {
@@ -12,7 +11,7 @@ function isTicketDelayed(kt: KitchenTicketDto, nowMs: number): boolean {
 
 function formatTableOnly(orderType: string, tableNumber?: string | null): string {
   const raw = String(tableNumber ?? '').trim();
-  if (raw && raw !== 'NA') return /^table\b/i.test(raw) ? raw : `Table ${raw}`;
+  if (raw && raw !== 'NA') return raw;
   if (orderType === 'DINE_IN') return 'Dine-In (NA)';
   if (orderType === 'DELIVERY') return 'Delivery';
   if (orderType === 'TAKEAWAY') return 'Takeaway';
@@ -82,17 +81,16 @@ interface OrderGroup {
 export function KitchenStatusPage({
   api,
   tickets,
-  stations,
   onReload,
   pushToast,
 }: {
   api: KalasApiClient;
   tickets: KitchenTicketDto[];
-  stations: KitchenStationDto[];
+  stations?: KitchenStationDto[];
   onReload: () => Promise<void>;
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
-  const [viewMode, setViewMode] = useState<'ACTIVE' | 'COMPLETED' | 'STATIONS'>('ACTIVE');
+  const [viewMode, setViewMode] = useState<'ACTIVE' | 'COMPLETED'>('ACTIVE');
   const [stationFilter, setStationFilter] = useState<string | null>(null);
   const [selectedOrderKey, setSelectedOrderKey] = useState<string | null>(null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
@@ -173,17 +171,11 @@ export function KitchenStatusPage({
       <div className="kds-header-bar">
         <div className="kds-header-title-row">
           <h1 className="kds-page-title">
-            {viewMode === 'ACTIVE'
-              ? 'Kitchen Queue'
-              : viewMode === 'COMPLETED'
-                ? 'Completed Orders'
-                : 'Kitchen Stations & SLA'}
+            {viewMode === 'ACTIVE' ? 'Kitchen Queue' : 'Completed Orders'}
           </h1>
-          {viewMode !== 'STATIONS' && (
-            <span className="kds-order-count">
-              {orderGroups.length} {orderGroups.length === 1 ? 'order' : 'orders'}
-            </span>
-          )}
+          <span className="kds-order-count">
+            {orderGroups.length} {orderGroups.length === 1 ? 'order' : 'orders'}
+          </span>
         </div>
 
         <div className="kds-mode-tabs" role="tablist" aria-label="Kitchen view mode">
@@ -205,19 +197,10 @@ export function KitchenStatusPage({
           >
             Completed
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'STATIONS'}
-            className={`kds-mode-tab${viewMode === 'STATIONS' ? ' active' : ''}`}
-            onClick={() => setViewMode('STATIONS')}
-          >
-            Stations &amp; SLA ({stations.length})
-          </button>
         </div>
       </div>
 
-      {stationFilter && viewMode !== 'STATIONS' && (
+      {stationFilter && (
         <div className="k-banner k-banner-info" style={{ marginBottom: 12 }}>
           <span>Filtering queue by station: <strong>{stationFilter.replace(/_/g, ' ')}</strong></span>
           <button type="button" className="k-btn k-btn-sm" onClick={() => setStationFilter(null)}>
@@ -226,76 +209,7 @@ export function KitchenStatusPage({
         </div>
       )}
 
-      {viewMode === 'STATIONS' ? (
-        stations.length === 0 ? (
-          <EmptyState title="No kitchen stations found" description="Stations are initialized automatically per branch." />
-        ) : (
-          <div className="k-grid k-grid-2">
-            {stations.map((st) => {
-              const activeCount = tickets.filter(
-                (kt) => kt.station === st.code && kt.status !== 'COMPLETED'
-              ).length;
-              return (
-                <div key={st.id} className="k-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div className="k-between">
-                    <div className="k-row" style={{ gap: 8 }}>
-                      <Flame size={18} color={st.active ? 'var(--primary)' : '#9ca3af'} />
-                      <div>
-                        <strong style={{ fontSize: 15 }}>{st.name || st.code}</strong>
-                        <div className="k-muted k-mono">{st.code} · {activeCount} active tickets</div>
-                      </div>
-                    </div>
-                    <StatusBadge status={st.active ? 'ACTIVE' : 'PAUSED'} />
-                  </div>
-
-                  <div className="k-between" style={{ paddingTop: 10, borderTop: '1px solid var(--border)' }}>
-                    <div className="k-row" style={{ gap: 8 }}>
-                      <span className="k-muted">Target Prep SLA:</span>
-                      <select
-                        className="k-select"
-                        style={{ width: 'auto' }}
-                        disabled={busyKey === st.id}
-                        value={st.targetPrepMinutes}
-                        onChange={(e) =>
-                          void runAction(st.id, async () => {
-                            await api.patch(`/api/v1/kitchen/stations/${st.id}`, {
-                              targetPrepMinutes: Number(e.target.value),
-                              active: st.active,
-                            });
-                            pushToast(`Updated ${st.name} SLA to ${e.target.value} mins`, 'success');
-                          })
-                        }
-                      >
-                        {[10, 12, 15, 20, 25, 30, 45].map((m) => (
-                          <option key={m} value={m}>{m} mins</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <button
-                      type="button"
-                      className={`k-btn k-btn-sm ${st.active ? '' : 'k-btn-success'}`}
-                      disabled={busyKey === st.id}
-                      onClick={() =>
-                        void runAction(st.id, async () => {
-                          await api.patch(`/api/v1/kitchen/stations/${st.id}`, {
-                            targetPrepMinutes: st.targetPrepMinutes,
-                            active: !st.active,
-                          });
-                          pushToast(`${st.name} ${st.active ? 'paused' : 'resumed'}`, 'success');
-                        })
-                      }
-                    >
-                      {st.active ? <PauseCircle size={14} /> : <PlayCircle size={14} />}
-                      {st.active ? 'Pause Station' : 'Resume Station'}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )
-      ) : orderGroups.length === 0 ? (
+      {orderGroups.length === 0 ? (
         <div className="k-card" style={{ textAlign: 'center', padding: 40, color: '#6b7280' }}>
           No orders in this kitchen view.
         </div>

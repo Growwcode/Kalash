@@ -20,7 +20,7 @@ function formatReceiptDate(iso?: string | null): string {
 }
 
 function formatOrderTypeLabel(orderType?: string, tableNumber?: string | null): string {
-  if (tableNumber && tableNumber !== 'NA') return `Table ${tableNumber}`;
+  if (tableNumber && tableNumber !== 'NA') return tableNumber;
   if (orderType === 'DELIVERY') return 'Delivery';
   if (orderType === 'TAKEAWAY') return 'Takeaway';
   if (orderType === 'ONLINE_PICKUP') return 'Online Pickup';

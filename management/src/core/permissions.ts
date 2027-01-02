@@ -140,14 +140,13 @@ export function formatElapsedSeconds(createdAtIso: string, nowMs = Date.now()): 
 }
 
 /**
- * Formats a table label cleanly with its area name, preventing duplicate "Table Table 1".
+ * Formats a table label cleanly with its area name, without prepending a duplicate "Table " prefix.
  * Example: formatTableWithArea('Table 1', 'AC room') -> 'AC room · Table 1'
  */
 export function formatTableWithArea(tableNumber?: string | null, sectionName?: string | null): string {
   const raw = String(tableNumber ?? '').trim();
   if (!raw || raw === 'NA') return '';
-  const tablePart = /^table\b/i.test(raw) ? raw : `Table ${raw}`;
   const areaPart = String(sectionName ?? '').trim();
-  return areaPart ? `${areaPart} · ${tablePart}` : tablePart;
+  return areaPart ? `${areaPart} · ${raw}` : raw;
 }
 

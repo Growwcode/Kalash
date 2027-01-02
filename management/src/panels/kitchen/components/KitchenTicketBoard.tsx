@@ -19,7 +19,7 @@ export function isTicketDelayed(kt: KitchenTicketDto, nowMs: number): boolean {
 
 function formatTableOnly(orderType: string, tableNumber?: string | null): string {
   const raw = String(tableNumber ?? '').trim();
-  if (raw && raw !== 'NA') return /^table\b/i.test(raw) ? raw : `Table ${raw}`;
+  if (raw && raw !== 'NA') return raw;
   if (orderType === 'DINE_IN') return 'Dine-In (NA)';
   if (orderType === 'DELIVERY') return 'Delivery';
   if (orderType === 'TAKEAWAY') return 'Takeaway';

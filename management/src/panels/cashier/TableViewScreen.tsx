@@ -541,7 +541,7 @@ export function TableViewScreen({
                       if (flatIdx >= 0) tileRefs.current[flatIdx] = el;
                     }}
                     className={`pp-table-tile ${vs.cls}${isKbdSelected ? ' kbd-active' : ''}`}
-                    title={t.reservationName ? `Reserved: ${t.reservationName}` : `Table ${t.tableNumber}`}
+                    title={t.reservationName ? `Reserved: ${t.reservationName}` : t.tableNumber}
                   >
                     <button
                       type="button"
@@ -706,7 +706,7 @@ export function TableViewScreen({
                     const suffix = resCount > 0 ? `${resCount} booked slot${resCount > 1 ? 's' : ''}` : t.status;
                     return (
                       <option key={t.id} value={t.id}>
-                        Table {t.tableNumber} ({t.sectionName} · {t.capacity} Ch · {suffix})
+                        {t.tableNumber} ({t.sectionName} · {t.capacity} Ch · {suffix})
                       </option>
                     );
                   })}
@@ -715,7 +715,7 @@ export function TableViewScreen({
 
               {existingSlots.length > 0 && (
                 <div className="k-banner k-banner-warning" style={{ marginBottom: 12, fontSize: 12 }}>
-                  <strong>Already Reserved on Table {pickedTable?.tableNumber}:</strong>
+                  <strong>Already Reserved on {pickedTable?.tableNumber}:</strong>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 4 }}>
                     {existingSlots.map((slot) => (
                       <span key={slot.id}>• {slot.slotLabel} — {slot.customerName}</span>
@@ -982,7 +982,7 @@ export function TableViewScreen({
 
       <Modal
         open={Boolean(chairPickerTable)}
-        title={`Table ${chairPickerTable?.tableNumber ?? ''} — Chairs & Active Bills`}
+        title={`${chairPickerTable?.tableNumber ?? ''} — Chairs & Active Bills`}
         onClose={() => setChairPickerTable(null)}
       >
         {chairPickerTable && (() => {
@@ -1039,7 +1039,7 @@ export function TableViewScreen({
               {(activeOrders.length > 0 || localDrafts.length > 0) && (
                 <div>
                   <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6, color: '#111827' }}>
-                    Running Bills on Table {tbl.tableNumber}
+                    Running Bills on {tbl.tableNumber}
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {activeOrders.map((o) => {
@@ -1297,7 +1297,7 @@ export function TableViewScreen({
                 >
                   {movableOrders.map((o) => (
                     <option key={o.id} value={o.id}>
-                      Table {o.tableNumber || 'NA'} · {o.orderNumber} · {formatMoneyMinor(o.totals.totalMinor)} ({o.status})
+                      {o.tableNumber || 'NA'} · {o.orderNumber} · {formatMoneyMinor(o.totals.totalMinor)} ({o.status})
                     </option>
                   ))}
                 </select>
@@ -1408,7 +1408,7 @@ export function TableViewScreen({
                         : 'Available';
                     return (
                       <option key={t.id} value={t.id}>
-                        Table {t.tableNumber} ({t.sectionName} · {t.capacity} Ch · {tag})
+                        {t.tableNumber} ({t.sectionName} · {t.capacity} Ch · {tag})
                       </option>
                     );
                   })}
@@ -1437,7 +1437,7 @@ export function TableViewScreen({
 
               {canChooseTargetChairs && targetTable && (
                 <div className="k-field">
-                  <label className="k-label">Seat Selection on Table {targetTable.tableNumber} (optional — empty = Full Table)</label>
+                  <label className="k-label">Seat Selection on {targetTable.tableNumber} (optional — empty = Full Table)</label>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                     {Array.from({ length: targetTable.capacity }, (_, i) => i + 1).map((ch) => {
                       const taken = occupiedTargetChairs.has(ch);

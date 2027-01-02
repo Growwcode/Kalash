@@ -129,8 +129,8 @@ export function LiveOrdersPage({
                   <tr key={o.id}>
                     <td className="k-mono"><strong>{o.orderNumber}</strong></td>
                     <td>{formatTableWithArea(o.tableNumber, o.sectionName) || o.orderType.replace(/_/g, ' ')}</td>
-                    <td>{o.items.map((i) => `${i.quantity}× ${i.nameSnapshot}`).join(', ')}</td>
-                    <td><strong>{formatMoneyMinor(o.totals.totalMinor, o.totals.currency)}</strong></td>
+                    <td>{(o.items ?? []).map((i) => `${i.quantity}× ${i.nameSnapshot}`).join(', ')}</td>
+                    <td><strong>{formatMoneyMinor(o.totals?.totalMinor ?? 0, o.totals?.currency)}</strong></td>
                     <td><StatusBadge status={o.status} /></td>
                     <td className="k-muted">{new Date(o.createdAt).toLocaleTimeString()}</td>
                     <td>
@@ -272,7 +272,7 @@ export function LiveOrdersPage({
                   .filter((t) => t.id !== transferOrder.tableId)
                   .map((t) => (
                     <option key={t.id} value={t.id}>
-                      Table {t.tableNumber} ({t.sectionName} · {t.status})
+                      {t.tableNumber} ({t.sectionName} · {t.status})
                     </option>
                   ))}
               </select>

@@ -191,7 +191,7 @@ export function TablesFloorPage({
               {areaTables.map((t) => (
                 <div key={t.id} className="k-card" style={{ padding: 15 }}>
                   <div className="k-between">
-                    <strong>Table {t.tableNumber}</strong>
+                    <strong>{t.tableNumber}</strong>
                     <StatusBadge status={t.status} />
                   </div>
                   <TableVisualGraphic table={t} />
@@ -251,7 +251,7 @@ export function TablesFloorPage({
                       disabled={t.status === 'AVAILABLE'}
                       onClick={async () => {
                         await api.post(`/api/v1/tables/${t.id}/assign`, { status: 'AVAILABLE' });
-                        pushToast(`Table ${t.tableNumber} marked Available`, 'success');
+                        pushToast(`${t.tableNumber} marked Available`, 'success');
                         await onReload();
                       }}
                     >
@@ -377,7 +377,7 @@ export function TablesFloorPage({
             setSaving(true);
             try {
               await api.post(`/api/v1/tables?branchId=${activeBranchId}`, newTable);
-              pushToast(`Table ${newTable.tableNumber} added`, 'success');
+              pushToast(`${newTable.tableNumber} added`, 'success');
               setAddTableOpen(false);
               await onReload();
             } catch (err) {
@@ -438,7 +438,7 @@ export function TablesFloorPage({
                     reservationEndTime: resForm.endTime,
                     guestCount: resForm.guestCount,
                   });
-                  pushToast(`Table ${reserveTarget.tableNumber} reserved`, 'success');
+                  pushToast(`${reserveTarget.tableNumber} reserved`, 'success');
                   setReserveTarget(null);
                   await onReload();
                 } catch (err) {
@@ -456,7 +456,7 @@ export function TablesFloorPage({
 
               {existingSlots.length > 0 && (
                 <div className="k-banner k-banner-warning" style={{ marginBottom: 12, fontSize: 12 }}>
-                  <strong>Existing Booked Slots on Table {reserveTarget.tableNumber}:</strong>
+                  <strong>Existing Booked Slots on {reserveTarget.tableNumber}:</strong>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 }}>
                     {existingSlots.map((s) => (
                       <span key={s.id}>• {s.slotLabel} — {s.customerName}</span>
