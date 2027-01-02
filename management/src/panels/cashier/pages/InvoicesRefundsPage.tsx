@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Download, Search } from 'lucide-react';
 import { EmptyState, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
-import { formatMoneyMinor } from '../../../core/permissions';
+import { formatMoneyMinor, formatTableWithArea } from '../../../core/permissions';
 import type { InvoiceDto, PaymentDto } from '../../../core/contracts';
 import type { PrintPreviewTarget } from '../PrintReceiptModal';
 
@@ -51,6 +51,7 @@ export function InvoicesRefundsPage({
         i.invoiceNumber.toLowerCase().includes(q) ||
         i.orderNumber.toLowerCase().includes(q) ||
         (i.tableNumber ?? '').toLowerCase().includes(q) ||
+        (i.sectionName ?? '').toLowerCase().includes(q) ||
         (i.customerName ?? '').toLowerCase().includes(q)
     );
   }, [tab, dueInvoices, invoices, q]);
@@ -173,7 +174,7 @@ export function InvoicesRefundsPage({
                       <tr key={i.id}>
                         <td className="k-mono"><strong>{i.invoiceNumber}</strong></td>
                         <td className="k-mono">{i.orderNumber}</td>
-                        <td>{i.tableNumber ? `Table ${i.tableNumber}` : i.customerName ?? i.orderType ?? '-'}</td>
+                        <td>{formatTableWithArea(i.tableNumber, i.sectionName) || (i.customerName ?? i.orderType ?? '-')}</td>
                         <td><strong>{formatMoneyMinor(i.totalMinor, i.currency)}</strong></td>
                         <td>{formatMoneyMinor(i.paidMinor, i.currency)}</td>
                         <td style={{ color: dueMinor > 0 ? 'var(--warning)' : 'inherit', fontWeight: dueMinor > 0 ? 700 : 400 }}>

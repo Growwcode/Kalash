@@ -5,6 +5,7 @@ import { asyncHandler } from '../common/asyncHandler.js';
 import { ApiException } from '../common/errors.js';
 import { sendOk } from '../common/response.js';
 import { applyPercent, newId, nowIso } from '../common/moneyMath.js';
+import { resolveTableSectionName } from '../common/tableDisplay.js';
 import { requireTenantPermission } from '../security/tenantGuard.js';
 import { buildOrderItemSnapshot, calculateTotals } from '../services/pricingEngine.js';
 import { nextSequence } from '../services/sequenceService.js';
@@ -533,6 +534,7 @@ async function placeCustomerOrder(body, customerId, customerName) {
             .map((n) => Math.trunc(Number(n)))
             .filter((n) => Number.isFinite(n) && n > 0))).sort((a, b) => a - b)
         : [];
+    const sectionName = await resolveTableSectionName(tenantId, table);
     const order = {
         _id: newId(),
         tenantId,
@@ -541,6 +543,7 @@ async function placeCustomerOrder(body, customerId, customerName) {
         orderType,
         tableId: table ? String(table._id) : null,
         tableNumber: table?.tableNumber ?? null,
+        sectionName,
         chairNumbers,
         customerId,
         customerName: body?.customerName || customerName || 'Guest',
@@ -751,12 +754,14 @@ async function createWaiterCall(body) {
         }
         await col(COLLECTIONS.tables).updateOne({ _id: table._id, tenantId: table.tenantId }, { $set: { status: 'BILL_REQUESTED', updatedAt: now } });
     }
+    const sectionName = await resolveTableSectionName(table.tenantId, table);
     const doc = {
         _id: newId(),
         tenantId: table.tenantId,
         branchId: table.branchId,
         tableId: String(table._id),
         tableNumber: table.tableNumber,
+        sectionName,
         chairNumbers,
         seatLabel,
         customerName: String(body?.customerName ?? 'Guest'),

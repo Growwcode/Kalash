@@ -4,6 +4,7 @@ import { asyncHandler } from '../common/asyncHandler.js';
 import { ApiException } from '../common/errors.js';
 import { sendOk } from '../common/response.js';
 import { newId, nowIso } from '../common/moneyMath.js';
+import { enrichDocsWithTableSection, resolveTableSectionName } from '../common/tableDisplay.js';
 import { ROLES, type TenantPrincipal } from '../security/permissions.js';
 import { requireAnyTenantPermission, resolveBranchId } from '../security/tenantGuard.js';
 import { buildOrderItemSnapshot, calculateTotals } from '../services/pricingEngine.js';
@@ -39,6 +40,7 @@ export async function createKotTicketsForLines(order: any, lines: any[], actor: 
       orderType: order.orderType,
       tableId: order.tableId ?? null,
       tableNumber: order.tableNumber ?? null,
+      sectionName: order.sectionName ?? null,
       customerName: order.customerName ?? null,
       station,
       ticketNumber: `KOT-${String(seq).padStart(4, '0')}`,
@@ -249,6 +251,7 @@ orderRouter.post('/orders', asyncHandler(async (req, res) => {
       }
     }
     const now = nowIso();
+    const sectionName = await resolveTableSectionName(actor.tenantId!, table);
     const order = {
       _id: newId(),
       tenantId: actor.tenantId,
@@ -257,6 +260,7 @@ orderRouter.post('/orders', asyncHandler(async (req, res) => {
       orderType,
       tableId: table ? String(table._id) : null,
       tableNumber: table?.tableNumber ?? req.body?.tableNumber ?? null,
+      sectionName,
       chairNumbers,
       customerId: req.body?.customerId ?? null,
       customerName: req.body?.customerName ?? null,
@@ -740,21 +744,12 @@ orderRouter.get(['/orders/live', '/orders/active'], asyncHandler(async (req, res
     filter.branchId = resolveBranchId(actor, branchIdParam);
   }
   const list = await col(COLLECTIONS.orders).find(filter).sort({ createdAt: -1 }).toArray();
-  sendOk(res, toDtoList(list), req);
+  const enriched = await enrichDocsWithTableSection(actor.tenantId!, list);
+  sendOk(res, toDtoList(enriched), req);
 }));
 
 async function enrichOrdersWithTableNumbers(tenantId: string, orders: any[]) {
-  const missingTableIds = Array.from(
-    new Set(orders.filter((o) => o.tableId && !o.tableNumber).map((o) => String(o.tableId)))
-  );
-  if (missingTableIds.length === 0) return orders;
-  const tables = await col(COLLECTIONS.tables)
-    .find({ tenantId, _id: { $in: missingTableIds } }, { projection: { _id: 1, tableNumber: 1 } })
-    .toArray();
-  const tableNumMap = new Map(tables.map((t) => [String(t._id), t.tableNumber]));
-  return orders.map((o) =>
-    o.tableId && !o.tableNumber ? { ...o, tableNumber: tableNumMap.get(String(o.tableId)) ?? null } : o
-  );
+  return enrichDocsWithTableSection(tenantId, orders);
 }
 
 // All orders
@@ -912,9 +907,14 @@ orderRouter.post('/orders/:orderId/transfer-table', asyncHandler(async (req, res
   if (!newTable) throw ApiException.notFound('TABLE_NOT_FOUND', 'Target table not found.');
   const oldTableId = order.tableId;
   const now = nowIso();
+  const newSectionName = await resolveTableSectionName(actor.tenantId!, newTable);
   await col(COLLECTIONS.orders).updateOne(
     { _id: order._id },
-    { $set: { tableId: String(newTable._id), tableNumber: newTable.tableNumber, updatedAt: now }, $inc: { version: 1 } }
+    { $set: { tableId: String(newTable._id), tableNumber: newTable.tableNumber, sectionName: newSectionName, updatedAt: now }, $inc: { version: 1 } }
+  );
+  await col(COLLECTIONS.kitchenTickets).updateMany(
+    { tenantId: actor.tenantId, orderId: String(order._id) },
+    { $set: { tableId: String(newTable._id), tableNumber: newTable.tableNumber, sectionName: newSectionName, updatedAt: now } }
   );
   await col(COLLECTIONS.tables).updateOne(
     { _id: newTable._id },
@@ -967,7 +967,8 @@ orderRouter.get('/waiter/calls', asyncHandler(async (req, res) => {
   const actor = await requireAnyTenantPermission(req, 'tables.read_assigned', 'orders.read_branch', 'orders.read_all');
   const branchId = resolveBranchId(actor, req.query.branchId ? String(req.query.branchId) : null);
   const list = await col(COLLECTIONS.waiterCalls).find({ tenantId: actor.tenantId, branchId }).sort({ createdAt: -1 }).toArray();
-  sendOk(res, toDtoList(list), req);
+  const enriched = await enrichDocsWithTableSection(actor.tenantId!, list);
+  sendOk(res, toDtoList(enriched), req);
 }));
 
 orderRouter.post('/waiter/calls/:callId/ack', asyncHandler(async (req, res) => {

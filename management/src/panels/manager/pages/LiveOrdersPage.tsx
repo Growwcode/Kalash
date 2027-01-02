@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { ArrowRightLeft, Eye, RefreshCw, Search, XCircle } from 'lucide-react';
 import { EmptyState, Modal, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
-import { formatMoneyMinor } from '../../../core/permissions';
+import { formatMoneyMinor, formatTableWithArea } from '../../../core/permissions';
 import type { DiningTableDto, OrderDto } from '../../../core/contracts';
 
 type OrdersTab = 'active' | 'ready' | 'bill_requested' | 'all';
@@ -50,6 +50,7 @@ export function LiveOrdersPage({
       (o) =>
         o.orderNumber.toLowerCase().includes(q) ||
         (o.tableNumber ?? '').toLowerCase().includes(q) ||
+        (o.sectionName ?? '').toLowerCase().includes(q) ||
         (o.customerName ?? '').toLowerCase().includes(q) ||
         o.orderType.toLowerCase().includes(q)
     );
@@ -127,7 +128,7 @@ export function LiveOrdersPage({
                 {filtered.map((o) => (
                   <tr key={o.id}>
                     <td className="k-mono"><strong>{o.orderNumber}</strong></td>
-                    <td>{o.tableNumber ? `Table ${o.tableNumber}` : o.orderType.replace(/_/g, ' ')}</td>
+                    <td>{formatTableWithArea(o.tableNumber, o.sectionName) || o.orderType.replace(/_/g, ' ')}</td>
                     <td>{o.items.map((i) => `${i.quantity}× ${i.nameSnapshot}`).join(', ')}</td>
                     <td><strong>{formatMoneyMinor(o.totals.totalMinor, o.totals.currency)}</strong></td>
                     <td><StatusBadge status={o.status} /></td>
@@ -216,7 +217,7 @@ export function LiveOrdersPage({
         {detailOrder && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div className="k-between">
-              <span>{detailOrder.tableNumber ? `Table ${detailOrder.tableNumber}` : detailOrder.orderType} · By {detailOrder.createdByName || '-'}</span>
+              <span>{formatTableWithArea(detailOrder.tableNumber, detailOrder.sectionName) || detailOrder.orderType} · By {detailOrder.createdByName || '-'}</span>
               <StatusBadge status={detailOrder.status} />
             </div>
             <div className="k-table-wrap">

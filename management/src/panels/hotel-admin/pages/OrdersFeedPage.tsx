@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { BellRing, Check, Eye, Receipt, Search, Trash2 } from 'lucide-react';
 import { ConfirmModal, EmptyState, Modal, PageHeader, StatusBadge } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
-import { formatMoneyMinor } from '../../../core/permissions';
+import { formatMoneyMinor, formatTableWithArea } from '../../../core/permissions';
 import type { OrderDto, WaiterCallDto } from '../../../core/contracts';
 
 export function OrdersFeedPage({
@@ -50,6 +50,7 @@ export function OrdersFeedPage({
         return (
           o.orderNumber.toLowerCase().includes(q) ||
           (o.tableNumber ?? '').toLowerCase().includes(q) ||
+          (o.sectionName ?? '').toLowerCase().includes(q) ||
           (o.customerName ?? '').toLowerCase().includes(q) ||
           (o.customerPhone ?? '').toLowerCase().includes(q)
         );
@@ -105,7 +106,7 @@ export function OrdersFeedPage({
                 }}
               >
                 <span>
-                  <strong>Table {call.tableNumber}</strong>
+                  <strong>{formatTableWithArea(call.tableNumber, call.sectionName) || `Table ${call.tableNumber}`}</strong>
                   {call.note ? ` · ${call.note}` : ''}
                 </span>
                 <button
@@ -116,7 +117,7 @@ export function OrdersFeedPage({
                     setBusyId(call.id);
                     try {
                       await api.post(`/api/v1/waiter/calls/${call.id}/ack`);
-                      pushToast(`Acknowledged Table ${call.tableNumber}`, 'success');
+                      pushToast(`Acknowledged ${formatTableWithArea(call.tableNumber, call.sectionName) || `Table ${call.tableNumber}`}`, 'success');
                       await onReload();
                     } catch (err) {
                       pushToast(err instanceof Error ? err.message : 'Unable to acknowledge call', 'error');
@@ -162,7 +163,7 @@ export function OrdersFeedPage({
               <tbody>
                 {billRequestRecords.slice(0, 15).map((req) => (
                   <tr key={req.id}>
-                    <td><strong>{req.seatLabel || `Table ${req.tableNumber}`}</strong></td>
+                    <td><strong>{req.sectionName ? `${req.sectionName} · ${req.seatLabel || formatTableWithArea(req.tableNumber)}` : (req.seatLabel || formatTableWithArea(req.tableNumber) || `Table ${req.tableNumber}`)}</strong></td>
                     <td className="k-mono">{req.orderNumber || '-'}</td>
                     <td>{req.totalMinor != null ? formatMoneyMinor(req.totalMinor) : '-'}</td>
                     <td className="k-muted">{new Date(req.createdAt).toLocaleString()}</td>
@@ -260,7 +261,7 @@ export function OrdersFeedPage({
                   <tr key={o.id}>
                     <td className="k-mono"><strong>{o.orderNumber}</strong></td>
                     <td>{o.orderType.replace(/_/g, ' ')}</td>
-                    <td>{o.tableNumber ? `Table ${o.tableNumber}` : o.customerName ?? '-'}</td>
+                    <td>{formatTableWithArea(o.tableNumber, o.sectionName) || (o.customerName ?? '-')}</td>
                     <td>{o.items.length}</td>
                     <td><strong>{formatMoneyMinor(o.totals.totalMinor, o.totals.currency)}</strong></td>
                     <td><StatusBadge status={o.status} /></td>
@@ -320,7 +321,7 @@ export function OrdersFeedPage({
             <div className="k-between" style={{ fontSize: 13 }}>
               <span>
                 <strong>{detailOrder.orderType.replace(/_/g, ' ')}</strong> ·{' '}
-                {detailOrder.tableNumber ? `Table ${detailOrder.tableNumber}` : detailOrder.customerName ?? 'Guest'}
+                {formatTableWithArea(detailOrder.tableNumber, detailOrder.sectionName) || (detailOrder.customerName ?? 'Guest')}
                 {detailOrder.customerPhone ? ` · ${detailOrder.customerPhone}` : ''}
               </span>
               <StatusBadge status={detailOrder.status} />

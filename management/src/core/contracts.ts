@@ -460,6 +460,7 @@ export interface OrderDto {
   orderType: OrderType;
   tableId?: string | null;
   tableNumber?: string | null;
+  sectionName?: string | null;
   chairNumbers?: number[];
   customerId?: string | null;
   customerName?: string | null;
@@ -507,7 +508,9 @@ export interface KitchenTicketDto {
   orderNumber: string;
   ticketNumber: string;
   revision: number;
+  tableId?: string | null;
   tableNumber?: string | null;
+  sectionName?: string | null;
   orderType: OrderType;
   station: string;
   status: KitchenTicketStatus;
@@ -526,7 +529,9 @@ export interface InvoiceDto {
   orderId: string;
   orderNumber: string;
   invoiceNumber: string;
+  tableId?: string | null;
   tableNumber?: string | null;
+  sectionName?: string | null;
   orderType?: OrderType;
   customerName?: string | null;
   paxCount?: number | null;
@@ -819,6 +824,7 @@ export interface WaiterCallDto {
   branchId: string;
   tableId: string;
   tableNumber: string;
+  sectionName?: string | null;
   seatLabel?: string;
   customerName?: string;
   reason?: 'ASSISTANCE' | 'BILL_REQUEST' | string;

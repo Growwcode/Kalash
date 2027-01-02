@@ -5,6 +5,7 @@ import { asyncHandler } from '../common/asyncHandler.js';
 import { ApiException } from '../common/errors.js';
 import { sendOk } from '../common/response.js';
 import { newId, nowIso } from '../common/moneyMath.js';
+import { enrichDocsWithTableSection, resolveTableSectionName } from '../common/tableDisplay.js';
 import { ROLES, type TenantPrincipal } from '../security/permissions.js';
 import { requireAnyTenantPermission, resolveBranchId } from '../security/tenantGuard.js';
 import { nextSequence } from '../services/sequenceService.js';
@@ -104,7 +105,9 @@ async function createInvoiceForOrder(
     orderId: String(order._id),
     orderNumber: order.orderNumber,
     invoiceNumber: invNumber,
+    tableId: order.tableId ?? null,
     tableNumber: order.tableNumber ?? null,
+    sectionName: order.sectionName ?? null,
     orderType: order.orderType,
     customerName: order.customerName ?? null,
     paxCount: order.paxCount ?? null,
@@ -290,7 +293,8 @@ billingRouter.get('/bills', asyncHandler(async (req, res) => {
     filter.branchId = resolveBranchId(actor, branchIdParam);
   }
   const list = await col(COLLECTIONS.invoices).find(filter).sort({ issuedAt: -1, createdAt: -1 }).limit(500).toArray();
-  sendOk(res, toDtoList(list), req);
+  const enriched = await enrichDocsWithTableSection(actor.tenantId!, list);
+  sendOk(res, toDtoList(enriched), req);
 }));
 
 billingRouter.post('/bills', asyncHandler(async (req, res) => {
@@ -692,6 +696,7 @@ billingRouter.post('/pos/checkout', asyncHandler(async (req, res) => {
         col(COLLECTIONS.orders).countDocuments({ tenantId: actor.tenantId, branchId })
       );
       const table = src.tableId ? await col(COLLECTIONS.tables).findOne({ _id: src.tableId, tenantId: actor.tenantId }) : null;
+      const sectionName = await resolveTableSectionName(actor.tenantId!, table);
       const now = nowIso();
       order = {
         _id: newId(),
@@ -701,6 +706,7 @@ billingRouter.post('/pos/checkout', asyncHandler(async (req, res) => {
         orderType,
         tableId: table ? String(table._id) : null,
         tableNumber: table?.tableNumber ?? null,
+        sectionName,
         chairNumbers: Array.isArray(src.chairNumbers) ? src.chairNumbers : [],
         customerName: src.customerName ?? null,
         customerPhone: src.customerPhone ?? null,

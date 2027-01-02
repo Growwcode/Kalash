@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { ArrowRightLeft, Check, CheckCircle2, Printer, Receipt, Search, Trash2 } from 'lucide-react';
 import { EmptyState, Modal, PageHeader, StatusBadge } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
-import { formatMoneyMinor } from '../../../core/permissions';
+import { formatMoneyMinor, formatTableWithArea } from '../../../core/permissions';
 import type { DiningTableDto, InvoiceDto, OrderDto, WaiterCallDto } from '../../../core/contracts';
 import type { PrintPreviewTarget } from '../PrintReceiptModal';
 
@@ -70,6 +70,7 @@ export function ActiveOrdersPage({
       (o) =>
         o.orderNumber.toLowerCase().includes(q) ||
         (o.tableNumber ?? '').toLowerCase().includes(q) ||
+        (o.sectionName ?? '').toLowerCase().includes(q) ||
         (o.customerName ?? '').toLowerCase().includes(q) ||
         o.orderType.toLowerCase().includes(q)
     );
@@ -257,7 +258,7 @@ export function ActiveOrdersPage({
                     <tr key={o.id}>
                       <td className="k-mono"><strong>{o.orderNumber}</strong></td>
                       <td>
-                        <div>{o.tableNumber ? `Table ${o.tableNumber}` : o.orderType.replace(/_/g, ' ')}</div>
+                        <div>{formatTableWithArea(o.tableNumber, o.sectionName) || o.orderType.replace(/_/g, ' ')}</div>
                         {o.customerName && <div className="k-muted">{o.customerName}</div>}
                       </td>
                       <td>{o.items.map((i) => `${i.quantity}× ${i.nameSnapshot}`).join(', ')}</td>

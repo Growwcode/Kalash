@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { EmptyState } from '../../../core/ui';
-import { formatElapsedSeconds } from '../../../core/permissions';
+import { formatElapsedSeconds, formatTableWithArea } from '../../../core/permissions';
 import type { KitchenTicketDto, OrderDto, OrderType } from '../../../core/contracts';
 
 type FocusFilter = 'ACTIVE_BOARD' | 'PENDING' | 'IN_PROGRESS' | 'READY' | 'DELAYED' | 'COMPLETED';
@@ -77,10 +77,11 @@ function formatShortTime(iso: string): string {
   return dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function channelMeta(orderType: OrderType, tableNumber?: string | null) {
+function channelMeta(orderType: OrderType, tableNumber?: string | null, sectionName?: string | null) {
   if (orderType === 'DINE_IN') {
+    const label = formatTableWithArea(tableNumber, sectionName);
     return {
-      label: tableNumber ? `Table ${tableNumber}` : 'Dine-In',
+      label: label || 'Dine-In',
       icon: UtensilsCrossed,
       iconColor: '#4b5563',
     };
@@ -120,7 +121,7 @@ function KotTicketSlip({
   const elapsed = formatElapsedSeconds(kt.createdAt, nowMs);
   const targetSec = Math.max(60, kt.targetPrepMinutes * 60);
   const overSeconds = Math.max(0, elapsed.seconds - targetSec);
-  const ch = channelMeta(kt.orderType, kt.tableNumber);
+  const ch = channelMeta(kt.orderType, kt.tableNumber, kt.sectionName);
   const ChIcon = ch.icon;
 
   const canOpenOrder = Boolean(linkedOrder && !['PAID', 'CANCELLED'].includes(linkedOrder.status));
@@ -396,6 +397,7 @@ export function KitchenKotsPage({
           kt.ticketNumber,
           kt.orderNumber,
           kt.tableNumber ?? '',
+          kt.sectionName ?? '',
           kt.station,
           linked?.customerName ?? '',
           linked?.customerPhone ?? '',

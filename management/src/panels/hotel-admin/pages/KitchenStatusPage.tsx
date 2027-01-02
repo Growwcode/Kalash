@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Flame, PauseCircle, PlayCircle } from 'lucide-react';
 import type { KalasApiClient } from '../../../core/api';
-import { formatElapsedSeconds } from '../../../core/permissions';
+import { formatElapsedSeconds, formatTableWithArea } from '../../../core/permissions';
 import { EmptyState, StatusBadge } from '../../../core/ui';
 import type { KitchenStationDto, KitchenTicketDto } from '../../../core/contracts';
 
@@ -10,8 +10,9 @@ function isTicketDelayed(kt: KitchenTicketDto, nowMs: number): boolean {
   return formatElapsedSeconds(kt.createdAt, nowMs).seconds > kt.targetPrepMinutes * 60;
 }
 
-function formatChannelLabel(orderType: string, tableNumber?: string | null): string {
-  if (tableNumber && tableNumber !== 'NA') return `Table ${tableNumber}`;
+function formatChannelLabel(orderType: string, tableNumber?: string | null, sectionName?: string | null): string {
+  const tableLabel = formatTableWithArea(tableNumber, sectionName);
+  if (tableLabel) return tableLabel;
   if (orderType === 'DINE_IN') return 'Dine-In (NA)';
   if (orderType === 'DELIVERY') return 'Delivery';
   if (orderType === 'TAKEAWAY') return 'Takeaway';
@@ -53,6 +54,7 @@ interface OrderGroup {
   orderNumber: string;
   orderType: KitchenTicketDto['orderType'];
   tableNumber?: string | null;
+  sectionName?: string | null;
   earliestCreatedAt: string;
   maxRevision: number;
   tickets: KitchenTicketDto[];
@@ -103,6 +105,7 @@ export function KitchenStatusPage({
           orderNumber: kt.orderNumber,
           orderType: kt.orderType,
           tableNumber: kt.tableNumber,
+          sectionName: kt.sectionName,
           earliestCreatedAt: kt.createdAt,
           maxRevision: kt.revision,
           tickets: [kt],
@@ -308,7 +311,7 @@ export function KitchenStatusPage({
                     <div className="kds-order-item-main">
                       <div className="kds-order-num">#{group.orderNumber}</div>
                       <div className="kds-order-sub">
-                        {formatChannelLabel(group.orderType, group.tableNumber)}
+                        {formatChannelLabel(group.orderType, group.tableNumber, group.sectionName)}
                         <span aria-hidden="true"> · </span>
                         {dishCount} {dishCount === 1 ? 'item' : 'items'}
                       </div>
@@ -352,7 +355,7 @@ export function KitchenStatusPage({
                       <div className="kds-detail-head-row">
                         <div className="kds-detail-title-group">
                           <h2 className="kds-detail-title">
-                            {formatChannelLabel(selectedGroup.orderType, selectedGroup.tableNumber)}
+                            {formatChannelLabel(selectedGroup.orderType, selectedGroup.tableNumber, selectedGroup.sectionName)}
                           </h2>
                           <div className="kds-detail-sub">
                             <span>Order #{selectedGroup.orderNumber}</span>

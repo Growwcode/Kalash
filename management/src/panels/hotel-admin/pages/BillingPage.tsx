@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Check, Eye, Printer, RefreshCw, Search, X } from 'lucide-react';
 import type { KalasApiClient } from '../../../core/api';
 import { ConfirmModal, EmptyState, Modal, PageHeader, StatCard, StatusBadge } from '../../../core/ui';
-import { formatMoneyMinor } from '../../../core/permissions';
+import { formatMoneyMinor, formatTableWithArea } from '../../../core/permissions';
 import type { ApprovalRequestDto, InvoiceDto, OrderDto, PaymentDto } from '../../../core/contracts';
 
 type BillingTab = 'invoices' | 'payments' | 'orders' | 'approvals';
@@ -70,6 +70,7 @@ export function BillingPage({
       return (
         o.orderNumber.toLowerCase().includes(q) ||
         (o.tableNumber ?? '').toLowerCase().includes(q) ||
+        (o.sectionName ?? '').toLowerCase().includes(q) ||
         (o.customerName ?? '').toLowerCase().includes(q) ||
         o.orderType.toLowerCase().includes(q)
       );
@@ -84,6 +85,7 @@ export function BillingPage({
         i.invoiceNumber.toLowerCase().includes(q) ||
         i.orderNumber.toLowerCase().includes(q) ||
         (i.tableNumber ?? '').toLowerCase().includes(q) ||
+        (i.sectionName ?? '').toLowerCase().includes(q) ||
         (i.customerName ?? '').toLowerCase().includes(q)
       );
     });
@@ -321,7 +323,7 @@ export function BillingPage({
                       <tr key={inv.id}>
                         <td className="k-mono"><strong>{inv.invoiceNumber}</strong></td>
                         <td className="k-mono">{inv.orderNumber}</td>
-                        <td>{inv.tableNumber ? `Table ${inv.tableNumber}` : inv.customerName ?? inv.orderType ?? '-'}</td>
+                        <td>{formatTableWithArea(inv.tableNumber, inv.sectionName) || (inv.customerName ?? inv.orderType ?? '-')}</td>
                         <td>{formatMoneyMinor(inv.subtotalMinor, inv.currency)}</td>
                         <td>{formatMoneyMinor(inv.taxMinor, inv.currency)}</td>
                         <td><strong>{formatMoneyMinor(inv.totalMinor, inv.currency)}</strong></td>
@@ -447,7 +449,7 @@ export function BillingPage({
                       <tr key={o.id}>
                         <td className="k-mono"><strong>{o.orderNumber}</strong></td>
                         <td>{o.orderType.replace(/_/g, ' ')}</td>
-                        <td>{o.tableNumber ? `Table ${o.tableNumber}` : o.customerName ?? '-'}</td>
+                        <td>{formatTableWithArea(o.tableNumber, o.sectionName) || (o.customerName ?? '-')}</td>
                         <td>{o.items.length}</td>
                         <td><strong>{formatMoneyMinor(o.totals.totalMinor, o.totals.currency)}</strong></td>
                         <td><StatusBadge status={o.status} /></td>
@@ -532,7 +534,7 @@ export function BillingPage({
             <div className="k-between" style={{ fontSize: 13 }}>
               <span>
                 <strong>Channel:</strong> {selectedOrder.orderType.replace(/_/g, ' ')} ·{' '}
-                {selectedOrder.tableNumber ? `Table ${selectedOrder.tableNumber}` : selectedOrder.customerName ?? 'Walk-in'}
+                {formatTableWithArea(selectedOrder.tableNumber, selectedOrder.sectionName) || (selectedOrder.customerName ?? 'Walk-in')}
               </span>
               <StatusBadge status={selectedOrder.status} />
             </div>
@@ -573,7 +575,7 @@ export function BillingPage({
             <div className="k-between" style={{ fontSize: 13 }}>
               <span>
                 <strong>Order:</strong> <span className="k-mono">{selectedInvoice.orderNumber}</span> ·{' '}
-                {selectedInvoice.tableNumber ? `Table ${selectedInvoice.tableNumber}` : selectedInvoice.customerName ?? '-'}
+                {formatTableWithArea(selectedInvoice.tableNumber, selectedInvoice.sectionName) || (selectedInvoice.customerName ?? '-')}
               </span>
               <StatusBadge status={selectedInvoice.status} />
             </div>

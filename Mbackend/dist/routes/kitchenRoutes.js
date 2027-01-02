@@ -4,6 +4,7 @@ import { asyncHandler } from '../common/asyncHandler.js';
 import { ApiException } from '../common/errors.js';
 import { sendOk } from '../common/response.js';
 import { nowIso } from '../common/moneyMath.js';
+import { enrichDocsWithTableSection } from '../common/tableDisplay.js';
 import { ROLES } from '../security/permissions.js';
 import { requireAnyTenantPermission, resolveBranchId } from '../security/tenantGuard.js';
 import { recordAndBroadcast } from '../services/outboxService.js';
@@ -25,7 +26,8 @@ kitchenRouter.get('/tickets', asyncHandler(async (req, res) => {
         .sort({ createdAt: 1 })
         .limit(500)
         .toArray();
-    sendOk(res, toDtoList(list), req);
+    const enriched = await enrichDocsWithTableSection(actor.tenantId, list);
+    sendOk(res, toDtoList(enriched), req);
 }));
 kitchenRouter.get('/stations', asyncHandler(async (req, res) => {
     const actor = await requireAnyTenantPermission(req, 'kitchen.tickets.read_station', 'kitchen.read', 'orders.read_kitchen_status');
