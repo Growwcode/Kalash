@@ -1,5 +1,3 @@
-import 'package:flutter/foundation.dart';
-
 class AppConfig {
   static const String panelId = 'waiter';
   static const String panelName = 'Kalas Waiter Service';
@@ -16,23 +14,23 @@ class AppConfig {
   static const Duration apiTimeout = Duration(seconds: 20);
   static const Duration pollInterval = Duration(seconds: 8);
 
+  static const String localUsbApiBaseUrl = 'http://127.0.0.1:8080';
+  static const String cloudApiBaseUrl = 'https://api.growwcode.com';
+
   /// Override at build/run time with:
-  /// flutter run --dart-define=API_BASE_URL=http://192.168.1.50:8080
+  /// flutter run --dart-define=API_BASE_URL=http://127.0.0.1:8080
   static const String _envApiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
     defaultValue: '',
   );
 
+  static bool get hasEnvOverride => _envApiBaseUrl.trim().isNotEmpty;
+
   static String get defaultApiBaseUrl {
-    if (_envApiBaseUrl.trim().isNotEmpty) {
+    if (hasEnvOverride) {
       return _envApiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     }
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      // 10.0.2.2 maps to host localhost on Android Emulator.
-      // Physical devices can update the Server URL directly in-app on Login/Profile.
-      return 'http://10.0.2.2:8080';
-    }
-    return 'http://localhost:8080';
+    return cloudApiBaseUrl;
   }
 
   static String deriveWsUrl(String apiBaseUrl) {

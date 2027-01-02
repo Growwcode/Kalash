@@ -22,8 +22,8 @@ export function LoginView({
   const showDemos = (import.meta.env.VITE_ENABLE_DEMO_LOGIN as string | undefined) !== 'false';
   const visibleDemos = showDemos ? demoAccounts : [];
 
-  const [email, setEmail] = useState(visibleDemos[0]?.email ?? '');
-  const [password, setPassword] = useState(visibleDemos[0]?.password ?? '');
+  const [email, setEmail] = useState(visibleDemos[0]?.email ?? 'waiter@saffron.local');
+  const [password, setPassword] = useState(visibleDemos[0]?.password ?? 'Pass@1234');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

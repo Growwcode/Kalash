@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/config/app_config.dart';
@@ -73,13 +74,44 @@ class AuthNotifier extends Notifier<AuthState> {
   KalasApiClient get _api => ref.read(apiClientProvider);
   SecureTokenStorage get _storage => ref.read(tokenStorageProvider);
 
+  Future<bool> _isLocalUsbBackendReachable() async {
+    try {
+      final probe = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(milliseconds: 1200),
+          receiveTimeout: const Duration(milliseconds: 1200),
+        ),
+      );
+      final res = await probe.get<dynamic>(
+        '${AppConfig.localUsbApiBaseUrl}/api/v1/health',
+      );
+      return (res.statusCode ?? 0) >= 200 && (res.statusCode ?? 0) < 500;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String> _resolveAutoBackendUrl(SharedPreferences prefs) async {
+    if (AppConfig.hasEnvOverride) {
+      return AppConfig.defaultApiBaseUrl;
+    }
+    final localReachable = await _isLocalUsbBackendReachable();
+    if (localReachable) {
+      return AppConfig.localUsbApiBaseUrl;
+    }
+    final savedUrl = prefs.getString(_serverUrlKey)?.trim();
+    if (savedUrl != null &&
+        savedUrl.isNotEmpty &&
+        savedUrl != 'http://10.0.2.2:8080' &&
+        savedUrl != AppConfig.localUsbApiBaseUrl) {
+      return savedUrl;
+    }
+    return AppConfig.cloudApiBaseUrl;
+  }
+
   Future<void> _init() async {
     final prefs = await SharedPreferences.getInstance();
-    final savedUrl = prefs.getString(_serverUrlKey);
-    final effectiveUrl =
-        (savedUrl != null && savedUrl.trim().isNotEmpty)
-            ? savedUrl.trim()
-            : AppConfig.defaultApiBaseUrl;
+    final effectiveUrl = await _resolveAutoBackendUrl(prefs);
 
     _api.setBaseUrl(effectiveUrl);
     state = state.copyWith(serverUrl: effectiveUrl);
@@ -180,6 +212,14 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 
   Future<UserProfileDto> login(String email, String password) async {
+    if (!AppConfig.hasEnvOverride) {
+      final prefs = await SharedPreferences.getInstance();
+      final resolved = await _resolveAutoBackendUrl(prefs);
+      if (resolved != state.serverUrl) {
+        _api.setBaseUrl(resolved);
+        state = state.copyWith(serverUrl: resolved);
+      }
+    }
     final raw = await _api.post<Map<String, dynamic>>(
       '/api/v1/auth/login',
       {

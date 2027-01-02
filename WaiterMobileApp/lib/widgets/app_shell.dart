@@ -193,7 +193,6 @@ class _AppShellState extends ConsumerState<AppShell> {
         child: Column(
           children: [
             Container(
-              color: AppColors.surface,
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
               decoration: const BoxDecoration(
                 color: AppColors.surface,

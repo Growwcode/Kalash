@@ -153,7 +153,7 @@ export default function App() {
         panelTitle="Kalas Waiter Service"
         panelDescription="Table Management, Mobile Ordering & Kitchen Tracking"
         demoAccounts={[
-          { label: 'Waiter (Arjun Verma)', email: 'waiter@saffron.io', password: 'Password123!' },
+          { label: 'Waiter (Rohan Das)', email: 'waiter@saffron.local', password: 'Pass@1234' },
         ]}
       />
     );
