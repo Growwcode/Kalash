@@ -1,42 +1,31 @@
 import { useEffect, useMemo, useState } from 'react';
-import {
-  ArrowUpRight,
-  BellRing,
-  Check,
-  CheckCircle2,
-  ChefHat,
-  Clock,
-  Columns3,
-  History,
-  LayoutGrid,
-  Printer,
-  RefreshCw,
-  RotateCcw,
-  Search,
-  ShoppingBag,
-  Truck,
-  User,
-  UtensilsCrossed,
-  X,
-} from 'lucide-react';
-import { EmptyState } from '../../../core/ui';
-import { formatElapsedSeconds, formatTableWithArea } from '../../../core/permissions';
+import { ArrowLeft, ArrowUpRight, Printer, RefreshCw, RotateCcw, Search, X } from 'lucide-react';
+import { formatElapsedSeconds } from '../../../core/permissions';
 import type { KitchenTicketDto, OrderDto, OrderType } from '../../../core/contracts';
 
-type FocusFilter = 'ACTIVE_BOARD' | 'PENDING' | 'IN_PROGRESS' | 'READY' | 'DELAYED' | 'COMPLETED';
-type LayoutMode = 'BOARD' | 'GRID';
-
 function isTicketDelayed(kt: KitchenTicketDto, nowMs: number): boolean {
-  if (kt.status === 'READY' || kt.status === 'COMPLETED' || kt.status === 'CANCELLED') return false;
-  const elapsedSec = formatElapsedSeconds(kt.createdAt, nowMs).seconds;
-  return elapsedSec > Math.max(1, kt.targetPrepMinutes) * 60;
+  if (kt.status === 'COMPLETED' || kt.status === 'READY' || kt.status === 'CANCELLED') return false;
+  return formatElapsedSeconds(kt.createdAt, nowMs).seconds > Math.max(1, kt.targetPrepMinutes) * 60;
 }
 
-function formatStationName(code: string): string {
-  return code
-    .replace(/_/g, ' ')
-    .toLowerCase()
-    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+function formatTableOnly(orderType: string, tableNumber?: string | null): string {
+  const raw = String(tableNumber ?? '').trim();
+  if (raw && raw !== 'NA') return raw;
+  if (orderType === 'DINE_IN') return 'Dine-In (NA)';
+  if (orderType === 'DELIVERY') return 'Delivery';
+  if (orderType === 'TAKEAWAY') return 'Takeaway';
+  if (orderType === 'ONLINE_PICKUP') return 'Pickup';
+  return orderType.replace(/_/g, ' ');
+}
+
+function areaBadgeLabel(orderType: string, sectionName?: string | null): string {
+  const clean = String(sectionName ?? '').trim();
+  if (clean) return clean;
+  if (orderType === 'DINE_IN') return 'Dine-In';
+  if (orderType === 'DELIVERY') return 'Delivery';
+  if (orderType === 'TAKEAWAY') return 'Takeaway';
+  if (orderType === 'ONLINE_PICKUP') return 'Pickup';
+  return orderType.replace(/_/g, ' ');
 }
 
 function formatDurationCompact(seconds: number): string {
@@ -48,301 +37,39 @@ function formatDurationCompact(seconds: number): string {
   }
   const hours = Math.floor(safe / 3600);
   const mins = Math.floor((safe % 3600) / 60);
-  if (hours < 24) {
-    return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
-  }
+  if (hours < 24) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
   const days = Math.floor(hours / 24);
   const remHours = hours % 24;
   return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
 }
 
-function formatOverSla(overSeconds: number): string {
-  const safe = Math.max(0, Math.floor(overSeconds));
-  if (safe < 3600) {
-    return `+${Math.max(1, Math.ceil(safe / 60))}m`;
-  }
-  const hours = Math.floor(safe / 3600);
-  const mins = Math.floor((safe % 3600) / 60);
-  if (hours < 24) {
-    return mins > 0 ? `+${hours}h ${mins}m` : `+${hours}h`;
-  }
-  const days = Math.floor(hours / 24);
-  const remHours = hours % 24;
-  return remHours > 0 ? `+${days}d ${remHours}h` : `+${days}d`;
+type GroupStatus = 'PENDING' | 'IN_PROGRESS' | 'READY' | 'COMPLETED';
+type FocusFilter = 'ACTIVE' | 'COMPLETED';
+
+function deriveGroupStatus(tickets: KitchenTicketDto[]): GroupStatus {
+  if (tickets.every((t) => t.status === 'COMPLETED')) return 'COMPLETED';
+  if (tickets.some((t) => t.status === 'IN_PROGRESS')) return 'IN_PROGRESS';
+  if (tickets.every((t) => t.status === 'READY' || t.status === 'COMPLETED')) return 'READY';
+  return 'PENDING';
 }
 
-function formatShortTime(iso: string): string {
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return '';
-  return dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function statusMeta(status: GroupStatus): { label: string; tone: string } {
+  if (status === 'COMPLETED') return { label: 'Completed', tone: 'done' };
+  if (status === 'READY') return { label: 'Ready', tone: 'ready' };
+  if (status === 'IN_PROGRESS') return { label: 'Cooking', tone: 'cooking' };
+  return { label: 'Pending', tone: 'pending' };
 }
 
-function channelMeta(orderType: OrderType, tableNumber?: string | null, sectionName?: string | null) {
-  if (orderType === 'DINE_IN') {
-    const label = formatTableWithArea(tableNumber, sectionName);
-    return {
-      label: label || 'Dine-In',
-      icon: UtensilsCrossed,
-      iconColor: '#4b5563',
-    };
-  }
-  if (orderType === 'DELIVERY') {
-    return { label: 'Delivery', icon: Truck, iconColor: '#2563eb' };
-  }
-  if (orderType === 'TAKEAWAY') {
-    return { label: 'Takeaway', icon: ShoppingBag, iconColor: '#d97706' };
-  }
-  return { label: 'Pickup', icon: BellRing, iconColor: '#7c3aed' };
-}
-
-function slipStateClass(status: KitchenTicketDto['status']): string {
-  if (status === 'READY') return 'ready';
-  if (status === 'IN_PROGRESS') return 'cooking';
-  if (status === 'PENDING') return 'pending';
-  return '';
-}
-
-function KotTicketSlip({
-  kt,
-  linkedOrder,
-  nowMs,
-  showLaneStatusBadge,
-  onOpenOrder,
-  onPrintKot,
-}: {
-  kt: KitchenTicketDto;
-  linkedOrder?: OrderDto;
-  nowMs: number;
-  showLaneStatusBadge: boolean;
-  onOpenOrder: (order: OrderDto) => void;
-  onPrintKot?: (order: OrderDto) => void;
-}) {
-  const delayed = isTicketDelayed(kt, nowMs);
-  const elapsed = formatElapsedSeconds(kt.createdAt, nowMs);
-  const targetSec = Math.max(60, kt.targetPrepMinutes * 60);
-  const overSeconds = Math.max(0, elapsed.seconds - targetSec);
-  const ch = channelMeta(kt.orderType, kt.tableNumber, kt.sectionName);
-  const ChIcon = ch.icon;
-
-  const canOpenOrder = Boolean(linkedOrder && !['PAID', 'CANCELLED'].includes(linkedOrder.status));
-  const createdTime = formatShortTime(kt.createdAt);
-
-  const timerPillLabel =
-    kt.status === 'READY'
-      ? 'Ready'
-      : kt.status === 'COMPLETED'
-        ? 'Completed'
-        : delayed
-          ? `${formatDurationCompact(elapsed.seconds)} (${formatOverSla(overSeconds)})`
-          : formatDurationCompact(elapsed.seconds);
-
-  const timerPillClass =
-    kt.status === 'READY'
-      ? 'pp-kds-timer-pill ready'
-      : delayed
-        ? 'pp-kds-timer-pill delayed'
-        : 'pp-kds-timer-pill';
-
-  const exactTimerTitle = `Opened ${createdTime || kt.createdAt} · Elapsed ${elapsed.label} · Target SLA ${kt.targetPrepMinutes}m`;
-
-  return (
-    <article className={`pp-kds-slip ${slipStateClass(kt.status)}`}>
-      <div className="pp-kds-slip-head">
-        <div className="k-between" style={{ gap: 8 }}>
-          <div className="k-row" style={{ gap: 6 }}>
-            <strong className="k-mono" style={{ fontSize: 13.5, color: '#111827' }}>
-              {kt.ticketNumber}
-            </strong>
-            <span className="k-mono" style={{ fontSize: 11.5, color: '#6b7280' }}>
-              #{kt.orderNumber}
-            </span>
-            {kt.revision > 1 && (
-              <span
-                className="k-badge"
-                style={{
-                  background: '#f3f4f6',
-                  color: '#4b5563',
-                  border: '1px solid #d1d5db',
-                  borderRadius: 0,
-                  fontSize: 10,
-                  padding: '1px 6px',
-                }}
-              >
-                Rev {kt.revision}
-              </span>
-            )}
-            {kt.priority && kt.priority !== 'NORMAL' && (
-              <span
-                className="k-badge"
-                style={{
-                  background: kt.priority === 'RUSH' ? '#b91c1c' : '#d97706',
-                  color: '#ffffff',
-                  borderRadius: 0,
-                  fontSize: 10,
-                  padding: '1px 6px',
-                }}
-              >
-                {kt.priority}
-              </span>
-            )}
-          </div>
-
-          <span className={`${timerPillClass} k-mono`} title={exactTimerTitle}>
-            {kt.status === 'READY' ? <CheckCircle2 size={11} /> : <Clock size={11} />}
-            {timerPillLabel}
-          </span>
-        </div>
-
-        <div className="k-between" style={{ marginTop: 7, gap: 8 }}>
-          <div className="k-row" style={{ gap: 8 }}>
-            <span className="pp-kds-channel-chip">
-              <ChIcon size={11} color={ch.iconColor} /> {ch.label}
-            </span>
-            <span className="pp-kds-station-text">
-              <ChefHat size={12} color="#9ca3af" /> {formatStationName(kt.station)}
-            </span>
-          </div>
-        </div>
-
-        {linkedOrder?.customerName && (
-          <div className="pp-kds-guest-row">
-            <span className="k-row" style={{ gap: 4, minWidth: 0 }}>
-              <User size={11} color="#9ca3af" />
-              <span style={{ color: '#374151', fontWeight: 600 }}>{linkedOrder.customerName}</span>
-            </span>
-            {linkedOrder.customerPhone && (
-              <span className="k-mono" style={{ fontSize: 11, color: '#9ca3af' }}>
-                {linkedOrder.customerPhone}
-              </span>
-            )}
-          </div>
-        )}
-      </div>
-
-      <div className="pp-kds-items">
-        {kt.items.map((it) => {
-          const itemReady = it.status === 'READY';
-          const itemCooking = it.status === 'IN_PROGRESS';
-          const showMixedItemPill =
-            (kt.status === 'IN_PROGRESS' && itemReady) ||
-            (showLaneStatusBadge && it.status !== kt.status);
-
-          return (
-            <div key={it.lineId} className="pp-kds-item-row">
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0, flex: 1 }}>
-                <span className={`pp-kds-qty${it.quantity > 1 ? ' multi' : ''}`}>{it.quantity}×</span>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontSize: 13.5, fontWeight: 600, color: '#111827', lineHeight: 1.3 }}>
-                    {it.name}
-                    {it.variantName && (
-                      <span style={{ fontWeight: 400, color: '#6b7280', fontSize: 12 }}> · {it.variantName}</span>
-                    )}
-                  </div>
-                  {it.modifiers && it.modifiers.length > 0 && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 3 }}>
-                      {it.modifiers.map((mod) => (
-                        <span
-                          key={mod}
-                          style={{
-                            fontSize: 11,
-                            color: '#4b5563',
-                            background: '#f3f4f6',
-                            border: '1px solid #d1d5db',
-                            padding: '1px 6px',
-                            borderRadius: 0,
-                          }}
-                        >
-                          + {mod}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {it.notes && <div className="pp-kds-note">Note: {it.notes}</div>}
-                </div>
-              </div>
-
-              {showMixedItemPill ? (
-                <span
-                  className="k-badge"
-                  style={{
-                    fontSize: 10,
-                    padding: '2px 7px',
-                    borderRadius: 0,
-                    border: `1px solid ${itemReady ? '#d1d5db' : itemCooking ? '#93c5fd' : '#fcd34d'}`,
-                    background: itemReady ? '#f3f4f6' : itemCooking ? '#eff6ff' : '#fef3c7',
-                    color: itemReady ? '#18181b' : itemCooking ? '#1d4ed8' : '#92400e',
-                    flexShrink: 0,
-                  }}
-                >
-                  {itemReady ? 'Ready' : itemCooking ? 'Cooking' : 'Queued'}
-                </span>
-              ) : (
-                kt.status === 'READY' && (
-                  <span
-                    title="Item ready at pass"
-                    style={{
-                      width: 18,
-                      height: 18,
-                      borderRadius: 0,
-                      background: '#f3f4f6',
-                      border: '1px solid #d1d5db',
-                      color: '#18181b',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Check size={11} strokeWidth={2.75} />
-                  </span>
-                )
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="pp-kds-slip-foot">
-        <div className="k-row" style={{ gap: 6, fontSize: 11.5, color: '#6b7280' }}>
-          <span>SLA {kt.targetPrepMinutes}m</span>
-          {createdTime && (
-            <>
-              <span>·</span>
-              <span>{createdTime}</span>
-            </>
-          )}
-          {showLaneStatusBadge && delayed && (
-            <>
-              <span>·</span>
-              <span style={{ color: '#dc2626', fontWeight: 600 }}>Overdue</span>
-            </>
-          )}
-        </div>
-
-        <div className="k-row" style={{ gap: 5 }}>
-          {onPrintKot && linkedOrder && (
-            <button
-              type="button"
-              className="pp-kds-action-btn pp-kds-icon-action"
-              title="Preview & Print KOT"
-              onClick={() => onPrintKot(linkedOrder)}
-            >
-              <Printer size={13} />
-            </button>
-          )}
-          {canOpenOrder && linkedOrder && (
-            <button
-              type="button"
-              className="pp-kds-action-btn"
-              onClick={() => onOpenOrder(linkedOrder)}
-            >
-              Open Order <ArrowUpRight size={12} />
-            </button>
-          )}
-        </div>
-      </div>
-    </article>
-  );
+interface OrderGroup {
+  orderKey: string;
+  orderId: string;
+  orderNumber: string;
+  orderType: OrderType;
+  tableNumber?: string | null;
+  sectionName?: string | null;
+  earliestCreatedAt: string;
+  maxRevision: number;
+  tickets: KitchenTicketDto[];
 }
 
 export function KitchenKotsPage({
@@ -360,15 +87,16 @@ export function KitchenKotsPage({
   onPrintKot?: (order: OrderDto) => void;
   onRefresh: () => Promise<void>;
 }) {
+  const [focus, setFocus] = useState<FocusFilter>('ACTIVE');
   const [channelFilter, setChannelFilter] = useState<'ALL' | OrderType>('ALL');
-  const [focus, setFocus] = useState<FocusFilter>('ACTIVE_BOARD');
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>('BOARD');
   const [query, setQuery] = useState('');
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [selectedOrderKey, setSelectedOrderKey] = useState<string | null>(null);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 10_000);
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -378,157 +106,152 @@ export function KitchenKotsPage({
     return map;
   }, [orders]);
 
-  const counts = useMemo(() => {
-    let pending = 0;
-    let cooking = 0;
-    let ready = 0;
-    let delayed = 0;
-    let completed = 0;
-    for (const kt of tickets) {
-      if (kt.status === 'PENDING') pending++;
-      else if (kt.status === 'IN_PROGRESS') cooking++;
-      else if (kt.status === 'READY') ready++;
-      else if (kt.status === 'COMPLETED') completed++;
-      if (isTicketDelayed(kt, nowMs)) delayed++;
-    }
-    return { pending, cooking, ready, delayed, completed };
-  }, [tickets, nowMs]);
+  const nonCancelledTickets = useMemo(
+    () => tickets.filter((kt) => kt.status !== 'CANCELLED'),
+    [tickets]
+  );
 
-  const matchingCommon = useMemo(() => {
+  // Base groups filtered by channel + search query (used for accurate status counts)
+  const baseGroups = useMemo<OrderGroup[]>(() => {
     const q = query.trim().toLowerCase();
-    return tickets.filter((kt) => {
-      if (channelFilter !== 'ALL' && kt.orderType !== channelFilter) return false;
+    const map = new Map<string, OrderGroup>();
+    const sorted = [...nonCancelledTickets].sort(
+      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    );
+    for (const kt of sorted) {
+      if (channelFilter !== 'ALL' && kt.orderType !== channelFilter) continue;
       if (q) {
         const linked = orderMap.get(kt.orderId);
+        const itemText = kt.items.map((i) => i.name).join(' ');
         const haystack = [
           kt.ticketNumber,
           kt.orderNumber,
           kt.tableNumber ?? '',
           kt.sectionName ?? '',
-          kt.station,
           linked?.customerName ?? '',
           linked?.customerPhone ?? '',
-          ...kt.items.flatMap((i) => [i.name, i.notes ?? '']),
+          itemText,
         ]
           .join(' ')
           .toLowerCase();
-        if (!haystack.includes(q)) return false;
+        if (!haystack.includes(q)) continue;
       }
-      return true;
-    });
-  }, [tickets, channelFilter, query, orderMap]);
 
-  const filteredList = useMemo(() => {
-    return matchingCommon.filter((kt) => {
-      if (focus === 'COMPLETED') return kt.status === 'COMPLETED';
-      if (focus === 'PENDING') return kt.status === 'PENDING';
-      if (focus === 'IN_PROGRESS') return kt.status === 'IN_PROGRESS';
-      if (focus === 'READY') return kt.status === 'READY';
-      if (focus === 'DELAYED') return isTicketDelayed(kt, nowMs);
-      return kt.status !== 'COMPLETED' && kt.status !== 'CANCELLED';
-    });
-  }, [matchingCommon, focus, nowMs]);
-
-  const lanes = useMemo(() => {
-    const pending: KitchenTicketDto[] = [];
-    const cooking: KitchenTicketDto[] = [];
-    const ready: KitchenTicketDto[] = [];
-    for (const kt of matchingCommon) {
-      if (kt.status === 'PENDING') pending.push(kt);
-      else if (kt.status === 'IN_PROGRESS') cooking.push(kt);
-      else if (kt.status === 'READY') ready.push(kt);
+      const key = kt.orderId || kt.orderNumber || kt.id;
+      const existing = map.get(key);
+      if (existing) {
+        existing.tickets.push(kt);
+        if (!existing.sectionName && kt.sectionName) existing.sectionName = kt.sectionName;
+        if (!existing.tableNumber && kt.tableNumber) existing.tableNumber = kt.tableNumber;
+        if (new Date(kt.createdAt).getTime() < new Date(existing.earliestCreatedAt).getTime()) {
+          existing.earliestCreatedAt = kt.createdAt;
+        }
+        if (kt.revision > existing.maxRevision) existing.maxRevision = kt.revision;
+      } else {
+        map.set(key, {
+          orderKey: key,
+          orderId: kt.orderId,
+          orderNumber: kt.orderNumber,
+          orderType: kt.orderType,
+          tableNumber: kt.tableNumber,
+          sectionName: kt.sectionName,
+          earliestCreatedAt: kt.createdAt,
+          maxRevision: kt.revision,
+          tickets: [kt],
+        });
+      }
     }
-    return { pending, cooking, ready };
-  }, [matchingCommon]);
+    return Array.from(map.values());
+  }, [nonCancelledTickets, channelFilter, query, orderMap]);
 
-  const toggleFocus = (target: FocusFilter) => {
-    setFocus((prev) => (prev === target ? 'ACTIVE_BOARD' : target));
-  };
+  const counts = useMemo(() => {
+    let active = 0;
+    let completed = 0;
+    for (const g of baseGroups) {
+      if (deriveGroupStatus(g.tickets) === 'COMPLETED') completed += 1;
+      else active += 1;
+    }
+    return { active, completed };
+  }, [baseGroups]);
+
+  const orderGroups = useMemo(() => {
+    return baseGroups.filter((g) => {
+      const isDone = deriveGroupStatus(g.tickets) === 'COMPLETED';
+      return focus === 'COMPLETED' ? isDone : !isDone;
+    });
+  }, [baseGroups, focus]);
+
+  useEffect(() => {
+    if (orderGroups.length === 0) {
+      setSelectedOrderKey(null);
+      setMobileDetailOpen(false);
+      return;
+    }
+    if (!selectedOrderKey || !orderGroups.some((g) => g.orderKey === selectedOrderKey)) {
+      setSelectedOrderKey(orderGroups[0].orderKey);
+      setMobileDetailOpen(false);
+    }
+  }, [orderGroups, selectedOrderKey]);
+
+  const selectedGroup = useMemo(
+    () => orderGroups.find((g) => g.orderKey === selectedOrderKey) ?? orderGroups[0] ?? null,
+    [orderGroups, selectedOrderKey]
+  );
+
+  const hasActiveFilters = channelFilter !== 'ALL' || Boolean(query.trim());
 
   const resetAllFilters = () => {
-    setFocus('ACTIVE_BOARD');
     setChannelFilter('ALL');
     setQuery('');
   };
 
   const handleRefresh = async () => {
+    if (refreshing) return;
     setRefreshing(true);
     try {
       await onRefresh();
-      setNowMs(Date.now());
     } finally {
       setRefreshing(false);
     }
   };
 
-  const hasActiveFilters =
-    focus !== 'ACTIVE_BOARD' || channelFilter !== 'ALL' || query.trim() !== '';
-  const showBoard = focus === 'ACTIVE_BOARD' && layoutMode === 'BOARD';
-  const openCount = counts.pending + counts.cooking + counts.ready;
-
-  const laneDefs = [
-    {
-      key: 'pending',
-      title: 'Pending Queue',
-      dot: '#f59e0b',
-      items: lanes.pending,
-      emptyText: 'No tickets waiting in queue',
-    },
-    {
-      key: 'cooking',
-      title: 'Cooking Now',
-      dot: '#3b82f6',
-      items: lanes.cooking,
-      emptyText: 'Nothing currently cooking',
-    },
-    {
-      key: 'ready',
-      title: 'Ready at Pass',
-      dot: '#18181b',
-      items: lanes.ready,
-      emptyText: 'No dishes waiting at pass',
-    },
-  ];
+  const pageHeading = focus === 'COMPLETED' ? 'Completed Orders' : 'Kitchen Queue';
 
   return (
-    <div className="pp-kds-page">
-      <div className="pp-kds-header">
-        <div>
-          <div className="pp-kds-title-row">
-            <h1 className="pp-kds-title">Live Kitchen KOTs</h1>
-            <span className="pp-kds-live-pill">
-              <span className="pp-kds-live-dot" />
-              Live · {openCount} Open
-            </span>
-          </div>
-          <p className="pp-kds-subtitle">
-            Monitor station progress, spot SLA delays, and jump directly to active orders.
-          </p>
+    <div style={{ padding: '16px 22px 24px', width: '100%' }}>
+      <div className="kds-header-bar">
+        <div className="kds-header-title-row">
+          <h1 className="kds-page-title">{pageHeading}</h1>
+          <span className="kds-order-count">
+            {orderGroups.length} {orderGroups.length === 1 ? 'order' : 'orders'}
+          </span>
         </div>
 
-        <div className="k-row" style={{ gap: 8 }}>
-          {focus === 'ACTIVE_BOARD' && (
-            <div className="pp-kds-seg" role="group" aria-label="Layout mode">
-              <button
-                type="button"
-                className={`pp-kds-seg-btn${layoutMode === 'BOARD' ? ' active' : ''}`}
-                onClick={() => setLayoutMode('BOARD')}
-              >
-                <Columns3 size={13} /> Board
-              </button>
-              <button
-                type="button"
-                className={`pp-kds-seg-btn${layoutMode === 'GRID' ? ' active' : ''}`}
-                onClick={() => setLayoutMode('GRID')}
-              >
-                <LayoutGrid size={13} /> Cards
-              </button>
-            </div>
-          )}
+        <div className="k-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <div className="kds-mode-tabs" role="tablist" aria-label="Kitchen order state">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={focus === 'ACTIVE'}
+              className={`kds-mode-tab${focus === 'ACTIVE' ? ' active' : ''}`}
+              onClick={() => setFocus('ACTIVE')}
+            >
+              Active ({counts.active})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={focus === 'COMPLETED'}
+              className={`kds-mode-tab${focus === 'COMPLETED' ? ' active' : ''}`}
+              onClick={() => setFocus('COMPLETED')}
+            >
+              Completed ({counts.completed})
+            </button>
+          </div>
           <button
             type="button"
             className="pp-btn-outline"
-            style={{ padding: '6px 12px', fontSize: 12.5, borderRadius: 0 }}
+            style={{ padding: '5px 11px', fontSize: 12, borderRadius: 0 }}
             disabled={refreshing}
             onClick={() => void handleRefresh()}
           >
@@ -538,20 +261,10 @@ export function KitchenKotsPage({
         </div>
       </div>
 
-      {kotError && (
-        <div className="k-banner k-banner-warning" style={{ marginBottom: 12 }}>
-          <span>
-            <strong>Kitchen feed unavailable:</strong> {kotError}. Make sure the backend service is running and restarted with updated cashier permissions.
-          </span>
-          <button type="button" className="pp-btn-outline" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => void handleRefresh()}>
-            Retry
-          </button>
-        </div>
-      )}
-
-      <div className="pp-kds-toolbar">
+      {/* Single clean toolbar: Search + Order Type filters */}
+      <div className="pp-kds-toolbar" style={{ marginBottom: 12 }}>
         <div className="pp-kds-search">
-          <Search size={14} color="#9ca3af" style={{ flexShrink: 0 }} />
+          <Search size={14} color="#6b7280" style={{ flexShrink: 0 }} />
           <input
             placeholder="Search KOT, order, table, item..."
             value={query}
@@ -570,41 +283,31 @@ export function KitchenKotsPage({
         </div>
 
         <div className="pp-kds-filter-groups">
-          {[
-            { id: 'ALL', label: 'All Types' },
-            { id: 'DINE_IN', label: 'Dine-In' },
-            { id: 'DELIVERY', label: 'Delivery' },
-            { id: 'TAKEAWAY', label: 'Takeaway' },
-            { id: 'ONLINE_PICKUP', label: 'Pickup' },
-          ].map((ch) => (
+          {(
+            [
+              { id: 'ALL', label: 'All Types' },
+              { id: 'DINE_IN', label: 'Dine-In' },
+              { id: 'DELIVERY', label: 'Delivery' },
+              { id: 'TAKEAWAY', label: 'Takeaway' },
+              { id: 'ONLINE_PICKUP', label: 'Pickup' },
+            ] as const
+          ).map((ch) => (
             <button
               key={ch.id}
               type="button"
               className={`pp-kds-pill-btn${channelFilter === ch.id ? ' active-dark' : ''}`}
               style={{ borderColor: channelFilter === ch.id ? '#94a3b8' : '#d1d5db' }}
-              onClick={() => setChannelFilter(ch.id as 'ALL' | OrderType)}
+              onClick={() => setChannelFilter(ch.id)}
             >
               {ch.label}
             </button>
           ))}
 
-          <button
-            type="button"
-            className={`pp-kds-pill-btn${focus === 'COMPLETED' ? ' active' : ''}`}
-            style={{ borderColor: focus === 'COMPLETED' ? '#94a3b8' : '#d1d5db' }}
-            onClick={() => toggleFocus('COMPLETED')}
-          >
-            <History size={13} />
-            <span>Completed</span>
-            <span className="pp-kds-pill-count">{counts.completed}</span>
-          </button>
-
           {hasActiveFilters && (
             <button
               type="button"
               className="pp-kds-pill-btn"
-              style={{ color: '#dc2626' }}
-              title="Reset all filters"
+              style={{ color: '#b91c1c', borderColor: '#fca5a5', background: '#fef2f2' }}
               onClick={resetAllFilters}
             >
               <RotateCcw size={12} /> Reset
@@ -613,91 +316,214 @@ export function KitchenKotsPage({
         </div>
       </div>
 
-      {showBoard ? (
-        lanes.pending.length === 0 && lanes.cooking.length === 0 && lanes.ready.length === 0 ? (
-          <EmptyState
-            title="No active kitchen tickets match filters"
-            description="Send a KOT from Billing / Table View, or clear active filters."
-            action={
-              hasActiveFilters ? (
-                <button type="button" className="pp-btn-red" onClick={resetAllFilters}>
-                  Reset Filters
-                </button>
-              ) : undefined
-            }
-          />
-        ) : (
-          <div className="pp-kds-board">
-            {laneDefs.map((lane) => (
-              <section key={lane.key} className="pp-kds-lane">
-                <div className="pp-kds-lane-head">
-                  <span className="pp-kds-lane-title">
-                    <span className="pp-kds-kpi-dot" style={{ background: lane.dot }} />
-                    {lane.title}
-                  </span>
-                  <span className="pp-kds-lane-count">{lane.items.length}</span>
-                </div>
-                {lane.items.length === 0 ? (
-                  <div className="pp-kds-lane-empty">{lane.emptyText}</div>
-                ) : (
-                  lane.items.map((kt) => (
-                    <KotTicketSlip
-                      key={kt.id}
-                      kt={kt}
-                      linkedOrder={orderMap.get(kt.orderId)}
-                      nowMs={nowMs}
-                      showLaneStatusBadge={false}
-                      onOpenOrder={onOpenOrder}
-                      onPrintKot={onPrintKot}
-                    />
-                  ))
-                )}
-              </section>
-            ))}
-          </div>
-        )
-      ) : filteredList.length === 0 ? (
-        <EmptyState
-          title="No kitchen tickets match this view"
-          description="Try clearing search/channel filters or switching back to the Active Board."
-          action={
-            <button type="button" className="pp-btn-red" onClick={resetAllFilters}>
-              Reset Filters
-            </button>
-          }
-        />
+      {kotError && (
+        <div className="k-banner k-banner-warning" style={{ marginBottom: 12 }}>
+          <span>
+            <strong>Kitchen feed unavailable:</strong> {kotError}.
+          </span>
+          <button
+            type="button"
+            className="pp-btn-outline"
+            style={{ padding: '4px 10px', fontSize: 12, borderRadius: 0 }}
+            onClick={() => void handleRefresh()}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {orderGroups.length === 0 ? (
+        <div
+          style={{
+            border: '1px solid #d1d5db',
+            background: '#ffffff',
+            textAlign: 'center',
+            padding: 40,
+            color: '#6b7280',
+          }}
+        >
+          No orders match the selected filters.
+        </div>
       ) : (
-        <>
-          {focus !== 'ACTIVE_BOARD' && (
-            <div className="k-between" style={{ marginBottom: 12 }}>
-              <span className="k-muted">
-                Showing <strong style={{ color: '#111827' }}>{filteredList.length}</strong>{' '}
-                {filteredList.length === 1 ? 'ticket' : 'tickets'} · {focus.replace(/_/g, ' ')}
-              </span>
-              <button
-                type="button"
-                className="pp-btn-outline"
-                style={{ padding: '4px 10px', fontSize: 12, borderRadius: 0 }}
-                onClick={() => setFocus('ACTIVE_BOARD')}
-              >
-                Show Full 3-Column Board
-              </button>
+        <div className={`kds-split${mobileDetailOpen ? ' mobile-detail' : ''}`}>
+          <div className="kds-list-pane">
+            <div className="kds-list-head">
+              <span>Orders</span>
+              <span>Status</span>
+            </div>
+            <div className="kds-list-scroll">
+              {orderGroups.map((group) => {
+                const isSelected = selectedGroup?.orderKey === group.orderKey;
+                const delayed = group.tickets.some((kt) => isTicketDelayed(kt, nowMs));
+                const statusInfo = statusMeta(deriveGroupStatus(group.tickets));
+                const elapsed = formatElapsedSeconds(group.earliestCreatedAt, nowMs);
+                const dishCount = group.tickets.reduce(
+                  (sum, kt) => sum + kt.items.reduce((s, i) => s + i.quantity, 0),
+                  0
+                );
+                const areaLabel = areaBadgeLabel(group.orderType, group.sectionName);
+                const tableTitle = formatTableOnly(group.orderType, group.tableNumber);
+
+                return (
+                  <button
+                    key={group.orderKey}
+                    type="button"
+                    className={`kds-order-item${isSelected ? ' selected' : ''}`}
+                    onClick={() => {
+                      setSelectedOrderKey(group.orderKey);
+                      setMobileDetailOpen(true);
+                    }}
+                  >
+                    <div className="kds-order-item-main">
+                      <span className="kds-area-pill">{areaLabel}</span>
+                      <div className="kds-order-num">{tableTitle}</div>
+                      <div className="kds-order-sub">
+                        #{group.orderNumber}
+                        <span aria-hidden="true"> · </span>
+                        {dishCount} {dishCount === 1 ? 'item' : 'items'}
+                      </div>
+                    </div>
+                    <div className="kds-order-item-side">
+                      <span className={`kds-status-tag ${statusInfo.tone}`}>
+                        <span className="kds-status-dot" />
+                        {statusInfo.label}
+                      </span>
+                      <span className={`kds-elapsed${delayed ? ' delayed' : ''}`}>
+                        {formatDurationCompact(elapsed.seconds)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {selectedGroup && (
+            <div className="kds-detail-pane">
+              {(() => {
+                const delayed = selectedGroup.tickets.some((kt) => isTicketDelayed(kt, nowMs));
+                const statusInfo = statusMeta(deriveGroupStatus(selectedGroup.tickets));
+                const elapsed = formatElapsedSeconds(selectedGroup.earliestCreatedAt, nowMs);
+                const totalDishes = selectedGroup.tickets.reduce(
+                  (sum, kt) => sum + kt.items.reduce((s, i) => s + i.quantity, 0),
+                  0
+                );
+                const linkedOrder = orderMap.get(selectedGroup.orderId);
+                const canOpenOrder = Boolean(
+                  linkedOrder && !['PAID', 'CANCELLED'].includes(linkedOrder.status)
+                );
+
+                return (
+                  <>
+                    <div className="kds-detail-head">
+                      <button
+                        type="button"
+                        className="kds-mobile-back"
+                        onClick={() => setMobileDetailOpen(false)}
+                      >
+                        <ArrowLeft size={14} /> All Orders
+                      </button>
+                      <div className="kds-detail-head-row">
+                        <div className="kds-detail-title-group">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <span className="kds-area-pill">
+                              {areaBadgeLabel(selectedGroup.orderType, selectedGroup.sectionName)}
+                            </span>
+                            <h2 className="kds-detail-title" style={{ margin: 0 }}>
+                              {formatTableOnly(selectedGroup.orderType, selectedGroup.tableNumber)}
+                            </h2>
+                          </div>
+                          <div className="kds-detail-sub" style={{ flexWrap: 'wrap' }}>
+                            <span>Order #{selectedGroup.orderNumber}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {totalDishes} {totalDishes === 1 ? 'item' : 'items'}
+                            </span>
+                            {linkedOrder?.customerName && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>{linkedOrder.customerName}</span>
+                              </>
+                            )}
+                            {selectedGroup.maxRevision > 1 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>Rev {selectedGroup.maxRevision}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="kds-detail-meta-right">
+                          <span className={`kds-status-tag ${statusInfo.tone}`}>
+                            <span className="kds-status-dot" />
+                            {statusInfo.label}
+                          </span>
+                          <span className={`kds-detail-timer${delayed ? ' delayed' : ''}`}>
+                            {formatDurationCompact(elapsed.seconds)}
+                            {delayed ? ' overdue' : ''}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="kds-detail-body">
+                      {selectedGroup.tickets.flatMap((kt) =>
+                        kt.items.map((item) => {
+                          const isAddonOnly = Boolean(item.variantName?.startsWith('Extra · '));
+                          return (
+                            <div key={`${kt.id}:${item.lineId}`} className="kds-item-row">
+                              <span className={`kds-item-qty${item.quantity > 1 ? ' multi' : ''}`}>
+                                {item.quantity}×
+                              </span>
+                              <div className="kds-item-info">
+                                <div className="kds-item-name">
+                                  {isAddonOnly ? item.variantName : item.name}
+                                  {!isAddonOnly && item.variantName && (
+                                    <span className="kds-item-variant"> · {item.variantName}</span>
+                                  )}
+                                </div>
+                                {item.modifiers && item.modifiers.length > 0 && (
+                                  <div className="kds-item-mod">{item.modifiers.join(' · ')}</div>
+                                )}
+                                {item.notes && <div className="kds-item-note">{item.notes}</div>}
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    {(linkedOrder || onPrintKot) && (
+                      <div className="kds-detail-foot">
+                        {onPrintKot && linkedOrder && (
+                          <button
+                            type="button"
+                            className="k-btn k-btn-sm"
+                            style={{ borderRadius: 0 }}
+                            onClick={() => onPrintKot(linkedOrder)}
+                          >
+                            <Printer size={13} /> Print KOT
+                          </button>
+                        )}
+                        {canOpenOrder && linkedOrder && (
+                          <button
+                            type="button"
+                            className="kds-action-btn start"
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                            onClick={() => onOpenOrder(linkedOrder)}
+                          >
+                            Open Order <ArrowUpRight size={14} />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           )}
-          <div className="k-grid k-grid-3">
-            {filteredList.map((kt) => (
-              <KotTicketSlip
-                key={kt.id}
-                kt={kt}
-                linkedOrder={orderMap.get(kt.orderId)}
-                nowMs={nowMs}
-                showLaneStatusBadge={focus === 'ACTIVE_BOARD' || focus === 'DELAYED'}
-                onOpenOrder={onOpenOrder}
-                onPrintKot={onPrintKot}
-              />
-            ))}
-          </div>
-        </>
+        </div>
       )}
     </div>
   );
