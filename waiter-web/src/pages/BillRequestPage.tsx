@@ -17,12 +17,9 @@ interface TableBillGroup {
 }
 
 export function BillRequestPage({
-  api,
   orders,
   tables,
   onAddItems,
-  onReload,
-  pushToast,
 }: {
   api: KalasApiClient;
   orders: OrderDto[];
@@ -32,7 +29,6 @@ export function BillRequestPage({
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
   const [tab, setTab] = useState<BillStatusTab>('PENDING');
-  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
 
   const tableMap = useMemo(() => {
     const map = new Map<string, DiningTableDto>();
@@ -86,22 +82,6 @@ export function BillRequestPage({
     () => tableGroups.reduce((sum, g) => sum + g.totalMinor, 0),
     [tableGroups]
   );
-
-  const requestBill = async (o: OrderDto) => {
-    setBusyOrderId(o.id);
-    try {
-      await api.post(`/api/v1/orders/${o.id}/bill-requests`);
-      pushToast(
-        `Bill requested for ${o.tableNumber ? `Table ${o.tableNumber}` : o.orderNumber}`,
-        'success'
-      );
-      await onReload();
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to request bill', 'error');
-    } finally {
-      setBusyOrderId(null);
-    }
-  };
 
   const isDoneTab = tab === 'DONE';
 
@@ -168,12 +148,19 @@ export function BillRequestPage({
                     <Utensils size={16} />
                   </span>
                   <div>
-                    <div style={{ fontWeight: 700, fontSize: 16 }}>
-                      {group.isTable ? `Table ${group.tableNumber}` : group.sectionName}
+                    <div style={{ fontWeight: 700, fontSize: 16, color: '#111827' }}>
+                      {group.isTable ? group.tableNumber : group.sectionName}
                     </div>
-                    <div className="k-muted">
-                      {group.isTable ? `${group.sectionName} · ` : ''}
-                      {group.orders.length} bill{group.orders.length === 1 ? '' : 's'}
+                    <div style={{ fontSize: 12.5, marginTop: 1 }}>
+                      {group.isTable && (
+                        <>
+                          <span style={{ color: '#111827', fontWeight: 700 }}>{group.sectionName}</span>
+                          <span className="k-muted"> · </span>
+                        </>
+                      )}
+                      <span className="k-muted">
+                        {group.orders.length} bill{group.orders.length === 1 ? '' : 's'}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -192,7 +179,7 @@ export function BillRequestPage({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {group.orders.map((o, idx) => {
                   const isPaid = o.status === 'PAID';
-                  const canRequestBill = !isPaid && !['BILL_REQUESTED', 'BILLED', 'PENDING_WAITER'].includes(o.status);
+                  const isCustomerRequested = o.status === 'BILL_REQUESTED';
                   const seatInfo =
                     o.chairNumbers && o.chairNumbers.length > 0
                       ? `Chairs ${o.chairNumbers.map((c) => `C${c}`).join(', ')}`
@@ -212,7 +199,7 @@ export function BillRequestPage({
                           <span className="k-muted"> · {seatInfo}</span>
                         </div>
                         <span className={`k-badge ${isPaid ? 'k-badge-success' : 'k-badge-warning'}`}>
-                          {isPaid ? 'Bill Done' : 'Bill Pending'}
+                          {isPaid ? 'Bill Done' : isCustomerRequested ? 'Customer Requested' : 'Bill Pending'}
                         </span>
                       </div>
 
@@ -238,28 +225,15 @@ export function BillRequestPage({
                           <span className="k-muted">Bill: </span>
                           <strong>{formatMoneyMinor(o.totals.totalMinor, o.totals.currency)}</strong>
                         </div>
-                        {!isPaid && (
+                        {!isPaid && !['BILLED', 'PENDING_WAITER'].includes(o.status) && (
                           <div className="k-row" style={{ gap: 6 }}>
-                            {!['BILLED', 'PENDING_WAITER'].includes(o.status) && (
-                              <button
-                                type="button"
-                                className="k-btn k-btn-sm"
-                                onClick={() => onAddItems(o)}
-                              >
-                                + Add Items
-                              </button>
-                            )}
-                            {canRequestBill && (
-                              <button
-                                type="button"
-                                className="k-btn k-btn-sm k-btn-primary"
-                                disabled={busyOrderId === o.id}
-                                onClick={() => void requestBill(o)}
-                              >
-                                <Receipt size={13} />
-                                {busyOrderId === o.id ? 'Requesting...' : 'Request Bill'}
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              className="k-btn k-btn-sm"
+                              onClick={() => onAddItems(o)}
+                            >
+                              + Add Items
+                            </button>
                           </div>
                         )}
                       </div>

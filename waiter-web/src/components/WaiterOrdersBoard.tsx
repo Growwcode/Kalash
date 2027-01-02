@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
-import { ArrowRightLeft, Utensils } from 'lucide-react';
-import { Modal, StatusBadge } from '../core/ui';
+import { useMemo } from 'react';
+import { Utensils } from 'lucide-react';
+import { StatusBadge } from '../core/ui';
 import type { KalasApiClient } from '../core/api';
 import { formatMoneyMinor } from '../core/permissions';
 import type { DiningTableDto, OrderDto } from '../core/contracts';
@@ -34,9 +34,6 @@ export function WaiterOrdersBoard({
   onReload: () => Promise<void>;
   pushToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }) {
-  const [transferTarget, setTransferTarget] = useState<OrderDto | null>(null);
-  const [transferTableId, setTransferTableId] = useState('');
-
   const tableMap = useMemo(() => {
     const map = new Map<string, DiningTableDto>();
     for (const t of tables) map.set(t.id, t);
@@ -112,12 +109,19 @@ export function WaiterOrdersBoard({
                     <Utensils size={15} />
                   </span>
                   <div>
-                    <div style={{ fontWeight: 700, fontSize: 15 }}>
-                      {group.isTable ? `Table ${group.tableNumber}` : group.sectionName}
+                    <div style={{ fontWeight: 700, fontSize: 15, color: '#111827' }}>
+                      {group.isTable ? group.tableNumber : group.sectionName}
                     </div>
-                    <div className="k-muted" style={{ fontSize: 11.5 }}>
-                      {group.isTable ? `${group.sectionName} · ` : ''}
-                      {group.orders.length} order{group.orders.length === 1 ? '' : 's'}
+                    <div style={{ fontSize: 12, marginTop: 1 }}>
+                      {group.isTable && (
+                        <>
+                          <span style={{ color: '#111827', fontWeight: 700 }}>{group.sectionName}</span>
+                          <span className="k-muted"> · </span>
+                        </>
+                      )}
+                      <span className="k-muted">
+                        {group.orders.length} order{group.orders.length === 1 ? '' : 's'}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -154,11 +158,10 @@ export function WaiterOrdersBoard({
 
                       <div style={{ marginBottom: 8 }}>
                         {o.items.map((it) => (
-                          <div key={it.lineId} className="k-between" style={{ padding: '2.5px 0', fontSize: 12.5 }}>
+                          <div key={it.lineId} style={{ padding: '2.5px 0', fontSize: 12.5 }}>
                             <span>
                               {it.quantity}× {it.nameSnapshot} {it.variantName ? `(${it.variantName})` : ''}
                             </span>
-                            <StatusBadge status={it.kitchenStatus} />
                           </div>
                         ))}
                       </div>
@@ -202,31 +205,6 @@ export function WaiterOrdersBoard({
                             + Items
                           </button>
                         )}
-                        {o.orderType === 'DINE_IN' && !['PAID', 'CANCELLED'].includes(o.status) && (
-                          <button
-                            type="button"
-                            className="k-btn k-btn-sm"
-                            onClick={() => {
-                              setTransferTarget(o);
-                              setTransferTableId('');
-                            }}
-                          >
-                            <ArrowRightLeft size={12} /> Transfer
-                          </button>
-                        )}
-                        {!['BILL_REQUESTED', 'BILLED', 'PAID', 'CANCELLED', 'DRAFT'].includes(o.status) && (
-                          <button
-                            type="button"
-                            className="k-btn k-btn-sm k-btn-primary"
-                            onClick={async () => {
-                              await api.post(`/api/v1/orders/${o.id}/bill-requests`);
-                              pushToast('Bill requested from Cashier', 'success');
-                              await onReload();
-                            }}
-                          >
-                            Bill
-                          </button>
-                        )}
                         {!['PAID', 'CANCELLED'].includes(o.status) && (
                           <button
                             type="button"
@@ -250,47 +228,6 @@ export function WaiterOrdersBoard({
           ))}
         </div>
       )}
-
-      <Modal
-        open={Boolean(transferTarget)}
-        title={`Transfer ${transferTarget?.orderNumber ?? ''}`}
-        onClose={() => setTransferTarget(null)}
-      >
-        <div className="k-field">
-          <label className="k-label">Target Available Table</label>
-          <select
-            className="k-select"
-            value={transferTableId}
-            onChange={(e) => setTransferTableId(e.target.value)}
-          >
-            <option value="">Select table...</option>
-            {tables
-              .filter((t) => t.status === 'AVAILABLE')
-              .map((t) => (
-                <option key={t.id} value={t.id}>
-                  Table {t.tableNumber} ({t.sectionName})
-                </option>
-              ))}
-          </select>
-        </div>
-        <button
-          type="button"
-          className="k-btn k-btn-primary"
-          disabled={!transferTableId || !transferTarget}
-          onClick={async () => {
-            if (!transferTarget) return;
-            await api.post(`/api/v1/orders/${transferTarget.id}/transfer-table`, {
-              targetTableId: transferTableId,
-              reason: 'Guest moved table',
-            });
-            pushToast('Table transferred & audited', 'success');
-            setTransferTarget(null);
-            await onReload();
-          }}
-        >
-          Confirm Table Transfer
-        </button>
-      </Modal>
     </>
   );
 }

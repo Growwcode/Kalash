@@ -56,7 +56,7 @@ export function ScannerPage({
           (!o.chairNumbers || o.chairNumbers.length === 0)
       ) ?? null;
 
-    pushToast(`Opened Table ${found.tableNumber}`, 'success');
+    pushToast(`Opened ${found.tableNumber}`, 'success');
     onSelectTable(found.id, activeOrder);
   };
 

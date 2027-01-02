@@ -181,7 +181,7 @@ export function WaiterTablesBoard({
 
       <Modal
         open={Boolean(chairModalTable)}
-        title={`Table ${chairModalTable?.tableNumber ?? ''} — Chairs & Orders`}
+        title={`${chairModalTable?.tableNumber ?? ''} — Chairs & Orders`}
         onClose={() => setChairModalTable(null)}
       >
         {chairModalTable && (() => {

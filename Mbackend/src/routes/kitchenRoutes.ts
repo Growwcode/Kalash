@@ -100,10 +100,38 @@ async function syncOrderStatusFromTickets(tenantId: string, orderId?: string | n
   } else if (active.some((t) => ['IN_PROGRESS', 'READY', 'COMPLETED', 'SERVED'].includes(t.status))) {
     nextStatus = 'IN_KITCHEN';
   }
-  if (nextStatus !== order.status) {
+
+  // Keep order line kitchenStatus in sync with ticket/item updates so other panels never show stale PENDING items
+  const lineStatusMap = new Map<string, 'PENDING' | 'IN_PROGRESS' | 'READY'>();
+  for (const t of active) {
+    const tStatus = String(t.status ?? '');
+    const tItems = Array.isArray(t.items) ? t.items : [];
+    for (const ti of tItems) {
+      if (!ti?.lineId) continue;
+      if (['READY', 'COMPLETED', 'SERVED'].includes(tStatus) || ti.status === 'READY') {
+        lineStatusMap.set(String(ti.lineId), 'READY');
+      } else if (tStatus === 'IN_PROGRESS' || ti.status === 'IN_PROGRESS') {
+        lineStatusMap.set(String(ti.lineId), 'IN_PROGRESS');
+      } else {
+        lineStatusMap.set(String(ti.lineId), 'PENDING');
+      }
+    }
+  }
+  const existingItems = Array.isArray(order.items) ? order.items : [];
+  let itemsChanged = false;
+  const syncedItems = existingItems.map((it: any) => {
+    const nextItemStatus = lineStatusMap.get(String(it.lineId));
+    if (nextItemStatus && it.kitchenStatus !== nextItemStatus) {
+      itemsChanged = true;
+      return { ...it, kitchenStatus: nextItemStatus };
+    }
+    return it;
+  });
+
+  if (nextStatus !== order.status || itemsChanged) {
     await col(COLLECTIONS.orders).updateOne(
       { _id: order._id },
-      { $set: { status: nextStatus, updatedAt: nowIso() }, $inc: { version: 1 } }
+      { $set: { status: nextStatus, items: syncedItems, updatedAt: nowIso() }, $inc: { version: 1 } }
     );
     const updatedOrder = await col(COLLECTIONS.orders).findOne({ _id: order._id });
     if (updatedOrder) {

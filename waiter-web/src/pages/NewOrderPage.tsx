@@ -123,7 +123,7 @@ export function NewOrderPage({
   const tableLabel = addToOrderTarget
     ? `Add KOT · ${addToOrderTarget.orderNumber}`
     : currentTable
-      ? `Table ${currentTable.tableNumber}${selectedChairNumbers.length > 0 ? ` · ${selectedChairNumbers.map((c) => `C${c}`).join(', ')}` : ' · Full'}`
+      ? `${currentTable.tableNumber}${selectedChairNumbers.length > 0 ? ` · ${selectedChairNumbers.map((c) => `C${c}`).join(', ')}` : ' · Full'}`
       : 'No Table (NA)';
 
   const renderCartContent = () => {
@@ -159,7 +159,7 @@ export function NewOrderPage({
                 <option value="">No Table (NA / Extra)</option>
                 {tables.map((t) => (
                   <option key={t.id} value={t.id}>
-                    Table {t.tableNumber} ({t.capacity} Chairs · {t.status})
+                    {t.tableNumber} ({t.capacity} Chairs · {t.status})
                   </option>
                 ))}
               </select>

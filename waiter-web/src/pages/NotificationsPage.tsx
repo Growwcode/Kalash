@@ -32,9 +32,9 @@ export function NotificationsPage({
               className="k-between"
             >
               <div>
-                <strong>{call.seatLabel || (call.tableNumber ? `Table ${call.tableNumber}` : 'Table')}</strong>
+                <strong>{call.seatLabel || call.tableNumber || 'Table'}</strong>
                 <div style={{ fontSize: 14, marginTop: 4, fontWeight: 700 }}>
-                  {(call.seatLabel || (call.tableNumber ? `Table ${call.tableNumber}` : 'A table'))} is calling you
+                  {call.seatLabel || call.tableNumber || 'A table'} is calling you
                 </div>
                 <div className="k-muted" style={{ fontSize: 12, marginTop: 2 }}>
                   {new Date(call.createdAt).toLocaleTimeString()}

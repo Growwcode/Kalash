@@ -895,9 +895,12 @@ orderRouter.post('/orders/:orderId/cancel-requests', asyncHandler(async (req, re
   sendOk(res, dto, req);
 }));
 
-// Transfer table
+// Transfer table (managers/cashiers/admins only; waiters cannot transfer tables)
 orderRouter.post('/orders/:orderId/transfer-table', asyncHandler(async (req, res) => {
   const actor = await requireAnyTenantPermission(req, 'orders.transfer_limited', 'tables.manage', 'orders.update_status');
+  if (actor.role === ROLES.WAITER) {
+    throw ApiException.forbidden('WAITER_CANNOT_TRANSFER_TABLE', 'Waiters are not allowed to transfer tables.');
+  }
   const order = await col(COLLECTIONS.orders).findOne({ _id: req.params.orderId, tenantId: actor.tenantId });
   if (!order) throw ApiException.notFound('ORDER_NOT_FOUND', 'Order not found.');
   const newTable = await col(COLLECTIONS.tables).findOne({

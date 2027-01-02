@@ -188,13 +188,13 @@ export default function App() {
     topics: ['orders', 'kitchen'],
     onEvent: (msg) => {
       if (msg.eventType === 'WaiterCalled') {
-        const seat = String(msg.payload.seatLabel ?? (msg.payload.tableNumber ? `Table ${msg.payload.tableNumber}` : 'A table'));
+        const seat = String(msg.payload.seatLabel ?? (msg.payload.tableNumber ? String(msg.payload.tableNumber) : 'A table'));
         const text = `${seat} is calling you`;
         setNotifications((prev) => [{ id: msg.eventId, text, time: msg.occurredAt, kind: 'call' }, ...prev.slice(0, 20)]);
         pushToast(text, 'info');
         setSection('notifications');
       } else if (msg.eventType === 'OrderCreated' && String(msg.payload.status ?? '') === 'PENDING_WAITER') {
-        const table = msg.payload.tableNumber ? ` · Table ${String(msg.payload.tableNumber)}` : '';
+        const table = msg.payload.tableNumber ? ` · ${String(msg.payload.tableNumber)}` : '';
         const text = `New customer order ${String(msg.payload.orderNumber ?? '')}${table} — confirm to send kitchen`;
         setNotifications((prev) => [{ id: msg.eventId, text, time: msg.occurredAt, kind: 'order' }, ...prev.slice(0, 20)]);
         pushToast(text, 'info');
