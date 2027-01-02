@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { ApiClientError, createBrowserTokenStorage, KalasApiClient } from './api';
 import type { AuthTokensDto, BranchDto, UserProfileDto } from './contracts';
 import type { TokenStorageKind } from './env';
+import { clearAllPanelCaches } from './panelCache';
 
 export type NodeTargetMode = 'CLOUD' | 'EDGE' | 'OFFLINE_SIM';
 
@@ -41,6 +42,54 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function readCachedAuthUser(storagePrefix: string, allowedRoles?: string[]): UserProfileDto | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(`${storagePrefix}:cachedUser`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as UserProfileDto;
+    if (!parsed || typeof parsed.id !== 'string' || typeof parsed.activeRole !== 'string') return null;
+    if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(parsed.activeRole)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedAuthUser(storagePrefix: string, profile: UserProfileDto | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!profile) {
+      window.localStorage.removeItem(`${storagePrefix}:cachedUser`);
+    } else {
+      window.localStorage.setItem(`${storagePrefix}:cachedUser`, JSON.stringify(profile));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function readCachedBranches(storagePrefix: string): BranchDto[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(`${storagePrefix}:cachedBranches`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as BranchDto[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedBranches(storagePrefix: string, list: BranchDto[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(`${storagePrefix}:cachedBranches`, JSON.stringify(list));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export interface AuthProviderProps {
   appId: string;
   allowedRoles?: string[];
@@ -70,13 +119,32 @@ export function AuthProvider({
     [storagePrefix, tokenStorageKind]
   );
   const [nodeMode, setNodeModeState] = useState<NodeTargetMode>(defaultNodeMode);
-  const [user, setUser] = useState<UserProfileDto | null>(null);
-  const [branches, setBranches] = useState<BranchDto[]>([]);
-  const [activeBranchId, setActiveBranchIdState] = useState<string>(
-    () => localStorage.getItem(`${storagePrefix}:branch`) ?? ''
+  const initialToken = tokenStorage.getAccessToken();
+  const initialCachedUser = useMemo(
+    () => (initialToken ? readCachedAuthUser(storagePrefix, allowedRoles) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
   );
-  const [loading, setLoading] = useState(true);
-  const [accessToken, setAccessToken] = useState<string | null>(() => tokenStorage.getAccessToken());
+  const initialCachedBranches = useMemo(
+    () => (initialToken && initialCachedUser ? readCachedBranches(storagePrefix) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+  const [user, setUser] = useState<UserProfileDto | null>(initialCachedUser);
+  const [branches, setBranches] = useState<BranchDto[]>(initialCachedBranches);
+  const [activeBranchId, setActiveBranchIdState] = useState<string>(() => {
+    const stored = localStorage.getItem(`${storagePrefix}:branch`);
+    if (stored) return stored;
+    if (initialCachedBranches.length > 0) {
+      const fallback =
+        initialCachedBranches.find((b) => b.id === initialCachedUser?.activeBranchId) ??
+        initialCachedBranches[0];
+      return fallback.id;
+    }
+    return initialCachedUser?.activeBranchId ?? '';
+  });
+  const [loading, setLoading] = useState(() => Boolean(initialToken && !initialCachedUser));
+  const [accessToken, setAccessToken] = useState<string | null>(initialToken);
 
   const api = useMemo(() => {
     const base = nodeMode === 'EDGE' ? edgeUrl : nodeMode === 'OFFLINE_SIM' ? 'http://127.0.0.1:59999' : cloudUrl;
@@ -85,11 +153,15 @@ export function AuthProvider({
       panelId: appId,
       tokenStorage,
       onUnauthorized: () => {
+        writeCachedAuthUser(storagePrefix, null);
+        writeCachedBranches(storagePrefix, []);
+        clearAllPanelCaches();
         setUser(null);
+        setBranches([]);
         setAccessToken(null);
       },
     });
-  }, [appId, cloudUrl, edgeUrl, nodeMode, tokenStorage]);
+  }, [appId, cloudUrl, edgeUrl, nodeMode, storagePrefix, tokenStorage]);
 
   const setNodeMode = useCallback((mode: NodeTargetMode) => {
     setNodeModeState(mode);
@@ -104,6 +176,7 @@ export function AuthProvider({
 
   const applyBranches = useCallback((profile: UserProfileDto, list: BranchDto[]) => {
     setBranches(list);
+    writeCachedBranches(storagePrefix, list);
     if (list.length > 0) {
       const stored = localStorage.getItem(`${storagePrefix}:branch`);
       const valid = list.find((b) => b.id === stored) ?? list.find((b) => b.id === profile.activeBranchId) ?? list[0];
@@ -129,7 +202,10 @@ export function AuthProvider({
     const token = tokenStorage.getAccessToken();
     setAccessToken(token);
     if (!token) {
+      writeCachedAuthUser(storagePrefix, null);
+      writeCachedBranches(storagePrefix, []);
       setUser(null);
+      setBranches([]);
       setLoading(false);
       return;
     }
@@ -144,26 +220,41 @@ export function AuthProvider({
       const profile = profileRes.value;
       if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(profile.activeRole)) {
         tokenStorage.clear();
+        writeCachedAuthUser(storagePrefix, null);
+        writeCachedBranches(storagePrefix, []);
+        clearAllPanelCaches();
         setUser(null);
+        setBranches([]);
         setAccessToken(null);
       } else {
         setUser(profile);
+        writeCachedAuthUser(storagePrefix, profile);
         if (profile.platformUser || profile.activeRole === 'CUSTOMER') {
           setBranches([]);
+          writeCachedBranches(storagePrefix, []);
         } else if (branchesRes.status === 'fulfilled') {
           applyBranches(profile, branchesRes.value);
         } else {
           await loadBranches(profile);
         }
       }
-    } catch {
-      tokenStorage.clear();
-      setUser(null);
-      setAccessToken(null);
+    } catch (err) {
+      const cached = readCachedAuthUser(storagePrefix, allowedRoles);
+      const isNetworkFailure = err instanceof ApiClientError && err.isNetworkError;
+      if (isNetworkFailure && cached) {
+        setUser(cached);
+      } else {
+        tokenStorage.clear();
+        writeCachedAuthUser(storagePrefix, null);
+        writeCachedBranches(storagePrefix, []);
+        setUser(null);
+        setBranches([]);
+        setAccessToken(null);
+      }
     } finally {
       setLoading(false);
     }
-  }, [allowedRoles, api, applyBranches, loadBranches, tokenStorage]);
+  }, [allowedRoles, api, applyBranches, loadBranches, storagePrefix, tokenStorage]);
 
   useEffect(() => {
     void refreshProfile();
@@ -191,9 +282,10 @@ export function AuthProvider({
     tokenStorage.setTokens(tokens.accessToken, tokens.refreshToken);
     setAccessToken(tokens.accessToken);
     setUser(tokens.user);
+    writeCachedAuthUser(storagePrefix, tokens.user);
     await loadBranches(tokens.user);
     return tokens.user;
-  }, [allowedRoles, api, appId, loadBranches, tokenStorage]);
+  }, [allowedRoles, api, appId, loadBranches, storagePrefix, tokenStorage]);
 
   const loginWithOtp = useCallback(async (
     email: string,
@@ -217,9 +309,10 @@ export function AuthProvider({
     tokenStorage.setTokens(tokens.accessToken, tokens.refreshToken);
     setAccessToken(tokens.accessToken);
     setUser(tokens.user);
+    writeCachedAuthUser(storagePrefix, tokens.user);
     await loadBranches(tokens.user);
     return tokens.user;
-  }, [allowedRoles, api, appId, loadBranches, tokenStorage]);
+  }, [allowedRoles, api, appId, loadBranches, storagePrefix, tokenStorage]);
 
   const registerCustomer = useCallback(async (input: {
     fullName: string;
@@ -244,10 +337,13 @@ export function AuthProvider({
       // ignore network failures on logout
     }
     tokenStorage.clear();
+    writeCachedAuthUser(storagePrefix, null);
+    writeCachedBranches(storagePrefix, []);
+    clearAllPanelCaches();
     setAccessToken(null);
     setUser(null);
     setBranches([]);
-  }, [api, tokenStorage]);
+  }, [api, storagePrefix, tokenStorage]);
 
   useEffect(() => {
     if (!user || idleTimeoutMinutes <= 0) return;

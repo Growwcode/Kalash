@@ -542,14 +542,36 @@ async function resolveTenantCouponDiscount(
   };
 }
 
-async function quoteCart(body: any) {
+async function quoteCart(body: any, preloadedBranch?: any) {
   const tenantId = String(body?.tenantId ?? '');
   const branchId = String(body?.branchId ?? '');
   const orderType = String(body?.orderType ?? 'DINE_IN');
-  const branch = branchId ? await col(COLLECTIONS.branches).findOne({ _id: branchId, tenantId }) : null;
+  const rawItems = Array.isArray(body?.items) ? body.items : [];
+  const uniqueItemIds = Array.from(
+    new Set<string>(rawItems.map((line: any) => String(line?.menuItemId ?? '')).filter(Boolean))
+  );
+
+  const [branch, itemDocs] = await Promise.all([
+    preloadedBranch !== undefined
+      ? Promise.resolve(preloadedBranch)
+      : branchId
+        ? col(COLLECTIONS.branches).findOne({ _id: branchId, tenantId })
+        : Promise.resolve(null),
+    uniqueItemIds.length > 0
+      ? col(COLLECTIONS.menuItems)
+          .find({ _id: { $in: uniqueItemIds }, tenantId })
+          .toArray()
+      : Promise.resolve([]),
+  ]);
+
+  const itemMap = new Map<string, any>();
+  for (const doc of itemDocs) {
+    itemMap.set(String(doc._id), doc);
+  }
+
   const snapshots: any[] = [];
-  for (const line of body?.items || []) {
-    const item = await col(COLLECTIONS.menuItems).findOne({ _id: line.menuItemId, tenantId });
+  for (const line of rawItems) {
+    const item = itemMap.get(String(line?.menuItemId ?? ''));
     if (!item) throw ApiException.badRequest('ITEM_NOT_FOUND', `Menu item ${line.menuItemId} not found.`);
     snapshots.push(buildOrderItemSnapshot(item, line, orderType));
   }
@@ -567,28 +589,35 @@ customerRouter.post('/customer/cart/quote', asyncHandler(async (req, res) => {
 async function placeCustomerOrder(body: any, customerId: string | null, customerName: string) {
   const tenantId = String(body?.tenantId ?? '');
   const branchId = String(body?.branchId ?? '');
-  const tenant = await col(COLLECTIONS.tenants).findOne({ _id: tenantId });
-  if (!tenant || tenant.status === 'SUSPENDED') {
-    throw ApiException.forbidden('RESTAURANT_UNAVAILABLE', 'Restaurant is currently unavailable.');
-  }
-  const branch = branchId ? await col(COLLECTIONS.branches).findOne({ _id: branchId, tenantId }) : null;
   const rawOrderType = String(body?.orderType ?? 'DINE_IN').toUpperCase();
   const isTakeAway = rawOrderType === 'TAKEAWAY';
-  assertBranchOrderGeofence(branch, tenant.name, body?.lat, body?.lng);
   const rawItems = Array.isArray(body?.items) ? body.items : [];
   if (rawItems.length === 0) {
     throw ApiException.badRequest('ITEMS_REQUIRED', 'Please add at least one item to your order.');
   }
-  const { totals, snapshots, coupon } = await quoteCart({ ...body, items: rawItems });
-  const seq = await nextSequence(`ORD:${tenantId}:${branchId}`, async () =>
-    col(COLLECTIONS.orders).countDocuments({ tenantId, branchId })
-  );
-  const now = nowIso();
   const tableId = isTakeAway ? '' : String(body?.tableId ?? '').trim();
-  const table = !isTakeAway && tableId ? await col(COLLECTIONS.tables).findOne({ _id: tableId, tenantId }) : null;
+
+  const [tenant, branch, table] = await Promise.all([
+    col(COLLECTIONS.tenants).findOne({ _id: tenantId }),
+    branchId ? col(COLLECTIONS.branches).findOne({ _id: branchId, tenantId }) : Promise.resolve(null),
+    !isTakeAway && tableId ? col(COLLECTIONS.tables).findOne({ _id: tableId, tenantId }) : Promise.resolve(null),
+  ]);
+
+  if (!tenant || tenant.status === 'SUSPENDED') {
+    throw ApiException.forbidden('RESTAURANT_UNAVAILABLE', 'Restaurant is currently unavailable.');
+  }
+  assertBranchOrderGeofence(branch, tenant.name, body?.lat, body?.lng);
   if (!isTakeAway && !table) {
     throw ApiException.badRequest('TABLE_REQUIRED', 'Please scan your table QR code before placing an order.');
   }
+
+  const [{ totals, snapshots, coupon }, seq] = await Promise.all([
+    quoteCart({ ...body, items: rawItems }, branch),
+    nextSequence(`ORD:${tenantId}:${branchId}`, async () =>
+      col(COLLECTIONS.orders).countDocuments({ tenantId, branchId })
+    ),
+  ]);
+  const now = nowIso();
   const orderType = isTakeAway ? 'TAKEAWAY' : rawOrderType === 'DINE_IN' || table ? 'DINE_IN' : rawOrderType;
   const chairNumbers: number[] =
     orderType === 'DINE_IN' && Array.isArray(body?.chairNumbers)
@@ -630,16 +659,23 @@ async function placeCustomerOrder(body: any, customerId: string | null, customer
     updatedAt: now,
   };
   await col(COLLECTIONS.orders).insertOne(order);
+  const postInsertTasks: Promise<unknown>[] = [
+    recordAndBroadcast(tenantId, branchId, 'Order', order._id, 1, 'OrderCreated', 'orders', toDto(order)!),
+  ];
   if (table && table.status === 'AVAILABLE') {
-    await col(COLLECTIONS.tables).updateOne(
-      { _id: table._id },
-      { $set: { status: 'OCCUPIED', activeOrderId: order._id, updatedAt: now } }
+    postInsertTasks.push(
+      col(COLLECTIONS.tables).updateOne(
+        { _id: table._id },
+        { $set: { status: 'OCCUPIED', activeOrderId: order._id, updatedAt: now } }
+      )
     );
   }
   if (coupon.couponId) {
-    await col(COLLECTIONS.promoCoupons).updateOne({ _id: coupon.couponId }, { $inc: { usageCount: 1 } });
+    postInsertTasks.push(
+      col(COLLECTIONS.promoCoupons).updateOne({ _id: coupon.couponId }, { $inc: { usageCount: 1 } })
+    );
   }
-  await recordAndBroadcast(tenantId, branchId, 'Order', order._id, 1, 'OrderCreated', 'orders', toDto(order)!);
+  await Promise.all(postInsertTasks);
   return toDto(order);
 }
 

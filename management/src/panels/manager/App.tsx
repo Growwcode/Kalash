@@ -10,7 +10,7 @@ import {
   Package,
   Users,
 } from 'lucide-react';
-import { AppShell, LoginView, PanelLoader, useAuth, usePanelRoute, useRealtimeBranch, useToast } from '../../core/ui';
+import { AppShell, LoginView, PanelLoader, capList, readPanelCache, useAuth, usePanelRoute, useRealtimeBranch, useToast, writePanelCache } from '../../core/ui';
 import type {
   ApprovalRequestDto,
   CashShiftDto,
@@ -81,34 +81,122 @@ const NAV: { id: ManagerRoute; label: string; icon: React.ReactNode }[] = [
   { id: 'shifts', label: 'Shift Reports', icon: <Clock size={16} /> },
 ];
 
+interface ManagerCacheSnapshot {
+  dashboard: Record<string, unknown> | null;
+  orders: OrderDto[];
+  allOrders: OrderDto[];
+  sections: FloorSectionDto[];
+  tables: DiningTableDto[];
+  staff: StaffMemberDto[];
+  tickets: KitchenTicketDto[];
+  ingredients: IngredientDto[];
+  approvals: ApprovalRequestDto[];
+  feedbacks: FeedbackDto[];
+  shifts: CashShiftDto[];
+  expenses: ExpenseDto[];
+}
+
 export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode } = {}) {
   const { api, user, loading, activeBranchId, accessToken } = useAuth();
   const { pushToast } = useToast();
   const [section, setSection] = usePanelRoute(ROUTES, 'dashboard');
 
-  const [dashboard, setDashboard] = useState<Record<string, unknown> | null>(null);
-  const [orders, setOrders] = useState<OrderDto[]>([]);
-  const [allOrders, setAllOrders] = useState<OrderDto[]>([]);
-  const [sections, setSections] = useState<FloorSectionDto[]>([]);
-  const [tables, setTables] = useState<DiningTableDto[]>([]);
-  const [staff, setStaff] = useState<StaffMemberDto[]>([]);
-  const [tickets, setTickets] = useState<KitchenTicketDto[]>([]);
-  const [ingredients, setIngredients] = useState<IngredientDto[]>([]);
-  const [approvals, setApprovals] = useState<ApprovalRequestDto[]>([]);
-  const [feedbacks, setFeedbacks] = useState<FeedbackDto[]>([]);
-  const [shifts, setShifts] = useState<CashShiftDto[]>([]);
-  const [expenses, setExpenses] = useState<ExpenseDto[]>([]);
+  const initialCacheScope = user?.id && activeBranchId ? `${user.id}:${activeBranchId}` : '';
+  const initialBootCacheRef = useRef<{ scope: string; data: ManagerCacheSnapshot | null } | null>(null);
+  if (initialBootCacheRef.current === null) {
+    initialBootCacheRef.current = {
+      scope: initialCacheScope,
+      data: initialCacheScope ? readPanelCache<ManagerCacheSnapshot>('manager', user?.id, activeBranchId) : null,
+    };
+  }
+  const bootCache = initialBootCacheRef.current.data;
+
+  const [dashboard, setDashboard] = useState<Record<string, unknown> | null>(() => bootCache?.dashboard ?? null);
+  const [orders, setOrders] = useState<OrderDto[]>(() => bootCache?.orders ?? []);
+  const [allOrders, setAllOrders] = useState<OrderDto[]>(() => bootCache?.allOrders ?? []);
+  const [sections, setSections] = useState<FloorSectionDto[]>(() => bootCache?.sections ?? []);
+  const [tables, setTables] = useState<DiningTableDto[]>(() => bootCache?.tables ?? []);
+  const [staff, setStaff] = useState<StaffMemberDto[]>(() => bootCache?.staff ?? []);
+  const [tickets, setTickets] = useState<KitchenTicketDto[]>(() => bootCache?.tickets ?? []);
+  const [ingredients, setIngredients] = useState<IngredientDto[]>(() => bootCache?.ingredients ?? []);
+  const [approvals, setApprovals] = useState<ApprovalRequestDto[]>(() => bootCache?.approvals ?? []);
+  const [feedbacks, setFeedbacks] = useState<FeedbackDto[]>(() => bootCache?.feedbacks ?? []);
+  const [shifts, setShifts] = useState<CashShiftDto[]>(() => bootCache?.shifts ?? []);
+  const [expenses, setExpenses] = useState<ExpenseDto[]>(() => bootCache?.expenses ?? []);
   const [dataLoading, setDataLoading] = useState(false);
-  const [initialLoaded, setInitialLoaded] = useState(false);
+  const [initialLoaded, setInitialLoaded] = useState(() => Boolean(bootCache));
   const [loadError, setLoadError] = useState<string | null>(null);
+  const hydratedScopeRef = useRef(initialCacheScope);
   const pendingScopesRef = useRef<Set<'live' | 'tickets' | 'billing' | 'dashboard'>>(new Set());
   const debounceTimerRef = useRef<number | null>(null);
   const prevConnectedRef = useRef(false);
 
   useEffect(() => {
-    setInitialLoaded(false);
+    const scope = user?.id && activeBranchId ? `${user.id}:${activeBranchId}` : '';
+    if (hydratedScopeRef.current === scope) return;
+    hydratedScopeRef.current = scope;
     pendingScopesRef.current.clear();
+    const cached = scope ? readPanelCache<ManagerCacheSnapshot>('manager', user?.id, activeBranchId) : null;
+    if (cached) {
+      setDashboard(cached.dashboard ?? null);
+      setOrders(cached.orders ?? []);
+      setAllOrders(cached.allOrders ?? []);
+      setSections(cached.sections ?? []);
+      setTables(cached.tables ?? []);
+      setStaff(cached.staff ?? []);
+      setTickets(cached.tickets ?? []);
+      setIngredients(cached.ingredients ?? []);
+      setApprovals(cached.approvals ?? []);
+      setFeedbacks(cached.feedbacks ?? []);
+      setShifts(cached.shifts ?? []);
+      setExpenses(cached.expenses ?? []);
+      setInitialLoaded(true);
+    } else {
+      setInitialLoaded(false);
+    }
   }, [activeBranchId, user?.id]);
+
+  useEffect(() => {
+    if (!initialLoaded || !user?.id || !activeBranchId) return;
+    const timer = window.setTimeout(() => {
+      const snapshot: ManagerCacheSnapshot = {
+        dashboard,
+        orders: capList(orders, 150),
+        allOrders: capList(allOrders, 150),
+        sections,
+        tables,
+        staff,
+        tickets: capList(tickets, 150),
+        ingredients,
+        approvals: capList(approvals, 100),
+        feedbacks: capList(feedbacks, 100),
+        shifts: capList(shifts, 60),
+        expenses: capList(expenses, 150),
+      };
+      writePanelCache('manager', user.id, activeBranchId, snapshot, () => ({
+        ...snapshot,
+        allOrders: capList(allOrders, 60),
+        orders: capList(orders, 60),
+      }));
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [
+    activeBranchId,
+    allOrders,
+    approvals,
+    dashboard,
+    expenses,
+    feedbacks,
+    ingredients,
+    initialLoaded,
+    orders,
+    sections,
+    shifts,
+    staff,
+    tables,
+    tickets,
+    user?.id,
+  ]);
 
   const loadStaticData = useCallback(async () => {
     if (!user || !activeBranchId) return;

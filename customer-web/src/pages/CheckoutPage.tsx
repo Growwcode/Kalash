@@ -38,6 +38,8 @@ export function CheckoutPage({
   quote,
   onBindTableFromCheckoutQr,
   onSwitchOrderType,
+  hasGrantedLocation = false,
+  onWarmLocation,
   onRequestLocation,
   onPlaceOrder,
 }: {
@@ -51,6 +53,8 @@ export function CheckoutPage({
   quote: CartQuoteResponse | null;
   onBindTableFromCheckoutQr?: (tableId: string) => Promise<void>;
   onSwitchOrderType?: (next: OrderType) => void;
+  hasGrantedLocation?: boolean;
+  onWarmLocation?: () => Promise<{ coords: { lat: number; lng: number } | null; status: string; errorDetail?: string }>;
   onRequestLocation?: () => Promise<{ coords: { lat: number; lng: number } | null; status: string; errorDetail?: string }>;
   onPlaceOrder: (info: { guestName: string; guestPhone?: string; paymentMethod: 'GATEWAY' | 'PAY_AT_PICKUP' | 'PAY_AT_COUNTER' }) => Promise<void>;
 }) {
@@ -63,7 +67,9 @@ export function CheckoutPage({
       ? 'insecure'
       : typeof navigator === 'undefined' || !navigator.geolocation
         ? 'unsupported'
-        : 'prompt'
+        : hasGrantedLocation
+          ? 'granted'
+          : 'prompt'
   );
   const [locDetail, setLocDetail] = useState('');
   const [requestingLoc, setRequestingLoc] = useState(false);
@@ -238,6 +244,9 @@ export function CheckoutPage({
     }
   };
 
+  const onWarmLocationRef = useRef(onWarmLocation);
+  onWarmLocationRef.current = onWarmLocation;
+
   useEffect(() => {
     let active = true;
     const checkPermission = async () => {
@@ -253,10 +262,18 @@ export function CheckoutPage({
         if (navigator.permissions?.query) {
           const perm = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
           if (!active) return;
-          setLocStatus(perm.state === 'granted' ? 'granted' : perm.state === 'denied' ? 'denied' : 'prompt');
+          const next = perm.state === 'granted' ? 'granted' : perm.state === 'denied' ? 'denied' : 'prompt';
+          setLocStatus((prev) => (prev === 'granted' && next === 'prompt' ? 'granted' : next));
+          if (perm.state === 'granted') {
+            void onWarmLocationRef.current?.();
+          }
           perm.onchange = () => {
             if (!active) return;
-            setLocStatus(perm.state === 'granted' ? 'granted' : perm.state === 'denied' ? 'denied' : 'prompt');
+            const changed = perm.state === 'granted' ? 'granted' : perm.state === 'denied' ? 'denied' : 'prompt';
+            setLocStatus(changed);
+            if (perm.state === 'granted') {
+              void onWarmLocationRef.current?.();
+            }
           };
         }
       } catch {
@@ -275,6 +292,7 @@ export function CheckoutPage({
     setSubmitting(true);
     try {
       await onPlaceOrder({ guestName, paymentMethod });
+      setLocStatus('granted');
     } catch {
       if (navigator.permissions?.query) {
         void navigator.permissions
@@ -418,18 +436,15 @@ export function CheckoutPage({
           </div>
         )}
 
-        <div
-          className={`k-banner ${locStatus === 'granted' ? 'k-banner-info' : 'k-banner-warning'}`}
-          style={{ marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}
-        >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flex: '1 1 220px' }}>
-            <MapPin size={16} style={{ flexShrink: 0 }} />
-            <span>
-              {locStatus === 'granted'
-                ? orderType === 'TAKEAWAY'
-                  ? 'Location allowed · Payment collected at counter to confirm.'
-                  : 'Location permission allowed.'
-                : locStatus === 'insecure'
+        {locStatus !== 'granted' && (
+          <div
+            className="k-banner k-banner-warning"
+            style={{ marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flex: '1 1 220px' }}>
+              <MapPin size={16} style={{ flexShrink: 0 }} />
+              <span>
+                {locStatus === 'insecure'
                   ? 'Location requires HTTPS or localhost. Open this site over HTTPS to allow location.'
                   : locStatus === 'policy_blocked'
                     ? 'Location is blocked by site policy headers. Reload/redeploy the app and try again.'
@@ -440,25 +455,26 @@ export function CheckoutPage({
                         : locStatus === 'unavailable' && locAttempted
                           ? `Unable to read your location${locDetail ? ` (${locDetail})` : ''}. Turn on device GPS / Location and tap Try Again.`
                           : 'Allow browser location permission to confirm you are near the restaurant.'}
+              </span>
             </span>
-          </span>
-          {locStatus !== 'granted' && locStatus !== 'insecure' && locStatus !== 'unsupported' && onRequestLocation && (
-            <button
-              type="button"
-              className="k-btn k-btn-sm k-btn-primary"
-              disabled={requestingLoc}
-              onClick={() => void askForLocation()}
-            >
-              {requestingLoc
-                ? 'Requesting…'
-                : locStatus === 'denied'
-                  ? 'Check Again'
-                  : locStatus === 'unavailable' && locAttempted
-                    ? 'Try Again'
-                    : 'Allow Location'}
-            </button>
-          )}
-        </div>
+            {locStatus !== 'insecure' && locStatus !== 'unsupported' && onRequestLocation && (
+              <button
+                type="button"
+                className="k-btn k-btn-sm k-btn-primary"
+                disabled={requestingLoc}
+                onClick={() => void askForLocation()}
+              >
+                {requestingLoc
+                  ? 'Requesting…'
+                  : locStatus === 'denied'
+                    ? 'Check Again'
+                    : locStatus === 'unavailable' && locAttempted
+                      ? 'Try Again'
+                      : 'Allow Location'}
+              </button>
+            )}
+          </div>
+        )}
 
         {!user && (
           <div className="k-field">
@@ -510,7 +526,7 @@ export function CheckoutPage({
           {needsTableQr
             ? 'Scan Table QR Above to Place Order'
             : submitting
-              ? 'Checking Location & Placing Order...'
+              ? 'Placing Order...'
               : quote
                 ? `Place Order · ${formatMoneyMinor(quote.totalMinor, quote.currency)}`
                 : 'Place Order'}

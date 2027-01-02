@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Flame,
   History,
   Settings,
 } from 'lucide-react';
-import { AppShell, LoginView, PanelLoader, useAuth, usePanelRoute, useRealtimeBranch, useToast } from '../../core/ui';
+import { AppShell, LoginView, PanelLoader, capList, readPanelCache, useAuth, usePanelRoute, useRealtimeBranch, useToast, writePanelCache } from '../../core/ui';
 import { hasAnyPermission, PERMISSIONS } from '../../core/permissions';
 import type { KitchenTicketDto } from '../../core/contracts';
 import type { KitchenStationDto } from './components/KitchenTicketBoard';
@@ -26,19 +26,60 @@ const NAV: { id: KitchenRoute; label: string; icon: React.ReactNode }[] = [
   { id: 'settings', label: 'Station Settings', icon: <Settings size={16} /> },
 ];
 
+interface KitchenCacheSnapshot {
+  tickets: KitchenTicketDto[];
+  stations: KitchenStationDto[];
+  selectedStation?: string;
+}
+
 export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode } = {}) {
   const { api, user, loading, activeBranchId, accessToken } = useAuth();
   const { pushToast } = useToast();
   const [section, setSection] = usePanelRoute(ROUTES, 'queue');
-  const [selectedStation, setSelectedStation] = useState('ALL');
-  const [tickets, setTickets] = useState<KitchenTicketDto[]>([]);
-  const [stations, setStations] = useState<KitchenStationDto[]>([]);
+
+  const initialCacheScope = user?.id && activeBranchId ? `${user.id}:${activeBranchId}` : '';
+  const initialBootCacheRef = useRef<{ scope: string; data: KitchenCacheSnapshot | null } | null>(null);
+  if (initialBootCacheRef.current === null) {
+    initialBootCacheRef.current = {
+      scope: initialCacheScope,
+      data: initialCacheScope ? readPanelCache<KitchenCacheSnapshot>('kitchen', user?.id, activeBranchId) : null,
+    };
+  }
+  const bootCache = initialBootCacheRef.current.data;
+
+  const [selectedStation, setSelectedStation] = useState(() => bootCache?.selectedStation || 'ALL');
+  const [tickets, setTickets] = useState<KitchenTicketDto[]>(() => bootCache?.tickets ?? []);
+  const [stations, setStations] = useState<KitchenStationDto[]>(() => bootCache?.stations ?? []);
   const [nowMs, setNowMs] = useState(Date.now());
-  const [initialLoaded, setInitialLoaded] = useState(false);
+  const [initialLoaded, setInitialLoaded] = useState(() => Boolean(bootCache));
+  const hydratedScopeRef = useRef(initialCacheScope);
 
   useEffect(() => {
-    setInitialLoaded(false);
+    const scope = user?.id && activeBranchId ? `${user.id}:${activeBranchId}` : '';
+    if (hydratedScopeRef.current === scope) return;
+    hydratedScopeRef.current = scope;
+    const cached = scope ? readPanelCache<KitchenCacheSnapshot>('kitchen', user?.id, activeBranchId) : null;
+    if (cached) {
+      setTickets(cached.tickets ?? []);
+      setStations(cached.stations ?? []);
+      if (cached.selectedStation) setSelectedStation(cached.selectedStation);
+      setInitialLoaded(true);
+    } else {
+      setInitialLoaded(false);
+    }
   }, [activeBranchId, user?.id]);
+
+  useEffect(() => {
+    if (!initialLoaded || !user?.id || !activeBranchId) return;
+    const timer = window.setTimeout(() => {
+      writePanelCache<KitchenCacheSnapshot>('kitchen', user.id, activeBranchId, {
+        tickets: capList(tickets, 200),
+        stations,
+        selectedStation,
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [activeBranchId, initialLoaded, selectedStation, stations, tickets, user?.id]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);

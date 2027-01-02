@@ -272,7 +272,103 @@ function watchPositionBriefly(timeoutMs: number): Promise<{ pos?: GeolocationPos
   });
 }
 
+const GEO_CACHE_KEY = 'kalas:customer:geoCache:v1';
+const GEO_CACHE_TTL_MS = 5 * 60 * 1000;
+
 let cachedCustomerCoords: { lat: number; lng: number; fetchedAt: number } | null = null;
+let inFlightCoordsPromise: Promise<CoordinatesResult> | null = null;
+
+function readFreshCachedCoords(): { lat: number; lng: number } | null {
+  if (cachedCustomerCoords && Date.now() - cachedCustomerCoords.fetchedAt < GEO_CACHE_TTL_MS) {
+    return { lat: cachedCustomerCoords.lat, lng: cachedCustomerCoords.lng };
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.sessionStorage.getItem(GEO_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { lat?: number; lng?: number; fetchedAt?: number };
+        if (
+          typeof parsed.lat === 'number' &&
+          typeof parsed.lng === 'number' &&
+          typeof parsed.fetchedAt === 'number' &&
+          Date.now() - parsed.fetchedAt < GEO_CACHE_TTL_MS
+        ) {
+          cachedCustomerCoords = { lat: parsed.lat, lng: parsed.lng, fetchedAt: parsed.fetchedAt };
+          return { lat: parsed.lat, lng: parsed.lng };
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return null;
+}
+
+function saveCachedCoords(lat: number, lng: number): { lat: number; lng: number } {
+  cachedCustomerCoords = { lat, lng, fetchedAt: Date.now() };
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.setItem(GEO_CACHE_KEY, JSON.stringify(cachedCustomerCoords));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return { lat, lng };
+}
+
+function hasFreshCachedCoordinates(): boolean {
+  return Boolean(readFreshCachedCoords());
+}
+
+async function resolveCoordinatesNow(): Promise<CoordinatesResult> {
+  // Query fast coarse/cached fix and high-accuracy fix in parallel; resolve as soon as either succeeds.
+  const coarsePromise = getPositionOnce({ enableHighAccuracy: false, timeout: 2500, maximumAge: GEO_CACHE_TTL_MS });
+  const precisePromise = getPositionOnce({ enableHighAccuracy: true, timeout: 3500, maximumAge: 120000 });
+
+  const firstSuccess = await new Promise<{ pos?: GeolocationPosition } | null>((resolve) => {
+    let remaining = 2;
+    let settled = false;
+    const check = (res: { pos?: GeolocationPosition; code?: number; message?: string }) => {
+      if (settled) return;
+      if (res.pos) {
+        settled = true;
+        resolve({ pos: res.pos });
+        return;
+      }
+      remaining -= 1;
+      if (remaining === 0) {
+        settled = true;
+        resolve(null);
+      }
+    };
+    void coarsePromise.then(check);
+    void precisePromise.then(check);
+  });
+
+  if (firstSuccess?.pos) {
+    const coords = saveCachedCoords(firstSuccess.pos.coords.latitude, firstSuccess.pos.coords.longitude);
+    return { coords, status: 'granted' };
+  }
+
+  const [coarseRes, preciseRes] = await Promise.all([coarsePromise, precisePromise]);
+  if (preciseRes.code === 1 || coarseRes.code === 1) {
+    const msg = preciseRes.code === 1 ? preciseRes.message : coarseRes.message;
+    const isPolicy = /permissions policy|feature policy/i.test(msg ?? '');
+    return { coords: null, status: isPolicy ? 'policy_blocked' : 'denied', errorDetail: msg };
+  }
+
+  const watched = await watchPositionBriefly(2000);
+  if (watched.pos) {
+    const coords = saveCachedCoords(watched.pos.coords.latitude, watched.pos.coords.longitude);
+    return { coords, status: 'granted' };
+  }
+
+  return {
+    coords: null,
+    status: (watched.code ?? coarseRes.code ?? preciseRes.code) === 3 ? 'timeout' : 'unavailable',
+    errorDetail: watched.message || coarseRes.message || preciseRes.message,
+  };
+}
 
 async function getCurrentCoordinates(forceFresh = false): Promise<CoordinatesResult> {
   if (typeof window !== 'undefined' && !window.isSecureContext) {
@@ -281,56 +377,23 @@ async function getCurrentCoordinates(forceFresh = false): Promise<CoordinatesRes
   if (typeof navigator === 'undefined' || !navigator.geolocation) {
     return { coords: null, status: 'unsupported' };
   }
-  if (!forceFresh && cachedCustomerCoords && Date.now() - cachedCustomerCoords.fetchedAt < 45_000) {
-    return {
-      coords: { lat: cachedCustomerCoords.lat, lng: cachedCustomerCoords.lng },
-      status: 'granted',
-    };
+  if (!forceFresh) {
+    const fresh = readFreshCachedCoords();
+    if (fresh) {
+      return { coords: fresh, status: 'granted' };
+    }
+    if (inFlightCoordsPromise) {
+      return inFlightCoordsPromise;
+    }
   }
 
-  const first = await getPositionOnce({ enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 });
-  if (first.pos) {
-    cachedCustomerCoords = {
-      lat: first.pos.coords.latitude,
-      lng: first.pos.coords.longitude,
-      fetchedAt: Date.now(),
-    };
-    return { coords: { lat: cachedCustomerCoords.lat, lng: cachedCustomerCoords.lng }, status: 'granted' };
-  }
-  if (first.code === 1) {
-    const isPolicy = /permissions policy|feature policy/i.test(first.message ?? '');
-    return { coords: null, status: isPolicy ? 'policy_blocked' : 'denied', errorDetail: first.message };
-  }
-
-  const fallback = await getPositionOnce({ enableHighAccuracy: false, timeout: 6000, maximumAge: 120000 });
-  if (fallback.pos) {
-    cachedCustomerCoords = {
-      lat: fallback.pos.coords.latitude,
-      lng: fallback.pos.coords.longitude,
-      fetchedAt: Date.now(),
-    };
-    return { coords: { lat: cachedCustomerCoords.lat, lng: cachedCustomerCoords.lng }, status: 'granted' };
-  }
-  if (fallback.code === 1) {
-    const isPolicy = /permissions policy|feature policy/i.test(fallback.message ?? '');
-    return { coords: null, status: isPolicy ? 'policy_blocked' : 'denied', errorDetail: fallback.message };
-  }
-
-  const watched = await watchPositionBriefly(4000);
-  if (watched.pos) {
-    cachedCustomerCoords = {
-      lat: watched.pos.coords.latitude,
-      lng: watched.pos.coords.longitude,
-      fetchedAt: Date.now(),
-    };
-    return { coords: { lat: cachedCustomerCoords.lat, lng: cachedCustomerCoords.lng }, status: 'granted' };
-  }
-
-  return {
-    coords: null,
-    status: (watched.code ?? fallback.code ?? first.code) === 3 ? 'timeout' : 'unavailable',
-    errorDetail: watched.message || fallback.message || first.message,
-  };
+  const run = resolveCoordinatesNow().finally(() => {
+    if (inFlightCoordsPromise === run) {
+      inFlightCoordsPromise = null;
+    }
+  });
+  inFlightCoordsPromise = run;
+  return run;
 }
 
 export default function App() {
@@ -420,6 +483,7 @@ export default function App() {
   const [waiterCalledAt, setWaiterCalledAt] = useState<number | null>(() => bootDining?.waiterCalledAt ?? null);
   const [billRequestedAt, setBillRequestedAt] = useState<number | null>(() => bootDining?.billRequestedAt ?? null);
   const [trackedKitchenStatus, setTrackedKitchenStatus] = useState<string | null>(null);
+  const [kitchenStatusByOrderId, setKitchenStatusByOrderId] = useState<Record<string, string>>({});
   const [modalItem, setModalItem] = useState<MenuItemDto | null>(null);
   const [takeAwayMode, setTakeAwayMode] = useState(() => bootDining?.mode === 'TAKEAWAY');
   const [takeAwayLoading, setTakeAwayLoading] = useState(false);
@@ -446,6 +510,7 @@ export default function App() {
     setWaiterCalledAt(null);
     setBillRequestedAt(null);
     setTrackedKitchenStatus(null);
+    setKitchenStatusByOrderId({});
     setQrExpiresAt(null);
     setSelectedRestaurant(null);
     setSections([]);
@@ -847,6 +912,7 @@ export default function App() {
     setWaiterCalledAt(null);
     setBillRequestedAt(null);
     setTrackedKitchenStatus(null);
+    setKitchenStatusByOrderId({});
     setOrderType('TAKEAWAY');
     setSelectedRestaurant(rest);
     setTakeAwayBranches([]);
@@ -942,6 +1008,13 @@ export default function App() {
       const valid = results.filter((o): o is OrderDto & { kitchenStatus?: string | null } => o !== null);
       const alive = valid.filter((o) => !['CANCELLED', 'SERVED'].includes(o.status));
       setSessionOrders(alive);
+      const nextStatusMap: Record<string, string> = {};
+      for (const ord of alive) {
+        if (ord.kitchenStatus) {
+          nextStatusMap[ord.id] = ord.kitchenStatus;
+        }
+      }
+      setKitchenStatusByOrderId(nextStatusMap);
       setTrackedKitchenStatus(alive[alive.length - 1]?.kitchenStatus ?? null);
     } catch {
       // ignore transient failures
@@ -1199,7 +1272,7 @@ export default function App() {
         setTrackedKitchenStatus(null);
         setSection('tracking');
         pushToast('Go to counter to confirm the order', 'success');
-        await loadCustomerAccountData();
+        void loadCustomerAccountData();
         return;
       }
 
@@ -1245,7 +1318,7 @@ export default function App() {
           : `Order ${order.orderNumber} placed!`,
         'success'
       );
-      await Promise.all([loadCustomerAccountData(), loadRestaurantTables(selectedRestaurant)]);
+      void Promise.all([loadCustomerAccountData(), loadRestaurantTables(selectedRestaurant)]);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Checkout failed', 'error');
       throw err;
@@ -1578,6 +1651,8 @@ export default function App() {
             setOrderType(nextType);
             setTakeAwayMode(nextType === 'TAKEAWAY');
           }}
+          hasGrantedLocation={hasFreshCachedCoordinates()}
+          onWarmLocation={() => getCurrentCoordinates(false)}
           onRequestLocation={() => getCurrentCoordinates(true)}
           onPlaceOrder={placeOrder}
         />
@@ -1591,6 +1666,7 @@ export default function App() {
           billRequested={Boolean(activeBillRequest || sessionOrders.some((o) => o.status === 'BILL_REQUESTED'))}
           billRequestedAt={billRequestedAt}
           kitchenStatus={trackedKitchenStatus}
+          kitchenStatusByOrderId={kitchenStatusByOrderId}
           onRequestBill={(o) => requestBill(o)}
           onBrowseMenu={() => setSection('menu')}
         />

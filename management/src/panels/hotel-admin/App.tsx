@@ -15,7 +15,7 @@ import {
   Users,
   UtensilsCrossed,
 } from 'lucide-react';
-import { AppShell, LoginView, type NavSectionItem, PanelLoader, useAuth, usePanelRoute, useRealtimeBranch, useToast } from '../../core/ui';
+import { AppShell, LoginView, type NavSectionItem, PanelLoader, capList, readPanelCache, useAuth, usePanelRoute, useRealtimeBranch, useToast, writePanelCache } from '../../core/ui';
 import type {
   ApprovalRequestDto,
   AuditLogDto,
@@ -124,52 +124,211 @@ const NAV: (NavSectionItem & { id: HotelAdminRoute })[] = [
   { id: 'audit', label: 'Audit Logs', group: 'Money, Guests & Setup', icon: <ScrollText size={16} /> },
 ];
 
+interface HotelAdminCacheSnapshot {
+  dashboard: Record<string, unknown> | null;
+  settings: HotelSettingsDto | null;
+  staff: StaffMemberDto[];
+  categories: MenuCategoryDto[];
+  menuItems: MenuItemDto[];
+  sections: FloorSectionDto[];
+  tables: DiningTableDto[];
+  orders: OrderDto[];
+  tickets: KitchenTicketDto[];
+  stations: KitchenStationDto[];
+  invoices: InvoiceDto[];
+  payments: PaymentDto[];
+  approvals: ApprovalRequestDto[];
+  ingredients: IngredientDto[];
+  stockMovements: StockMovementDto[];
+  expenses: ExpenseDto[];
+  cashShifts: CashShiftDto[];
+  finance: Record<string, unknown> | null;
+  customers: CustomerProfileDto[];
+  feedbacks: FeedbackDto[];
+  waiterCalls: WaiterCallDto[];
+  auditLogs: AuditLogDto[];
+  coupons: PromoCouponDto[];
+  campaigns: CampaignRecordDto[];
+  staffShifts: StaffShiftLogDto[];
+  zReport: ZReportDto | null;
+  dayCloses: DayCloseRecordDto[];
+  gstr1: Gstr1SummaryDto | null;
+  reportsLoaded?: boolean;
+}
+
 export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode } = {}) {
   const { api, user, loading, activeBranchId, accessToken } = useAuth();
   const { pushToast } = useToast();
   const [section, setSection] = usePanelRoute(ROUTES, 'dashboard');
 
-  const [dashboard, setDashboard] = useState<Record<string, unknown> | null>(null);
-  const [settings, setSettings] = useState<HotelSettingsDto | null>(null);
-  const [staff, setStaff] = useState<StaffMemberDto[]>([]);
-  const [categories, setCategories] = useState<MenuCategoryDto[]>([]);
-  const [menuItems, setMenuItems] = useState<MenuItemDto[]>([]);
-  const [sections, setSections] = useState<FloorSectionDto[]>([]);
-  const [tables, setTables] = useState<DiningTableDto[]>([]);
-  const [orders, setOrders] = useState<OrderDto[]>([]);
-  const [tickets, setTickets] = useState<KitchenTicketDto[]>([]);
-  const [stations, setStations] = useState<KitchenStationDto[]>([]);
-  const [invoices, setInvoices] = useState<InvoiceDto[]>([]);
-  const [payments, setPayments] = useState<PaymentDto[]>([]);
-  const [approvals, setApprovals] = useState<ApprovalRequestDto[]>([]);
-  const [ingredients, setIngredients] = useState<IngredientDto[]>([]);
-  const [stockMovements, setStockMovements] = useState<StockMovementDto[]>([]);
-  const [expenses, setExpenses] = useState<ExpenseDto[]>([]);
-  const [cashShifts, setCashShifts] = useState<CashShiftDto[]>([]);
-  const [finance, setFinance] = useState<Record<string, unknown> | null>(null);
-  const [customers, setCustomers] = useState<CustomerProfileDto[]>([]);
-  const [feedbacks, setFeedbacks] = useState<FeedbackDto[]>([]);
-  const [waiterCalls, setWaiterCalls] = useState<WaiterCallDto[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLogDto[]>([]);
-  const [coupons, setCoupons] = useState<PromoCouponDto[]>([]);
-  const [campaigns, setCampaigns] = useState<CampaignRecordDto[]>([]);
-  const [staffShifts, setStaffShifts] = useState<StaffShiftLogDto[]>([]);
-  const [zReport, setZReport] = useState<ZReportDto | null>(null);
-  const [dayCloses, setDayCloses] = useState<DayCloseRecordDto[]>([]);
-  const [gstr1, setGstr1] = useState<Gstr1SummaryDto | null>(null);
+  const initialCacheScope = user?.id && activeBranchId ? `${user.id}:${activeBranchId}` : '';
+  const initialBootCacheRef = useRef<{ scope: string; data: HotelAdminCacheSnapshot | null } | null>(null);
+  if (initialBootCacheRef.current === null) {
+    initialBootCacheRef.current = {
+      scope: initialCacheScope,
+      data: initialCacheScope ? readPanelCache<HotelAdminCacheSnapshot>('hotel-admin', user?.id, activeBranchId) : null,
+    };
+  }
+  const bootCache = initialBootCacheRef.current.data;
+
+  const [dashboard, setDashboard] = useState<Record<string, unknown> | null>(() => bootCache?.dashboard ?? null);
+  const [settings, setSettings] = useState<HotelSettingsDto | null>(() => bootCache?.settings ?? null);
+  const [staff, setStaff] = useState<StaffMemberDto[]>(() => bootCache?.staff ?? []);
+  const [categories, setCategories] = useState<MenuCategoryDto[]>(() => bootCache?.categories ?? []);
+  const [menuItems, setMenuItems] = useState<MenuItemDto[]>(() => bootCache?.menuItems ?? []);
+  const [sections, setSections] = useState<FloorSectionDto[]>(() => bootCache?.sections ?? []);
+  const [tables, setTables] = useState<DiningTableDto[]>(() => bootCache?.tables ?? []);
+  const [orders, setOrders] = useState<OrderDto[]>(() => bootCache?.orders ?? []);
+  const [tickets, setTickets] = useState<KitchenTicketDto[]>(() => bootCache?.tickets ?? []);
+  const [stations, setStations] = useState<KitchenStationDto[]>(() => bootCache?.stations ?? []);
+  const [invoices, setInvoices] = useState<InvoiceDto[]>(() => bootCache?.invoices ?? []);
+  const [payments, setPayments] = useState<PaymentDto[]>(() => bootCache?.payments ?? []);
+  const [approvals, setApprovals] = useState<ApprovalRequestDto[]>(() => bootCache?.approvals ?? []);
+  const [ingredients, setIngredients] = useState<IngredientDto[]>(() => bootCache?.ingredients ?? []);
+  const [stockMovements, setStockMovements] = useState<StockMovementDto[]>(() => bootCache?.stockMovements ?? []);
+  const [expenses, setExpenses] = useState<ExpenseDto[]>(() => bootCache?.expenses ?? []);
+  const [cashShifts, setCashShifts] = useState<CashShiftDto[]>(() => bootCache?.cashShifts ?? []);
+  const [finance, setFinance] = useState<Record<string, unknown> | null>(() => bootCache?.finance ?? null);
+  const [customers, setCustomers] = useState<CustomerProfileDto[]>(() => bootCache?.customers ?? []);
+  const [feedbacks, setFeedbacks] = useState<FeedbackDto[]>(() => bootCache?.feedbacks ?? []);
+  const [waiterCalls, setWaiterCalls] = useState<WaiterCallDto[]>(() => bootCache?.waiterCalls ?? []);
+  const [auditLogs, setAuditLogs] = useState<AuditLogDto[]>(() => bootCache?.auditLogs ?? []);
+  const [coupons, setCoupons] = useState<PromoCouponDto[]>(() => bootCache?.coupons ?? []);
+  const [campaigns, setCampaigns] = useState<CampaignRecordDto[]>(() => bootCache?.campaigns ?? []);
+  const [staffShifts, setStaffShifts] = useState<StaffShiftLogDto[]>(() => bootCache?.staffShifts ?? []);
+  const [zReport, setZReport] = useState<ZReportDto | null>(() => bootCache?.zReport ?? null);
+  const [dayCloses, setDayCloses] = useState<DayCloseRecordDto[]>(() => bootCache?.dayCloses ?? []);
+  const [gstr1, setGstr1] = useState<Gstr1SummaryDto | null>(() => bootCache?.gstr1 ?? null);
   const [dataLoading, setDataLoading] = useState(false);
-  const [initialLoaded, setInitialLoaded] = useState(false);
+  const [initialLoaded, setInitialLoaded] = useState(() => Boolean(bootCache));
   const [loadError, setLoadError] = useState<string | null>(null);
   const reportsLoadedRef = useRef(false);
+  const hydratedScopeRef = useRef(initialCacheScope);
   const pendingScopesRef = useRef<Set<'live' | 'tickets' | 'billing' | 'dashboard'>>(new Set());
   const debounceTimerRef = useRef<number | null>(null);
   const prevConnectedRef = useRef(false);
 
   useEffect(() => {
-    setInitialLoaded(false);
-    reportsLoadedRef.current = false;
+    const scope = user?.id && activeBranchId ? `${user.id}:${activeBranchId}` : '';
+    if (hydratedScopeRef.current === scope) return;
+    hydratedScopeRef.current = scope;
     pendingScopesRef.current.clear();
+    const cached = scope ? readPanelCache<HotelAdminCacheSnapshot>('hotel-admin', user?.id, activeBranchId) : null;
+    if (cached) {
+      setDashboard(cached.dashboard ?? null);
+      setSettings(cached.settings ?? null);
+      setStaff(cached.staff ?? []);
+      setCategories(cached.categories ?? []);
+      setMenuItems(cached.menuItems ?? []);
+      setSections(cached.sections ?? []);
+      setTables(cached.tables ?? []);
+      setOrders(cached.orders ?? []);
+      setTickets(cached.tickets ?? []);
+      setStations(cached.stations ?? []);
+      setInvoices(cached.invoices ?? []);
+      setPayments(cached.payments ?? []);
+      setApprovals(cached.approvals ?? []);
+      setIngredients(cached.ingredients ?? []);
+      setStockMovements(cached.stockMovements ?? []);
+      setExpenses(cached.expenses ?? []);
+      setCashShifts(cached.cashShifts ?? []);
+      setFinance(cached.finance ?? null);
+      setCustomers(cached.customers ?? []);
+      setFeedbacks(cached.feedbacks ?? []);
+      setWaiterCalls(cached.waiterCalls ?? []);
+      setAuditLogs(cached.auditLogs ?? []);
+      setCoupons(cached.coupons ?? []);
+      setCampaigns(cached.campaigns ?? []);
+      setStaffShifts(cached.staffShifts ?? []);
+      setZReport(cached.zReport ?? null);
+      setDayCloses(cached.dayCloses ?? []);
+      setGstr1(cached.gstr1 ?? null);
+      reportsLoadedRef.current = false;
+      setInitialLoaded(true);
+    } else {
+      reportsLoadedRef.current = false;
+      setInitialLoaded(false);
+    }
   }, [activeBranchId, user?.id]);
+
+  useEffect(() => {
+    if (!initialLoaded || !user?.id || !activeBranchId) return;
+    const timer = window.setTimeout(() => {
+      const snapshot: HotelAdminCacheSnapshot = {
+        dashboard,
+        settings,
+        staff,
+        categories,
+        menuItems,
+        sections,
+        tables,
+        orders: capList(orders, 150),
+        tickets: capList(tickets, 150),
+        stations,
+        invoices: capList(invoices, 150),
+        payments: capList(payments, 150),
+        approvals: capList(approvals, 100),
+        ingredients,
+        stockMovements: capList(stockMovements, 100),
+        expenses: capList(expenses, 150),
+        cashShifts: capList(cashShifts, 60),
+        finance,
+        customers: capList(customers, 200),
+        feedbacks: capList(feedbacks, 100),
+        waiterCalls: capList(waiterCalls, 100),
+        auditLogs: capList(auditLogs, 100),
+        coupons,
+        campaigns,
+        staffShifts: capList(staffShifts, 100),
+        zReport,
+        dayCloses: capList(dayCloses, 60),
+        gstr1,
+        reportsLoaded: reportsLoadedRef.current,
+      };
+      writePanelCache('hotel-admin', user.id, activeBranchId, snapshot, () => ({
+        ...snapshot,
+        auditLogs: [],
+        stockMovements: [],
+        customers: capList(customers, 50),
+        orders: capList(orders, 60),
+        invoices: capList(invoices, 60),
+        payments: capList(payments, 60),
+      }));
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [
+    activeBranchId,
+    approvals,
+    auditLogs,
+    campaigns,
+    cashShifts,
+    categories,
+    coupons,
+    customers,
+    dashboard,
+    dayCloses,
+    expenses,
+    feedbacks,
+    finance,
+    gstr1,
+    ingredients,
+    initialLoaded,
+    invoices,
+    menuItems,
+    orders,
+    payments,
+    sections,
+    settings,
+    staff,
+    staffShifts,
+    stations,
+    stockMovements,
+    tables,
+    tickets,
+    user?.id,
+    waiterCalls,
+    zReport,
+  ]);
 
   const bQuery = activeBranchId ? `?branchId=${encodeURIComponent(activeBranchId)}` : '';
   const scopedQuery = bQuery;

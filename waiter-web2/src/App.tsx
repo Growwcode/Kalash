@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ClipboardList,
   Flame,
@@ -10,11 +10,14 @@ import {
 import {
   AppShell,
   LoginView,
+  capList,
+  readPanelCache,
   useAuth,
   useOfflineQueue,
   usePanelRoute,
   useRealtimeBranch,
   useToast,
+  writePanelCache,
 } from './core/ui';
 import { VariationAddonModal, type WaiterSelectedLine } from './VariationAddonModal';
 import type { DiningTableDto, MenuCategoryDto, MenuItemDto, OrderDto, WaiterCallDto } from './core/contracts';
@@ -53,20 +56,44 @@ const NAV: { id: WaiterRoute; label: string; icon: React.ReactNode }[] = [
   { id: 'profile', label: 'My Shift / Profile', icon: <User size={16} /> },
 ];
 
+interface WaiterCacheSnapshot {
+  tables: DiningTableDto[];
+  categories: MenuCategoryDto[];
+  menuItems: MenuItemDto[];
+  orders: OrderDto[];
+  waiterCalls: WaiterCallDto[];
+  notifications: { id: string; text: string; time: string; kind?: 'call' | 'kitchen' | 'order' }[];
+  selectedTableId?: string;
+}
+
 export default function App() {
   const { api, user, loading, activeBranchId, accessToken } = useAuth();
   const { pushToast } = useToast();
   const offline = useOfflineQueue('kalas:waiter:outbox', api);
 
-  const [section, setSection] = usePanelRoute(ROUTES, 'my-orders');
-  const [tables, setTables] = useState<DiningTableDto[]>([]);
-  const [categories, setCategories] = useState<MenuCategoryDto[]>([]);
-  const [menuItems, setMenuItems] = useState<MenuItemDto[]>([]);
-  const [orders, setOrders] = useState<OrderDto[]>([]);
-  const [waiterCalls, setWaiterCalls] = useState<WaiterCallDto[]>([]);
-  const [notifications, setNotifications] = useState<{ id: string; text: string; time: string; kind?: 'call' | 'kitchen' | 'order' }[]>([]);
+  const initialCacheScope = user?.id && activeBranchId ? `${user.id}:${activeBranchId}` : '';
+  const initialBootCacheRef = useRef<{ scope: string; data: WaiterCacheSnapshot | null } | null>(null);
+  if (initialBootCacheRef.current === null) {
+    initialBootCacheRef.current = {
+      scope: initialCacheScope,
+      data: initialCacheScope ? readPanelCache<WaiterCacheSnapshot>('waiter', user?.id, activeBranchId) : null,
+    };
+  }
+  const bootCache = initialBootCacheRef.current.data;
 
-  const [selectedTableId, setSelectedTableId] = useState('');
+  const [section, setSection] = usePanelRoute(ROUTES, 'my-orders');
+  const [tables, setTables] = useState<DiningTableDto[]>(() => bootCache?.tables ?? []);
+  const [categories, setCategories] = useState<MenuCategoryDto[]>(() => bootCache?.categories ?? []);
+  const [menuItems, setMenuItems] = useState<MenuItemDto[]>(() => bootCache?.menuItems ?? []);
+  const [orders, setOrders] = useState<OrderDto[]>(() => bootCache?.orders ?? []);
+  const [waiterCalls, setWaiterCalls] = useState<WaiterCallDto[]>(() => bootCache?.waiterCalls ?? []);
+  const [notifications, setNotifications] = useState<{ id: string; text: string; time: string; kind?: 'call' | 'kitchen' | 'order' }[]>(
+    () => bootCache?.notifications ?? []
+  );
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(() => Boolean(bootCache));
+  const hydratedScopeRef = useRef(initialCacheScope);
+
+  const [selectedTableId, setSelectedTableId] = useState(() => bootCache?.selectedTableId ?? '');
   const [selectedChairNumbers, setSelectedChairNumbers] = useState<number[]>([]);
   const [draftLines, setDraftLines] = useState<WaiterDraftLine[]>(() => {
     try {
@@ -84,6 +111,41 @@ export default function App() {
     localStorage.setItem('kalas:waiter:draft', JSON.stringify(draftLines));
   }, [draftLines]);
 
+  useEffect(() => {
+    const scope = user?.id && activeBranchId ? `${user.id}:${activeBranchId}` : '';
+    if (hydratedScopeRef.current === scope) return;
+    hydratedScopeRef.current = scope;
+    const cached = scope ? readPanelCache<WaiterCacheSnapshot>('waiter', user?.id, activeBranchId) : null;
+    if (cached) {
+      setTables(cached.tables ?? []);
+      setCategories(cached.categories ?? []);
+      setMenuItems(cached.menuItems ?? []);
+      setOrders(cached.orders ?? []);
+      setWaiterCalls(cached.waiterCalls ?? []);
+      setNotifications(cached.notifications ?? []);
+      if (cached.selectedTableId) setSelectedTableId(cached.selectedTableId);
+      setHasLoadedOnce(true);
+    } else {
+      setHasLoadedOnce(false);
+    }
+  }, [activeBranchId, user?.id]);
+
+  useEffect(() => {
+    if (!hasLoadedOnce || !user?.id || !activeBranchId) return;
+    const timer = window.setTimeout(() => {
+      writePanelCache<WaiterCacheSnapshot>('waiter', user.id, activeBranchId, {
+        tables,
+        categories,
+        menuItems,
+        orders: capList(orders, 150),
+        waiterCalls: capList(waiterCalls, 100),
+        notifications: capList(notifications, 30),
+        selectedTableId,
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [activeBranchId, categories, hasLoadedOnce, menuItems, notifications, orders, selectedTableId, tables, user?.id, waiterCalls]);
+
   const loadData = useCallback(async () => {
     if (!user || !activeBranchId) return;
     try {
@@ -99,8 +161,7 @@ export default function App() {
       setMenuItems(items);
       setOrders(ords);
       setWaiterCalls(calls);
-      localStorage.removeItem('kalas:waiter:cachedMenu');
-      localStorage.removeItem('kalas:waiter:cachedTables');
+      setHasLoadedOnce(true);
       if (!selectedTableId && tbls.length > 0) {
         setSelectedTableId((tbls.find((t) => t.status === 'AVAILABLE') ?? tbls[0]).id);
       }

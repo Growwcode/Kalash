@@ -28,11 +28,14 @@ import {
   LoginView,
   Modal,
   PanelLoader,
+  capList,
+  readPanelCache,
   useAuth,
   useOfflineQueue,
   usePanelRoute,
   useRealtimeBranch,
   useToast,
+  writePanelCache,
 } from '../../core/ui';
 import { createIdempotencyKey, formatMoneyMinor } from '../../core/permissions';
 import { hasOpenModal, isTypingTarget } from '../../core/kbdNav';
@@ -124,6 +127,21 @@ interface ActivePosContext {
   tableId: string;
   chairNumbers: number[];
   editingOrderId: string | null;
+}
+
+interface CashierCacheSnapshot {
+  categories: MenuCategoryDto[];
+  menuItems: MenuItemDto[];
+  sections: FloorSectionDto[];
+  tables: DiningTableDto[];
+  orders: OrderDto[];
+  invoices: InvoiceDto[];
+  payments: PaymentDto[];
+  shifts: CashShiftDto[];
+  tickets: KitchenTicketDto[];
+  waiterCalls: WaiterCallDto[];
+  staffList: StaffMemberDto[];
+  hotelSettings: HotelSettingsDto | null;
 }
 
 function buildSlotKey(ot: OrderType, tblId: string, chairs: number[], editingOrderId?: string | null): string {
@@ -270,24 +288,99 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     });
   }, []);
 
-  const [categories, setCategories] = useState<MenuCategoryDto[]>([]);
-  const [menuItems, setMenuItems] = useState<MenuItemDto[]>([]);
-  const [sections, setSections] = useState<FloorSectionDto[]>([]);
-  const [tables, setTables] = useState<DiningTableDto[]>([]);
-  const [orders, setOrders] = useState<OrderDto[]>([]);
-  const [invoices, setInvoices] = useState<InvoiceDto[]>([]);
-  const [payments, setPayments] = useState<PaymentDto[]>([]);
-  const [shifts, setShifts] = useState<CashShiftDto[]>([]);
-  const [tickets, setTickets] = useState<KitchenTicketDto[]>([]);
-  const [waiterCalls, setWaiterCalls] = useState<WaiterCallDto[]>([]);
+  const initialCacheScope = user?.id && activeBranchId ? `${user.id}:${activeBranchId}` : '';
+  const initialBootCacheRef = useRef<{ scope: string; data: CashierCacheSnapshot | null } | null>(null);
+  if (initialBootCacheRef.current === null) {
+    initialBootCacheRef.current = {
+      scope: initialCacheScope,
+      data: initialCacheScope ? readPanelCache<CashierCacheSnapshot>('cashier', user?.id, activeBranchId) : null,
+    };
+  }
+  const bootCache = initialBootCacheRef.current.data;
+
+  const [categories, setCategories] = useState<MenuCategoryDto[]>(() => bootCache?.categories ?? []);
+  const [menuItems, setMenuItems] = useState<MenuItemDto[]>(() => bootCache?.menuItems ?? []);
+  const [sections, setSections] = useState<FloorSectionDto[]>(() => bootCache?.sections ?? []);
+  const [tables, setTables] = useState<DiningTableDto[]>(() => bootCache?.tables ?? []);
+  const [orders, setOrders] = useState<OrderDto[]>(() => bootCache?.orders ?? []);
+  const [invoices, setInvoices] = useState<InvoiceDto[]>(() => bootCache?.invoices ?? []);
+  const [payments, setPayments] = useState<PaymentDto[]>(() => bootCache?.payments ?? []);
+  const [shifts, setShifts] = useState<CashShiftDto[]>(() => bootCache?.shifts ?? []);
+  const [tickets, setTickets] = useState<KitchenTicketDto[]>(() => bootCache?.tickets ?? []);
+  const [waiterCalls, setWaiterCalls] = useState<WaiterCallDto[]>(() => bootCache?.waiterCalls ?? []);
   const [kotLoadError, setKotLoadError] = useState<string | null>(null);
-  const [initialLoaded, setInitialLoaded] = useState(false);
+  const [initialLoaded, setInitialLoaded] = useState(() => Boolean(bootCache));
+  const [staffList, setStaffList] = useState<StaffMemberDto[]>(() => bootCache?.staffList ?? []);
+  const [hotelSettings, setHotelSettings] = useState<HotelSettingsDto | null>(() => bootCache?.hotelSettings ?? null);
+  const hydratedCacheScopeRef = useRef(initialCacheScope);
 
   useEffect(() => {
-    setInitialLoaded(false);
+    const scope = user?.id && activeBranchId ? `${user.id}:${activeBranchId}` : '';
+    if (hydratedCacheScopeRef.current === scope) return;
+    hydratedCacheScopeRef.current = scope;
+    const cached = scope ? readPanelCache<CashierCacheSnapshot>('cashier', user?.id, activeBranchId) : null;
+    if (cached) {
+      setCategories(cached.categories ?? []);
+      setMenuItems(cached.menuItems ?? []);
+      setSections(cached.sections ?? []);
+      setTables(cached.tables ?? []);
+      setOrders(cached.orders ?? []);
+      setInvoices(cached.invoices ?? []);
+      setPayments(cached.payments ?? []);
+      setShifts(cached.shifts ?? []);
+      setTickets(cached.tickets ?? []);
+      setWaiterCalls(cached.waiterCalls ?? []);
+      setStaffList(cached.staffList ?? []);
+      setHotelSettings(cached.hotelSettings ?? null);
+      setInitialLoaded(true);
+    } else {
+      setInitialLoaded(false);
+    }
   }, [activeBranchId, user?.id]);
-  const [staffList, setStaffList] = useState<StaffMemberDto[]>([]);
-  const [hotelSettings, setHotelSettings] = useState<HotelSettingsDto | null>(null);
+
+  useEffect(() => {
+    if (!initialLoaded || !user?.id || !activeBranchId) return;
+    const timer = window.setTimeout(() => {
+      const snapshot: CashierCacheSnapshot = {
+        categories,
+        menuItems,
+        sections,
+        tables,
+        orders: capList(orders, 150),
+        invoices: capList(invoices, 150),
+        payments: capList(payments, 150),
+        shifts: capList(shifts, 60),
+        tickets: capList(tickets, 150),
+        waiterCalls: capList(waiterCalls, 100),
+        staffList,
+        hotelSettings,
+      };
+      writePanelCache('cashier', user.id, activeBranchId, snapshot, () => ({
+        ...snapshot,
+        orders: capList(orders, 60),
+        invoices: capList(invoices, 60),
+        payments: capList(payments, 60),
+        tickets: capList(tickets, 60),
+      }));
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [
+    activeBranchId,
+    categories,
+    hotelSettings,
+    initialLoaded,
+    invoices,
+    menuItems,
+    orders,
+    payments,
+    sections,
+    shifts,
+    staffList,
+    tables,
+    tickets,
+    user?.id,
+    waiterCalls,
+  ]);
 
   const [modalItem, setModalItem] = useState<MenuItemDto | null>(null);
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceDto | null>(null);
@@ -550,6 +643,13 @@ export default function App({ panelSwitcher }: { panelSwitcher?: React.ReactNode
     setSelectedChairNumbers(activeCtx?.chairNumbers ?? []);
     setEditingOrder(null);
     pendingRestoreOrderIdRef.current = activeCtx?.editingOrderId ?? null;
+    if (activeCtx?.editingOrderId && orders.length > 0) {
+      const cachedOrd = orders.find((o) => o.id === activeCtx.editingOrderId);
+      if (cachedOrd && !['PAID', 'CANCELLED', 'HOLD', 'DRAFT'].includes(cachedOrd.status)) {
+        setEditingOrder(cachedOrd);
+        pendingRestoreOrderIdRef.current = null;
+      }
+    }
     setDraftsBySlot(loadStoredDrafts(activeBranchId));
     setHydratedBranchId(activeBranchId);
   }, [activeBranchId]);
