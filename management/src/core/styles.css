@@ -294,8 +294,8 @@ button, input, select, textarea { font-family: inherit; }
 
 .kds-list-pane {
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid #d1d5db;
+  border-radius: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -307,13 +307,13 @@ button, input, select, textarea { font-family: inherit; }
   align-items: center;
   justify-content: space-between;
   padding: 10px 14px;
-  background: #fafafa;
-  border-bottom: 1px solid var(--border);
+  background: #f3f4f6;
+  border-bottom: 1px solid #d1d5db;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #6b7280;
+  color: #4b5563;
   flex-shrink: 0;
 }
 
@@ -321,53 +321,111 @@ button, input, select, textarea { font-family: inherit; }
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  background: #ffffff;
 }
 
 .kds-order-item {
   width: 100%;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
+  gap: 10px;
+  padding: 13px 14px;
   border: none;
-  border-bottom: 1px solid #f0f1f3;
   border-left: 3px solid transparent;
+  border-bottom: 1px solid #d1d5db;
+  border-radius: 0;
   background: #ffffff;
+  color: #111827;
   text-align: left;
   cursor: pointer;
+  box-shadow: none;
   transition: background 0.1s ease;
 }
 
-.kds-order-item:last-child { border-bottom: none; }
-.kds-order-item:hover { background: #f9fafb; }
+.kds-order-item:nth-child(even) { background: #f8fafc; }
+.kds-order-item:last-child { border-bottom: 1px solid #d1d5db; }
+.kds-order-item:hover { background: #f1f5f9; }
+
 .kds-order-item.selected {
-  background: #fff6f6;
-  border-left-color: #d92b2b;
+  background: #e2e8f0;
+  color: #0f172a;
+  border-left: 4px solid #b91c1c;
+  border-bottom-color: #94a3b8;
 }
 
-.kds-order-item-main { min-width: 0; }
+.kds-order-item.selected:hover {
+  background: #e2e8f0;
+}
+
+.kds-order-item-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.kds-area-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  line-height: 1.45;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: #e5e7eb;
+  color: #1f2937;
+  border: 1px solid #cbd5e1;
+}
+
+.kds-order-item.selected .kds-area-pill {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: #94a3b8;
+}
+
 .kds-order-num {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 700;
   color: #111827;
+  line-height: 1.25;
   font-variant-numeric: tabular-nums;
 }
 
+.kds-order-item.selected .kds-order-num {
+  color: #0f172a;
+}
+
 .kds-order-sub {
-  margin-top: 3px;
-  font-size: 12.5px;
+  margin-top: 0;
+  font-size: 12px;
   color: #4b5563;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.kds-order-item.selected .kds-order-sub {
+  color: #334155;
 }
 
 .kds-order-item-side {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 4px;
+  gap: 5px;
   flex-shrink: 0;
 }
 
@@ -375,45 +433,54 @@ button, input, select, textarea { font-family: inherit; }
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 5px;
+  padding: 2px 7px;
+  border-radius: 0;
+  border: 1px solid transparent;
   white-space: nowrap;
 }
 
 .kds-status-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: 0;
   flex-shrink: 0;
 }
 
-.kds-status-tag.pending { background: #fef3c7; color: #92400e; }
+.kds-status-tag.pending { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
 .kds-status-tag.pending .kds-status-dot { background: #d97706; }
 
-.kds-status-tag.cooking { background: #eff6ff; color: #1d4ed8; }
+.kds-status-tag.cooking { background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; }
 .kds-status-tag.cooking .kds-status-dot { background: #2563eb; }
 
 .kds-status-tag.ready,
-.kds-status-tag.done { background: #dcfce7; color: #15803d; }
+.kds-status-tag.done { background: #f3f4f6; color: #18181b; border-color: #d1d5db; }
 .kds-status-tag.ready .kds-status-dot,
-.kds-status-tag.done .kds-status-dot { background: #16a34a; }
+.kds-status-tag.done .kds-status-dot { background: #18181b; }
+
+.kds-order-item.selected .kds-status-tag.ready,
+.kds-order-item.selected .kds-status-tag.done { background: #ffffff; color: #0f172a; border-color: #94a3b8; }
+.kds-order-item.selected .kds-status-tag.ready .kds-status-dot,
+.kds-order-item.selected .kds-status-tag.done .kds-status-dot { background: #0f172a; }
 
 .kds-elapsed {
   font-size: 11.5px;
   font-weight: 600;
-  color: #6b7280;
+  color: #4b5563;
   font-variant-numeric: tabular-nums;
 }
 
+.kds-order-item.selected .kds-elapsed { color: #334155; }
+
 .kds-elapsed.delayed { color: #dc2626; }
+.kds-order-item.selected .kds-elapsed.delayed { color: #b91c1c; }
 
 .kds-detail-pane {
   background: #ffffff;
   color: #111827;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid #d1d5db;
+  border-radius: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -511,7 +578,7 @@ button, input, select, textarea { font-family: inherit; }
   background: #fffbeb;
   color: #92400e;
   font-size: 12px;
-  border-radius: 0 4px 4px 0;
+  border-radius: 0;
 }
 
 .kds-mobile-back {
@@ -520,8 +587,8 @@ button, input, select, textarea { font-family: inherit; }
   gap: 6px;
   margin-bottom: 10px;
   padding: 5px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
+  border-radius: 0;
+  border: 1px solid #d1d5db;
   background: #f9fafb;
   color: #111827;
   font-size: 12.5px;
@@ -542,7 +609,7 @@ button, input, select, textarea { font-family: inherit; }
 
 .kds-action-btn {
   padding: 10px 20px;
-  border-radius: 7px;
+  border-radius: 0;
   border: none;
   font-size: 13.5px;
   font-weight: 600;

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import type { KalasApiClient } from '../../../core/api';
-import { formatElapsedSeconds, formatTableWithArea } from '../../../core/permissions';
+import { formatElapsedSeconds } from '../../../core/permissions';
 import type { KitchenTicketDto } from '../../../core/contracts';
 
 function isTicketDelayed(kt: KitchenTicketDto, nowMs: number): boolean {
@@ -9,14 +9,33 @@ function isTicketDelayed(kt: KitchenTicketDto, nowMs: number): boolean {
   return formatElapsedSeconds(kt.createdAt, nowMs).seconds > kt.targetPrepMinutes * 60;
 }
 
-function formatChannelLabel(orderType: string, tableNumber?: string | null, sectionName?: string | null): string {
-  const tableLabel = formatTableWithArea(tableNumber, sectionName);
-  if (tableLabel) return tableLabel;
+function formatTableOnly(orderType: string, tableNumber?: string | null): string {
+  const raw = String(tableNumber ?? '').trim();
+  if (raw && raw !== 'NA') return /^table\b/i.test(raw) ? raw : `Table ${raw}`;
   if (orderType === 'DINE_IN') return 'Dine-In (NA)';
   if (orderType === 'DELIVERY') return 'Delivery';
   if (orderType === 'TAKEAWAY') return 'Takeaway';
   if (orderType === 'ONLINE_PICKUP') return 'Pickup';
   return orderType.replace(/_/g, ' ');
+}
+
+function areaBadgeLabel(orderType: string, sectionName?: string | null): string {
+  const clean = String(sectionName ?? '').trim();
+  if (clean) return clean;
+  if (orderType === 'DINE_IN') return 'Dine-In';
+  if (orderType === 'DELIVERY') return 'Delivery';
+  if (orderType === 'TAKEAWAY') return 'Takeaway';
+  if (orderType === 'ONLINE_PICKUP') return 'Pickup';
+  return orderType.replace(/_/g, ' ');
+}
+
+function areaToneClass(label: string): string {
+  const str = label.trim().toLowerCase();
+  let hash = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    hash = (hash * 31 + str.charCodeAt(i)) % 5;
+  }
+  return `tone-${Math.abs(hash)}`;
 }
 
 function formatDurationCompact(seconds: number): string {
@@ -204,20 +223,24 @@ export function KitchenStatusPage({
                   (sum, kt) => sum + kt.items.reduce((s, i) => s + i.quantity, 0),
                   0
                 );
+                const areaLabel = areaBadgeLabel(group.orderType, group.sectionName);
+                const areaTone = areaToneClass(areaLabel);
+                const tableTitle = formatTableOnly(group.orderType, group.tableNumber);
                 return (
                   <button
                     key={group.orderKey}
                     type="button"
-                    className={`kds-order-item${isSelected ? ' selected' : ''}`}
+                    className={`kds-order-item ${areaTone}${isSelected ? ' selected' : ''}`}
                     onClick={() => {
                       setSelectedOrderKey(group.orderKey);
                       setMobileDetailOpen(true);
                     }}
                   >
                     <div className="kds-order-item-main">
-                      <div className="kds-order-num">#{group.orderNumber}</div>
+                      <span className={`kds-area-pill ${areaTone}`}>{areaLabel}</span>
+                      <div className="kds-order-num">{tableTitle}</div>
                       <div className="kds-order-sub">
-                        {formatChannelLabel(group.orderType, group.tableNumber, group.sectionName)}
+                        #{group.orderNumber}
                         <span aria-hidden="true"> · </span>
                         {dishCount} {dishCount === 1 ? 'item' : 'items'}
                       </div>
@@ -264,9 +287,14 @@ export function KitchenStatusPage({
                       </button>
                       <div className="kds-detail-head-row">
                         <div className="kds-detail-title-group">
-                          <h2 className="kds-detail-title">
-                            {formatChannelLabel(selectedGroup.orderType, selectedGroup.tableNumber, selectedGroup.sectionName)}
-                          </h2>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <span className={`kds-area-pill ${areaToneClass(areaBadgeLabel(selectedGroup.orderType, selectedGroup.sectionName))}`}>
+                              {areaBadgeLabel(selectedGroup.orderType, selectedGroup.sectionName)}
+                            </span>
+                            <h2 className="kds-detail-title" style={{ margin: 0 }}>
+                              {formatTableOnly(selectedGroup.orderType, selectedGroup.tableNumber)}
+                            </h2>
+                          </div>
                           <div className="kds-detail-sub">
                             <span>Order #{selectedGroup.orderNumber}</span>
                             <span aria-hidden="true">·</span>
