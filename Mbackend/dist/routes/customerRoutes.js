@@ -29,6 +29,38 @@ customerRouter.get('/public/panel-config/customer', (_req, res) => {
         enableDemoLogin: env.customerPanel.enableDemoLogin,
     });
 });
+function buildWebsiteConfig(hotel, branch, businessName) {
+    const rawWebsite = (hotel?.website && typeof hotel.website === 'object') ? hotel.website : {};
+    return {
+        templateStyle: ['forest', 'classic', 'bistro', 'dark'].includes(String(rawWebsite.templateStyle))
+            ? String(rawWebsite.templateStyle)
+            : 'forest',
+        primaryBgColor: String(rawWebsite.primaryBgColor || ''),
+        surfaceBgColor: String(rawWebsite.surfaceBgColor || ''),
+        accentColor: String(rawWebsite.accentColor || ''),
+        textColor: String(rawWebsite.textColor || ''),
+        headline: String(rawWebsite.headline || businessName),
+        tagline: String(rawWebsite.tagline || hotel?.receiptHeader || ''),
+        aboutText: String(rawWebsite.aboutText || ''),
+        logoImageUrl: String(rawWebsite.logoImageUrl || ''),
+        heroImageUrl: String(rawWebsite.heroImageUrl || ''),
+        experienceTitle: String(rawWebsite.experienceTitle || 'More Than Just a Meal'),
+        experienceText: String(rawWebsite.experienceText || rawWebsite.aboutText || ''),
+        experienceImageUrl: String(rawWebsite.experienceImageUrl || ''),
+        experienceSecondaryImageUrl: String(rawWebsite.experienceSecondaryImageUrl || ''),
+        galleryImageUrls: Array.isArray(rawWebsite.galleryImageUrls)
+            ? rawWebsite.galleryImageUrls.map((u) => String(u ?? '').trim()).filter(Boolean)
+            : [],
+        ctaLabel: String(rawWebsite.ctaLabel || 'Explore Menu'),
+        badgeText: String(rawWebsite.badgeText || ''),
+        highlights: String(rawWebsite.highlights || ''),
+        address: String(rawWebsite.address || branch?.address || ''),
+        phone: String(rawWebsite.phone || branch?.phone || ''),
+        email: String(rawWebsite.email || ''),
+        businessHours: String(rawWebsite.businessHours || branch?.businessHours || '09:00 - 23:00'),
+        showPopularMenu: rawWebsite.showPopularMenu !== false,
+    };
+}
 customerRouter.get('/public/restaurants', asyncHandler(async (req, res) => {
     const cached = publicCache.get('public:restaurants');
     if (cached) {
@@ -42,20 +74,22 @@ customerRouter.get('/public/restaurants', asyncHandler(async (req, res) => {
             col(COLLECTIONS.branches).find({ tenantId: String(t._id), status: { $in: ['OPEN', 'ACTIVE'] } }).toArray(),
             col(COLLECTIONS.hotels).findOne({ tenantId: String(t._id) }),
         ]);
+        const businessName = String(hotel?.businessName || t.name || 'Restaurant').trim();
         for (const b of branches) {
+            const website = buildWebsiteConfig(hotel, b, businessName);
             result.push({
                 tenantId: String(t._id),
-                tenantName: hotel?.businessName || t.name,
+                tenantName: businessName,
                 slug: t.slug,
                 branchId: String(b._id),
                 branchName: b.name,
-                address: hotel?.website?.address || b.address || '',
-                businessHours: hotel?.website?.businessHours || b.businessHours || '09:00 - 23:00',
-                phone: hotel?.website?.phone || b.phone || '',
+                address: website.address,
+                businessHours: website.businessHours,
+                phone: website.phone,
                 currency: hotel?.currency || 'INR',
                 deliveryEnabled: b.deliveryEnabled !== false,
                 pickupEnabled: b.pickupEnabled !== false,
-                website: hotel?.website ?? null,
+                website,
             });
         }
     }
@@ -97,37 +131,8 @@ customerRouter.get('/public/website', asyncHandler(async (req, res) => {
         col(COLLECTIONS.menuItems).find({ tenantId }).toArray(),
     ]);
     const primaryBranch = branches[0] ?? null;
-    const rawWebsite = (hotel?.website && typeof hotel.website === 'object') ? hotel.website : {};
     const businessName = String(hotel?.businessName || tenant.name || 'Restaurant').trim();
-    const website = {
-        templateStyle: ['forest', 'classic', 'bistro', 'dark'].includes(String(rawWebsite.templateStyle))
-            ? String(rawWebsite.templateStyle)
-            : 'forest',
-        primaryBgColor: String(rawWebsite.primaryBgColor || ''),
-        surfaceBgColor: String(rawWebsite.surfaceBgColor || ''),
-        accentColor: String(rawWebsite.accentColor || ''),
-        textColor: String(rawWebsite.textColor || ''),
-        headline: String(rawWebsite.headline || businessName),
-        tagline: String(rawWebsite.tagline || hotel?.receiptHeader || ''),
-        aboutText: String(rawWebsite.aboutText || ''),
-        logoImageUrl: String(rawWebsite.logoImageUrl || ''),
-        heroImageUrl: String(rawWebsite.heroImageUrl || ''),
-        experienceTitle: String(rawWebsite.experienceTitle || 'More Than Just a Meal'),
-        experienceText: String(rawWebsite.experienceText || rawWebsite.aboutText || ''),
-        experienceImageUrl: String(rawWebsite.experienceImageUrl || ''),
-        experienceSecondaryImageUrl: String(rawWebsite.experienceSecondaryImageUrl || ''),
-        galleryImageUrls: Array.isArray(rawWebsite.galleryImageUrls)
-            ? rawWebsite.galleryImageUrls.map((u) => String(u ?? '').trim()).filter(Boolean)
-            : [],
-        ctaLabel: String(rawWebsite.ctaLabel || 'Explore Menu'),
-        badgeText: String(rawWebsite.badgeText || ''),
-        highlights: String(rawWebsite.highlights || ''),
-        address: String(rawWebsite.address || primaryBranch?.address || ''),
-        phone: String(rawWebsite.phone || primaryBranch?.phone || ''),
-        email: String(rawWebsite.email || ''),
-        businessHours: String(rawWebsite.businessHours || primaryBranch?.businessHours || '09:00 - 23:00'),
-        showPopularMenu: rawWebsite.showPopularMenu !== false,
-    };
+    const website = buildWebsiteConfig(hotel, primaryBranch, businessName);
     const categoryDtos = toDtoList(categories);
     const categoryNameMap = new Map(categoryDtos.map((c) => [String(c.id), String(c.name || '')]));
     const itemDtos = toDtoList(items).map((item) => ({
@@ -354,19 +359,21 @@ customerRouter.get('/public/table-qr/:tableId', asyncHandler(async (req, res) =>
             ? col(COLLECTIONS.floorSections).findOne({ _id: table.sectionId, tenantId: table.tenantId })
             : Promise.resolve(null),
     ]);
+    const businessName = String(hotel?.businessName || tenant.name || 'Restaurant').trim();
+    const website = buildWebsiteConfig(hotel, branch, businessName);
     sendOk(res, {
         tenantId: String(tenant._id),
-        tenantName: hotel?.businessName || tenant.name,
+        tenantName: businessName,
         slug: tenant.slug,
         branchId: String(branch?._id ?? table.branchId),
         branchName: branch?.name ?? '',
-        address: hotel?.website?.address || branch?.address || '',
-        businessHours: hotel?.website?.businessHours || branch?.businessHours || '09:00 - 23:00',
-        phone: hotel?.website?.phone || branch?.phone || '',
+        address: website.address,
+        businessHours: website.businessHours,
+        phone: website.phone,
         currency: hotel?.currency || 'INR',
         deliveryEnabled: branch?.deliveryEnabled !== false,
         pickupEnabled: branch?.pickupEnabled !== false,
-        website: hotel?.website ?? null,
+        website,
         tableId: String(table._id),
         tableNumber: table.tableNumber,
         sectionName: section?.name ?? table.sectionName ?? '',

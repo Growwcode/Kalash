@@ -4,6 +4,7 @@ import type { HotelWebsiteConfigDto } from './contracts';
 export type CustomerTheme = 'light' | 'dark';
 
 const THEME_STORAGE_KEY = 'kalas:customer:theme:v2';
+const WEBSITE_THEME_CACHE_KEY = 'kalas:customer:appliedTheme:v1';
 
 const WEBSITE_PRESETS: Record<
   'forest' | 'classic' | 'bistro' | 'dark',
@@ -32,23 +33,55 @@ function applyThemeToDom(theme: CustomerTheme) {
   document.documentElement.style.colorScheme = theme;
 }
 
+function readSavedWebsiteTheme(): HotelWebsiteConfigDto | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(WEBSITE_THEME_CACHE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as HotelWebsiteConfigDto;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Applies the Admin-configured website template preset and custom colors across
  * every customer page (Home, Menu, My Plate, Checkout, Tables, and Tracking).
+ * Falls back cleanly to Botanical Forest if no saved config is available yet.
  */
-export function applyWebsiteTheme(website?: HotelWebsiteConfigDto | null) {
-  if (typeof document === 'undefined' || !website) return;
+export function applyWebsiteTheme(website?: HotelWebsiteConfigDto | null, persist = true) {
+  if (typeof document === 'undefined') return;
 
+  const effective: HotelWebsiteConfigDto = website ?? readSavedWebsiteTheme() ?? { templateStyle: 'forest' };
   const styleKey =
-    website.templateStyle === 'classic' || website.templateStyle === 'bistro' || website.templateStyle === 'dark'
-      ? website.templateStyle
+    effective.templateStyle === 'classic' ||
+    effective.templateStyle === 'bistro' ||
+    effective.templateStyle === 'dark'
+      ? effective.templateStyle
       : 'forest';
   const preset = WEBSITE_PRESETS[styleKey];
-  const primaryBg = (website.primaryBgColor || '').trim() || preset.primaryBg;
-  const surfaceBg = (website.surfaceBgColor || '').trim() || preset.surfaceBg;
-  const accent = (website.accentColor || '').trim() || preset.accent;
-  const text = (website.textColor || '').trim() || preset.text;
+  const primaryBg = (effective.primaryBgColor || '').trim() || preset.primaryBg;
+  const surfaceBg = (effective.surfaceBgColor || '').trim() || preset.surfaceBg;
+  const accent = (effective.accentColor || '').trim() || preset.accent;
+  const text = (effective.textColor || '').trim() || preset.text;
   const isDark = preset.isDark;
+
+  if (persist && website && typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(
+        WEBSITE_THEME_CACHE_KEY,
+        JSON.stringify({
+          templateStyle: styleKey,
+          primaryBgColor: primaryBg,
+          surfaceBgColor: surfaceBg,
+          accentColor: accent,
+          textColor: text,
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   const root = document.documentElement;
   root.setAttribute('data-theme', isDark ? 'dark' : 'light');
@@ -81,6 +114,9 @@ export function applyWebsiteTheme(website?: HotelWebsiteConfigDto | null) {
   s.setProperty('--brand-header-fg', '#FFFFFF');
   s.setProperty('--brand-header-sub', 'rgba(247, 243, 234, 0.78)');
 }
+
+// Synchronously restore saved theme before first React paint to eliminate red flash on refresh
+applyWebsiteTheme(null, false);
 
 export function useCustomerTheme() {
   const [theme, setThemeState] = useState<CustomerTheme>(() => {
