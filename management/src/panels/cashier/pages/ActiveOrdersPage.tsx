@@ -1,12 +1,55 @@
-import { useMemo, useState } from 'react';
-import { ArrowRightLeft, Check, CheckCircle2, Printer, Receipt, Search, Trash2 } from 'lucide-react';
-import { EmptyState, Modal, PageHeader, StatusBadge } from '../../../core/ui';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRightLeft,
+  Check,
+  CheckCircle2,
+  Printer,
+  Receipt,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { Modal, StatusBadge } from '../../../core/ui';
 import type { KalasApiClient } from '../../../core/api';
-import { formatMoneyMinor, formatTableWithArea } from '../../../core/permissions';
+import { formatMoneyMinor } from '../../../core/permissions';
 import type { DiningTableDto, InvoiceDto, OrderDto, WaiterCallDto } from '../../../core/contracts';
 import type { PrintPreviewTarget } from '../PrintReceiptModal';
 
 type OrdersFilterTab = 'ALL_ACTIVE' | 'HOLD' | 'READY' | 'BILL_REQUESTED' | 'COMPLETED';
+
+function areaBadgeLabel(orderType: string, sectionName?: string | null): string {
+  const clean = String(sectionName ?? '').trim();
+  if (clean) return clean;
+  if (orderType === 'DINE_IN') return 'Dine-In';
+  if (orderType === 'DELIVERY') return 'Delivery';
+  if (orderType === 'TAKEAWAY') return 'Takeaway';
+  if (orderType === 'ONLINE_PICKUP') return 'Pickup';
+  return orderType.replace(/_/g, ' ');
+}
+
+function tableTitleLabel(orderType: string, tableNumber?: string | null): string {
+  const raw = String(tableNumber ?? '').trim();
+  if (raw && raw !== 'NA') return raw;
+  if (orderType === 'DINE_IN') return 'Dine-In (NA)';
+  if (orderType === 'DELIVERY') return 'Delivery';
+  if (orderType === 'TAKEAWAY') return 'Takeaway';
+  if (orderType === 'ONLINE_PICKUP') return 'Pickup';
+  return orderType.replace(/_/g, ' ');
+}
+
+function orderStatusMeta(status: string): { label: string; tone: 'pending' | 'cooking' | 'ready' | 'done' } {
+  if (status === 'IN_KITCHEN' || status === 'IN_PROGRESS') return { label: 'Cooking', tone: 'cooking' };
+  if (status === 'READY') return { label: 'Ready', tone: 'ready' };
+  if (status === 'SERVED') return { label: 'Served', tone: 'done' };
+  if (status === 'PAID') return { label: 'Paid', tone: 'done' };
+  if (status === 'CANCELLED') return { label: 'Cancelled', tone: 'done' };
+  if (status === 'BILLED') return { label: 'Billed', tone: 'done' };
+  if (status === 'BILL_REQUESTED') return { label: 'Bill Req', tone: 'pending' };
+  if (status === 'HOLD' || status === 'DRAFT') return { label: 'Hold', tone: 'pending' };
+  if (status === 'PENDING_WAITER') return { label: 'New', tone: 'pending' };
+  return { label: status.replace(/_/g, ' '), tone: 'pending' };
+}
 
 export function ActiveOrdersPage({
   api,
@@ -39,16 +82,30 @@ export function ActiveOrdersPage({
 }) {
   const [tab, setTab] = useState<OrdersFilterTab>('ALL_ACTIVE');
   const [search, setSearch] = useState('');
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [moveOrder, setMoveOrder] = useState<OrderDto | null>(null);
   const [targetTableId, setTargetTableId] = useState('');
   const [discardTarget, setDiscardTarget] = useState<OrderDto | null>(null);
   const [discardReason, setDiscardReason] = useState('Customer cancelled / Wrong punch');
 
-  const holdCount = useMemo(() => activeOrdersList.filter((o) => o.status === 'HOLD' || o.status === 'DRAFT').length, [activeOrdersList]);
-  const readyCount = useMemo(() => activeOrdersList.filter((o) => o.status === 'READY' || o.status === 'SERVED').length, [activeOrdersList]);
-  const billReqCount = useMemo(() => activeOrdersList.filter((o) => o.status === 'BILL_REQUESTED' || o.status === 'BILLED').length, [activeOrdersList]);
-  const completedList = useMemo(() => orders.filter((o) => o.status === 'PAID' || o.status === 'CANCELLED'), [orders]);
+  const holdCount = useMemo(
+    () => activeOrdersList.filter((o) => o.status === 'HOLD' || o.status === 'DRAFT').length,
+    [activeOrdersList]
+  );
+  const readyCount = useMemo(
+    () => activeOrdersList.filter((o) => o.status === 'READY' || o.status === 'SERVED').length,
+    [activeOrdersList]
+  );
+  const billReqCount = useMemo(
+    () => activeOrdersList.filter((o) => o.status === 'BILL_REQUESTED' || o.status === 'BILLED').length,
+    [activeOrdersList]
+  );
+  const completedList = useMemo(
+    () => orders.filter((o) => o.status === 'PAID' || o.status === 'CANCELLED'),
+    [orders]
+  );
   const openCustomerBillRequests = useMemo(
     () =>
       waiterCalls
@@ -61,7 +118,8 @@ export function ActiveOrdersPage({
     let src = activeOrdersList;
     if (tab === 'HOLD') src = activeOrdersList.filter((o) => o.status === 'HOLD' || o.status === 'DRAFT');
     else if (tab === 'READY') src = activeOrdersList.filter((o) => o.status === 'READY' || o.status === 'SERVED');
-    else if (tab === 'BILL_REQUESTED') src = activeOrdersList.filter((o) => o.status === 'BILL_REQUESTED' || o.status === 'BILLED');
+    else if (tab === 'BILL_REQUESTED')
+      src = activeOrdersList.filter((o) => o.status === 'BILL_REQUESTED' || o.status === 'BILLED');
     else if (tab === 'COMPLETED') src = completedList;
 
     const q = search.trim().toLowerCase();
@@ -76,24 +134,51 @@ export function ActiveOrdersPage({
     );
   }, [tab, activeOrdersList, completedList, search]);
 
+  useEffect(() => {
+    if (list.length === 0) {
+      setSelectedOrderId(null);
+      setMobileDetailOpen(false);
+      return;
+    }
+    if (!selectedOrderId || !list.some((o) => o.id === selectedOrderId)) {
+      setSelectedOrderId(list[0].id);
+      setMobileDetailOpen(false);
+    }
+  }, [list, selectedOrderId]);
+
+  const selectedOrder = useMemo(
+    () => list.find((o) => o.id === selectedOrderId) ?? list[0] ?? null,
+    [list, selectedOrderId]
+  );
+
   return (
-    <div style={{ padding: 20 }}>
-      <PageHeader
-        title="Active, Hold & Live Branch Orders"
-        subtitle="Resume Hold bills, move tables, print KOTs, collect split payments, or handle customer bill requests."
-      />
+    <div style={{ padding: '16px 22px 24px', width: '100%' }}>
+      <div className="kds-header-bar">
+        <div className="kds-header-title-row">
+          <h1 className="kds-page-title">Active Orders</h1>
+          <span className="kds-order-count">
+            {list.length} {list.length === 1 ? 'order' : 'orders'}
+          </span>
+        </div>
+      </div>
 
       {openCustomerBillRequests.length > 0 && (
-        <div className="k-card" style={{ marginBottom: 16, borderLeft: '4px solid #d97706', background: '#fffbeb' }}>
-          <div className="k-between" style={{ marginBottom: 10 }}>
-            <div className="k-row" style={{ gap: 8 }}>
-              <Receipt size={16} color="#b45309" />
-              <strong style={{ color: '#92400e' }}>
-                Customer Bill Requests ({openCustomerBillRequests.length})
-              </strong>
-            </div>
+        <div
+          style={{
+            marginBottom: 12,
+            border: '1px solid #fcd34d',
+            borderLeft: '4px solid #d97706',
+            background: '#fffbeb',
+            padding: '10px 14px',
+          }}
+        >
+          <div className="k-row" style={{ gap: 8, marginBottom: 8 }}>
+            <Receipt size={15} color="#b45309" />
+            <strong style={{ color: '#92400e', fontSize: 13 }}>
+              Customer Bill Requests ({openCustomerBillRequests.length})
+            </strong>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {openCustomerBillRequests.map((req) => {
               const matchedOrder = req.orderId
                 ? orders.find((o) => o.id === req.orderId)
@@ -107,14 +192,17 @@ export function ActiveOrdersPage({
                   style={{
                     background: '#ffffff',
                     border: '1px solid #fde68a',
-                    borderRadius: 8,
-                    padding: '10px 14px',
+                    padding: '8px 12px',
                     gap: 10,
+                    flexWrap: 'wrap',
                   }}
                 >
                   <div>
-                    <div className="k-row" style={{ gap: 8 }}>
-                      <StatusBadge status={isAccepted ? 'ACCEPTED' : 'PENDING'} label={isAccepted ? 'ACCEPTED' : 'REQUESTED'} />
+                    <div className="k-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                      <StatusBadge
+                        status={isAccepted ? 'ACCEPTED' : 'PENDING'}
+                        label={isAccepted ? 'ACCEPTED' : 'REQUESTED'}
+                      />
                       <strong>{label}</strong>
                       {(req.orderNumber || matchedOrder?.orderNumber) && (
                         <span className="k-mono k-muted" style={{ fontSize: 12 }}>
@@ -130,7 +218,7 @@ export function ActiveOrdersPage({
                         </strong>
                       ) : null}
                     </div>
-                    <div className="k-muted" style={{ fontSize: 12, marginTop: 3 }}>
+                    <div className="k-muted" style={{ fontSize: 11.5, marginTop: 2 }}>
                       Requested at {new Date(req.createdAt).toLocaleTimeString()}
                       {req.acknowledgedBy || req.acknowledgedByName
                         ? ` · Accepted by ${req.acknowledgedBy || req.acknowledgedByName}${req.acknowledgedByRole ? ` (${req.acknowledgedByRole.replace(/_/g, ' ')})` : ''}`
@@ -142,7 +230,7 @@ export function ActiveOrdersPage({
                       <button
                         type="button"
                         className="pp-btn-red"
-                        style={{ padding: '5px 10px', fontSize: 12 }}
+                        style={{ padding: '4px 10px', fontSize: 12, borderRadius: 0 }}
                         disabled={busyId === req.id}
                         onClick={async () => {
                           setBusyId(req.id);
@@ -164,7 +252,7 @@ export function ActiveOrdersPage({
                       <button
                         type="button"
                         className="pp-btn-outline"
-                        style={{ padding: '5px 10px', fontSize: 12 }}
+                        style={{ padding: '4px 10px', fontSize: 12, borderRadius: 0 }}
                         onClick={() => onOpenOrder(matchedOrder)}
                       >
                         Open in POS
@@ -174,7 +262,7 @@ export function ActiveOrdersPage({
                       <button
                         type="button"
                         className="pp-btn-dark"
-                        style={{ padding: '5px 10px', fontSize: 12 }}
+                        style={{ padding: '4px 10px', fontSize: 12, borderRadius: 0 }}
                         disabled={busyId === req.id}
                         onClick={async () => {
                           setBusyId(req.id);
@@ -200,165 +288,377 @@ export function ActiveOrdersPage({
         </div>
       )}
 
-      <div className="k-card">
-        <div className="k-between" style={{ marginBottom: 14, paddingBottom: 12, borderBottom: '1px solid var(--border)' }}>
-          <div className="k-row" style={{ gap: 6 }}>
-            {[
-              { id: 'ALL_ACTIVE', label: `Active (${activeOrdersList.length})` },
-              { id: 'HOLD', label: `Hold Bills (${holdCount})` },
-              { id: 'READY', label: `Ready / Served (${readyCount})` },
-              { id: 'BILL_REQUESTED', label: `Bill Req / Open (${billReqCount})` },
-              { id: 'COMPLETED', label: `Paid / Cancelled (${completedList.length})` },
-            ].map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={tab === t.id ? 'pp-btn-red' : 'pp-btn-outline'}
-                style={{ padding: '5px 12px', fontSize: 12 }}
-                onClick={() => setTab(t.id as OrdersFilterTab)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-
-          <div style={{ position: 'relative', width: 240 }}>
-            <Search size={14} style={{ position: 'absolute', left: 10, top: 10, color: '#6b7280' }} />
-            <input
-              className="k-input"
-              style={{ paddingLeft: 30, paddingTop: 6, paddingBottom: 6, fontSize: 13 }}
-              placeholder="Search order #, table, guest..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
+      {/* Single sharp toolbar: Filter tabs + Search */}
+      <div className="pp-kds-toolbar" style={{ marginBottom: 12 }}>
+        <div className="pp-kds-filter-groups">
+          {(
+            [
+              { id: 'ALL_ACTIVE', label: 'Active', count: activeOrdersList.length },
+              { id: 'HOLD', label: 'Hold Bills', count: holdCount },
+              { id: 'READY', label: 'Ready / Served', count: readyCount },
+              { id: 'BILL_REQUESTED', label: 'Bill Req / Open', count: billReqCount },
+              { id: 'COMPLETED', label: 'Paid / Cancelled', count: completedList.length },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className={`pp-kds-pill-btn${tab === t.id ? ' active' : ''}`}
+              style={{ borderColor: tab === t.id ? '#94a3b8' : '#d1d5db' }}
+              onClick={() => setTab(t.id)}
+            >
+              <span>{t.label}</span>
+              <span className="pp-kds-pill-count">{t.count}</span>
+            </button>
+          ))}
         </div>
 
-        {list.length === 0 ? (
-          <EmptyState title="No orders matching filter" description="Open, Hold, Takeaway, Delivery, and QR orders appear here." />
-        ) : (
-          <div className="k-table-wrap">
-            <table className="k-table">
-              <thead>
-                <tr>
-                  <th>Order #</th>
-                  <th>Type / Table</th>
-                  <th>Items</th>
-                  <th>Total</th>
-                  <th>Status</th>
-                  <th>Time</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {list.map((o) => {
-                  const inv = invoices.find((i) => i.orderId === o.id);
-                  const isActiveOrRunning = !['PAID', 'CANCELLED', 'HOLD', 'DRAFT'].includes(o.status);
-                  return (
-                    <tr key={o.id}>
-                      <td className="k-mono"><strong>{o.orderNumber}</strong></td>
-                      <td>
-                        <div>{formatTableWithArea(o.tableNumber, o.sectionName) || o.orderType.replace(/_/g, ' ')}</div>
-                        {o.customerName && <div className="k-muted">{o.customerName}</div>}
-                      </td>
-                      <td>{(o.items ?? []).map((i) => `${i.quantity}× ${i.nameSnapshot}`).join(', ')}</td>
-                      <td><strong>{formatMoneyMinor(o.totals?.totalMinor ?? 0, o.totals?.currency)}</strong></td>
-                      <td><StatusBadge status={o.status} /></td>
-                      <td className="k-muted">{new Date(o.createdAt).toLocaleTimeString()}</td>
-                      <td>
-                        <div className="k-row" style={{ gap: 6 }}>
-                          {(o.orderType === 'TAKEAWAY' || o.orderType === 'ONLINE_PICKUP') &&
-                            o.status === 'PENDING_WAITER' &&
-                            onConfirmTakeaway && (
-                              <button
-                                type="button"
-                                className="pp-btn-red"
-                                style={{ padding: '5px 10px', fontSize: 12, background: '#ea580c' }}
-                                onClick={() => onConfirmTakeaway(o)}
-                              >
-                                Confirm &amp; Pay
-                              </button>
-                            )}
-                          {!['PAID', 'CANCELLED'].includes(o.status) && (
-                            <button type="button" className="pp-btn-outline" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => onOpenOrder(o)}>
-                              Open in POS
-                            </button>
-                          )}
-                          {inv && inv.status !== 'PAID' ? (
-                            <button type="button" className="pp-btn-red" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => onOpenSplitPayment(inv)}>
-                              Collect / Split
-                            </button>
-                          ) : inv ? (
-                            <button type="button" className="pp-btn-outline" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => onPrintTarget({ kind: 'INVOICE', invoice: inv })}>
-                              <Printer size={12} /> Bill
-                            </button>
-                          ) : (
-                            <button type="button" className="pp-btn-dark" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => onPrintTarget({ kind: 'KOT', order: o })}>
-                              KOT Print
-                            </button>
-                          )}
-                          {isActiveOrRunning && o.status !== 'BILLED' && o.status !== 'BILL_REQUESTED' && (
-                            <button
-                              type="button"
-                              className="pp-btn-outline"
-                              style={{ padding: '5px 10px', fontSize: 12 }}
-                              disabled={busyId === o.id}
-                              onClick={async () => {
-                                setBusyId(o.id);
-                                try {
-                                  await api.post(`/api/v1/orders/${o.id}/bill-requests`);
-                                  pushToast(`Marked ${o.orderNumber} as Bill Requested`, 'success');
-                                  await onReload();
-                                } catch (err) {
-                                  pushToast(err instanceof Error ? err.message : 'Unable to request bill', 'error');
-                                } finally {
-                                  setBusyId(null);
-                                }
-                              }}
-                            >
-                              <Receipt size={12} /> Bill Req
-                            </button>
-                          )}
-                          {o.orderType === 'DINE_IN' && isActiveOrRunning && o.status !== 'BILLED' && (
-                            <button
-                              type="button"
-                              className="pp-btn-outline"
-                              style={{ padding: '5px 10px', fontSize: 12 }}
-                              onClick={() => {
-                                setMoveOrder(o);
-                                setTargetTableId(tables.find((t) => t.id !== o.tableId && t.status === 'AVAILABLE')?.id ?? tables[0]?.id ?? '');
-                              }}
-                            >
-                              <ArrowRightLeft size={12} /> Move
-                            </button>
-                          )}
-                          {!['BILLED', 'PAID', 'CANCELLED'].includes(o.status) && (
-                            <button
-                              type="button"
-                              className="pp-btn-outline"
-                              style={{ padding: '5px 10px', fontSize: 12, color: '#dc2626', borderColor: '#fca5a5', background: '#fef2f2' }}
-                              disabled={busyId === o.id}
-                              onClick={() => {
-                                setDiscardTarget(o);
-                                setDiscardReason('Customer cancelled at counter');
-                              }}
-                            >
-                              <Trash2 size={12} /> Discard
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <div className="pp-kds-search">
+          <Search size={14} color="#6b7280" style={{ flexShrink: 0 }} />
+          <input
+            placeholder="Search order #, table, guest..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {search && (
+            <button
+              type="button"
+              className="pp-kds-search-clear"
+              aria-label="Clear search"
+              onClick={() => setSearch('')}
+            >
+              <X size={11} />
+            </button>
+          )}
+        </div>
       </div>
 
+      {list.length === 0 ? (
+        <div
+          style={{
+            border: '1px solid #d1d5db',
+            background: '#ffffff',
+            textAlign: 'center',
+            padding: 40,
+            color: '#6b7280',
+          }}
+        >
+          No orders matching this filter.
+        </div>
+      ) : (
+        <div className={`kds-split${mobileDetailOpen ? ' mobile-detail' : ''}`}>
+          {/* Left pane: clean order list */}
+          <div className="kds-list-pane">
+            <div className="kds-list-head">
+              <span>Orders</span>
+              <span>Status</span>
+            </div>
+            <div className="kds-list-scroll">
+              {list.map((o) => {
+                const isSelected = selectedOrder?.id === o.id;
+                const meta = orderStatusMeta(o.status);
+                const areaLabel = areaBadgeLabel(o.orderType, o.sectionName);
+                const titleLabel = tableTitleLabel(o.orderType, o.tableNumber);
+                const dishCount = (o.items ?? []).reduce((sum, i) => sum + (i.quantity || 1), 0);
+
+                return (
+                  <button
+                    key={o.id}
+                    type="button"
+                    className={`kds-order-item${isSelected ? ' selected' : ''}`}
+                    onClick={() => {
+                      setSelectedOrderId(o.id);
+                      setMobileDetailOpen(true);
+                    }}
+                  >
+                    <div className="kds-order-item-main">
+                      <span className="kds-area-pill">{areaLabel}</span>
+                      <div className="kds-order-num">{titleLabel}</div>
+                      <div className="kds-order-sub">
+                        #{o.orderNumber}
+                        <span aria-hidden="true"> · </span>
+                        {dishCount} {dishCount === 1 ? 'item' : 'items'}
+                        {o.customerName ? ` · ${o.customerName}` : ''}
+                      </div>
+                    </div>
+                    <div className="kds-order-item-side">
+                      <span className={`kds-status-tag ${meta.tone}`}>
+                        <span className="kds-status-dot" />
+                        {meta.label}
+                      </span>
+                      <span className="kds-elapsed" style={{ color: '#0f172a', fontWeight: 700 }}>
+                        {formatMoneyMinor(o.totals?.totalMinor ?? 0, o.totals?.currency)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right pane: order detail + totals + actions */}
+          {selectedOrder && (() => {
+            const o = selectedOrder;
+            const meta = orderStatusMeta(o.status);
+            const inv = invoices.find((i) => i.orderId === o.id);
+            const isActiveOrRunning = !['PAID', 'CANCELLED', 'HOLD', 'DRAFT'].includes(o.status);
+            const dishCount = (o.items ?? []).reduce((sum, i) => sum + (i.quantity || 1), 0);
+
+            return (
+              <div className="kds-detail-pane">
+                <div className="kds-detail-head">
+                  <button
+                    type="button"
+                    className="kds-mobile-back"
+                    onClick={() => setMobileDetailOpen(false)}
+                  >
+                    <ArrowLeft size={14} /> All Orders
+                  </button>
+                  <div className="kds-detail-head-row">
+                    <div className="kds-detail-title-group">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span className="kds-area-pill">
+                          {areaBadgeLabel(o.orderType, o.sectionName)}
+                        </span>
+                        <h2 className="kds-detail-title" style={{ margin: 0 }}>
+                          {tableTitleLabel(o.orderType, o.tableNumber)}
+                        </h2>
+                      </div>
+                      <div className="kds-detail-sub" style={{ flexWrap: 'wrap' }}>
+                        <span>Order #{o.orderNumber}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {dishCount} {dishCount === 1 ? 'item' : 'items'}
+                        </span>
+                        {o.customerName && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{o.customerName}</span>
+                          </>
+                        )}
+                        <span aria-hidden="true">·</span>
+                        <span>{new Date(o.createdAt).toLocaleTimeString()}</span>
+                      </div>
+                    </div>
+
+                    <div className="kds-detail-meta-right">
+                      <span className={`kds-status-tag ${meta.tone}`}>
+                        <span className="kds-status-dot" />
+                        {meta.label}
+                      </span>
+                      <strong style={{ fontSize: 17, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
+                        {formatMoneyMinor(o.totals?.totalMinor ?? 0, o.totals?.currency)}
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="kds-detail-body">
+                  {(o.items ?? []).map((item) => {
+                    const lineTotal =
+                      (item.unitPriceMinor + (item.modifierTotalMinor ?? 0)) * (item.quantity || 1);
+                    return (
+                      <div
+                        key={item.lineId}
+                        className="kds-item-row"
+                        style={{ justifyContent: 'space-between', alignItems: 'center' }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0, flex: 1 }}>
+                          <span className={`kds-item-qty${item.quantity > 1 ? ' multi' : ''}`}>
+                            {item.quantity}×
+                          </span>
+                          <div className="kds-item-info">
+                            <div className="kds-item-name">
+                              {item.nameSnapshot}
+                              {item.variantName && (
+                                <span className="kds-item-variant"> · {item.variantName}</span>
+                              )}
+                            </div>
+                            {item.notes && <div className="kds-item-note">{item.notes}</div>}
+                          </div>
+                        </div>
+                        <span style={{ fontSize: 13.5, fontWeight: 600, color: '#374151', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
+                          {formatMoneyMinor(lineTotal, o.totals?.currency)}
+                        </span>
+                      </div>
+                    );
+                  })}
+
+                  <div
+                    style={{
+                      marginTop: 'auto',
+                      padding: '12px 20px',
+                      borderTop: '1px solid #e5e7eb',
+                      background: '#fafafa',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                      fontSize: 13,
+                    }}
+                  >
+                    <div className="k-between">
+                      <span className="k-muted">Subtotal</span>
+                      <span className="k-mono">
+                        {formatMoneyMinor(o.totals?.subtotalMinor ?? 0, o.totals?.currency)}
+                      </span>
+                    </div>
+                    {(o.totals?.discountMinor ?? 0) > 0 && (
+                      <div className="k-between" style={{ color: '#b91c1c' }}>
+                        <span>Discount</span>
+                        <span className="k-mono">
+                          -{formatMoneyMinor(o.totals?.discountMinor ?? 0, o.totals?.currency)}
+                        </span>
+                      </div>
+                    )}
+                    {(o.totals?.taxMinor ?? 0) > 0 && (
+                      <div className="k-between">
+                        <span className="k-muted">Tax</span>
+                        <span className="k-mono">
+                          {formatMoneyMinor(o.totals?.taxMinor ?? 0, o.totals?.currency)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="k-between" style={{ paddingTop: 6, borderTop: '1px solid #e5e7eb', fontWeight: 700, fontSize: 14.5 }}>
+                      <span>Total</span>
+                      <span className="k-mono">
+                        {formatMoneyMinor(o.totals?.totalMinor ?? 0, o.totals?.currency)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="kds-detail-foot" style={{ flexWrap: 'wrap' }}>
+                  {!['BILLED', 'PAID', 'CANCELLED'].includes(o.status) && (
+                    <button
+                      type="button"
+                      className="pp-btn-outline"
+                      style={{
+                        padding: '7px 12px',
+                        fontSize: 12.5,
+                        borderRadius: 0,
+                        color: '#b91c1c',
+                        borderColor: '#fca5a5',
+                        background: '#fef2f2',
+                        marginRight: 'auto',
+                      }}
+                      disabled={busyId === o.id}
+                      onClick={() => {
+                        setDiscardTarget(o);
+                        setDiscardReason('Customer cancelled at counter');
+                      }}
+                    >
+                      <Trash2 size={13} /> Discard
+                    </button>
+                  )}
+
+                  {o.orderType === 'DINE_IN' && isActiveOrRunning && o.status !== 'BILLED' && (
+                    <button
+                      type="button"
+                      className="pp-btn-outline"
+                      style={{ padding: '7px 12px', fontSize: 12.5, borderRadius: 0 }}
+                      onClick={() => {
+                        setMoveOrder(o);
+                        setTargetTableId(
+                          tables.find((t) => t.id !== o.tableId && t.status === 'AVAILABLE')?.id ??
+                            tables[0]?.id ??
+                            ''
+                        );
+                      }}
+                    >
+                      <ArrowRightLeft size={13} /> Move
+                    </button>
+                  )}
+
+                  {isActiveOrRunning && o.status !== 'BILLED' && o.status !== 'BILL_REQUESTED' && (
+                    <button
+                      type="button"
+                      className="pp-btn-outline"
+                      style={{ padding: '7px 12px', fontSize: 12.5, borderRadius: 0 }}
+                      disabled={busyId === o.id}
+                      onClick={async () => {
+                        setBusyId(o.id);
+                        try {
+                          await api.post(`/api/v1/orders/${o.id}/bill-requests`);
+                          pushToast(`Marked ${o.orderNumber} as Bill Requested`, 'success');
+                          await onReload();
+                        } catch (err) {
+                          pushToast(err instanceof Error ? err.message : 'Unable to request bill', 'error');
+                        } finally {
+                          setBusyId(null);
+                        }
+                      }}
+                    >
+                      <Receipt size={13} /> Bill Req
+                    </button>
+                  )}
+
+                  {inv && inv.status === 'PAID' ? (
+                    <button
+                      type="button"
+                      className="pp-btn-outline"
+                      style={{ padding: '7px 12px', fontSize: 12.5, borderRadius: 0 }}
+                      onClick={() => onPrintTarget({ kind: 'INVOICE', invoice: inv })}
+                    >
+                      <Printer size={13} /> Bill
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="pp-btn-outline"
+                      style={{ padding: '7px 12px', fontSize: 12.5, borderRadius: 0 }}
+                      onClick={() => onPrintTarget({ kind: 'KOT', order: o })}
+                    >
+                      <Printer size={13} /> KOT Print
+                    </button>
+                  )}
+
+                  {!['PAID', 'CANCELLED'].includes(o.status) && (
+                    <button
+                      type="button"
+                      className="pp-btn-outline"
+                      style={{ padding: '7px 12px', fontSize: 12.5, borderRadius: 0 }}
+                      onClick={() => onOpenOrder(o)}
+                    >
+                      Open in POS
+                    </button>
+                  )}
+
+                  {inv && inv.status !== 'PAID' && (
+                    <button
+                      type="button"
+                      className="pp-btn-red"
+                      style={{ padding: '7px 14px', fontSize: 12.5, borderRadius: 0 }}
+                      onClick={() => onOpenSplitPayment(inv)}
+                    >
+                      Collect / Split
+                    </button>
+                  )}
+
+                  {(o.orderType === 'TAKEAWAY' || o.orderType === 'ONLINE_PICKUP') &&
+                    o.status === 'PENDING_WAITER' &&
+                    onConfirmTakeaway && (
+                      <button
+                        type="button"
+                        className="pp-btn-red"
+                        style={{ padding: '7px 14px', fontSize: 12.5, borderRadius: 0, background: '#ea580c' }}
+                        onClick={() => onConfirmTakeaway(o)}
+                      >
+                        Confirm &amp; Pay
+                      </button>
+                    )}
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
       {/* Move Table Modal */}
-      <Modal open={Boolean(moveOrder)} title={`Move Table — ${moveOrder?.orderNumber ?? ''}`} onClose={() => setMoveOrder(null)}>
+      <Modal
+        open={Boolean(moveOrder)}
+        title={`Move Table — ${moveOrder?.orderNumber ?? ''}`}
+        onClose={() => setMoveOrder(null)}
+      >
         {moveOrder && (
           <form
             onSubmit={async (e) => {
@@ -382,7 +682,12 @@ export function ActiveOrdersPage({
           >
             <div className="k-field">
               <label className="k-label">Target Table</label>
-              <select className="k-select" required value={targetTableId} onChange={(e) => setTargetTableId(e.target.value)}>
+              <select
+                className="k-select"
+                required
+                value={targetTableId}
+                onChange={(e) => setTargetTableId(e.target.value)}
+              >
                 {tables
                   .filter((t) => t.id !== moveOrder.tableId)
                   .map((t) => (
@@ -393,8 +698,22 @@ export function ActiveOrdersPage({
               </select>
             </div>
             <div className="k-row" style={{ justifyContent: 'flex-end' }}>
-              <button type="button" className="pp-btn-outline" onClick={() => setMoveOrder(null)}>Cancel</button>
-              <button type="submit" className="pp-btn-red" disabled={busyId === moveOrder.id}>Confirm Move</button>
+              <button
+                type="button"
+                className="pp-btn-outline"
+                style={{ borderRadius: 0 }}
+                onClick={() => setMoveOrder(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="pp-btn-red"
+                style={{ borderRadius: 0 }}
+                disabled={busyId === moveOrder.id}
+              >
+                Confirm Move
+              </button>
             </div>
           </form>
         )}
@@ -422,22 +741,35 @@ export function ActiveOrdersPage({
             }}
           >
             <div className="k-banner k-banner-warning">
-              This immediately cancels order <strong>{discardTarget.orderNumber}</strong> ({discardTarget.status}), cancels pending kitchen KOTs, restores recipe stock, and frees the table/chair.
+              This immediately cancels order <strong>{discardTarget.orderNumber}</strong> (
+              {discardTarget.status}), cancels pending kitchen KOTs, restores recipe stock, and frees
+              the table/chair.
             </div>
             <div className="k-field">
               <label className="k-label">Reason for Discard / Cancellation</label>
-              <input className="k-input" required value={discardReason} onChange={(e) => setDiscardReason(e.target.value)} />
+              <input
+                className="k-input"
+                required
+                value={discardReason}
+                onChange={(e) => setDiscardReason(e.target.value)}
+              />
             </div>
             <div className="k-row" style={{ justifyContent: 'flex-end' }}>
               <button
                 type="button"
                 className="pp-btn-outline"
+                style={{ borderRadius: 0 }}
                 disabled={busyId === discardTarget.id}
                 onClick={() => setDiscardTarget(null)}
               >
                 Keep Order
               </button>
-              <button type="submit" className="pp-btn-red" disabled={busyId === discardTarget.id}>
+              <button
+                type="submit"
+                className="pp-btn-red"
+                style={{ borderRadius: 0 }}
+                disabled={busyId === discardTarget.id}
+              >
                 {busyId === discardTarget.id ? 'Discarding...' : 'Confirm Discard'}
               </button>
             </div>
