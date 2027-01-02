@@ -19,7 +19,6 @@ import type {
   PublicWebsiteDto,
   WaiterCallDto,
 } from './core/contracts';
-import { HomePage } from './pages/HomePage';
 import { HotelWebsitePage } from './pages/HotelWebsitePage';
 import { TableQrScanPage } from './pages/TableQrScanPage';
 import { TablesBookingPage } from './pages/TablesBookingPage';
@@ -31,6 +30,8 @@ import { OrderTrackingPage } from './pages/OrderTrackingPage';
 const ROUTES = ['home', 'tables', 'menu', 'cart', 'checkout', 'tracking'] as const;
 const QR_TABLE_STORAGE_KEY = 'kalas:customer:qrSession';
 const DINING_SESSION_STORAGE_KEY = 'kalas:customer:diningSession';
+const WEBSITE_CACHE_PREFIX = 'kalas:customer:websiteCache:v1:';
+const TABLES_CACHE_PREFIX = 'kalas:customer:tablesCache:v1:';
 const DEFAULT_QR_SESSION_TTL_MS = 120 * 60 * 1000;
 
 interface StoredDiningSession {
@@ -39,9 +40,86 @@ interface StoredDiningSession {
   restaurant?: PublicRestaurantDto | null;
   cart: CartEntry[];
   trackedOrderIds: string[];
+  sessionOrders?: OrderDto[];
+  bookedTable?: { tableNumber: string; reservationTime: string; guestCount: number } | null;
   waiterCalledAt?: number | null;
   billRequestedAt?: number | null;
   dietFilter?: DietFilter;
+}
+
+function getRequestedWebsiteSlug(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return new URLSearchParams(window.location.search).get('slug')?.trim() ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function readCachedWebsite(slug?: string | null): PublicWebsiteDto | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const key = `${WEBSITE_CACHE_PREFIX}${slug?.trim() || 'default'}`;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { savedAt?: number; data?: PublicWebsiteDto };
+    if (!parsed?.data || typeof parsed.savedAt !== 'number') return null;
+    if (Date.now() - parsed.savedAt > 24 * 60 * 60 * 1000) return null;
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedWebsite(slug: string | null | undefined, data: PublicWebsiteDto): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const payload = JSON.stringify({ savedAt: Date.now(), data });
+    localStorage.setItem(`${WEBSITE_CACHE_PREFIX}${slug?.trim() || 'default'}`, payload);
+    if (data.slug) {
+      localStorage.setItem(`${WEBSITE_CACHE_PREFIX}${data.slug}`, payload);
+    }
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function readCachedTables(
+  slug?: string | null,
+  branchId?: string | null
+): { sections: FloorSectionDto[]; tables: PublicTableAvailabilityDto[] } | null {
+  if (typeof window === 'undefined' || !slug) return null;
+  try {
+    const raw = localStorage.getItem(`${TABLES_CACHE_PREFIX}${slug}:${branchId || 'default'}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      savedAt?: number;
+      sections?: FloorSectionDto[];
+      tables?: PublicTableAvailabilityDto[];
+    };
+    if (!Array.isArray(parsed?.tables) || typeof parsed.savedAt !== 'number') return null;
+    if (Date.now() - parsed.savedAt > 6 * 60 * 60 * 1000) return null;
+    return { sections: parsed.sections ?? [], tables: parsed.tables };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedTables(
+  slug: string,
+  branchId: string | null | undefined,
+  sections: FloorSectionDto[],
+  tables: PublicTableAvailabilityDto[]
+): void {
+  if (typeof window === 'undefined' || !slug) return;
+  try {
+    localStorage.setItem(
+      `${TABLES_CACHE_PREFIX}${slug}:${branchId || 'default'}`,
+      JSON.stringify({ savedAt: Date.now(), sections, tables })
+    );
+  } catch {
+    // ignore quota errors
+  }
 }
 
 function readStoredDiningSession(): StoredDiningSession | null {
@@ -57,6 +135,8 @@ function readStoredDiningSession(): StoredDiningSession | null {
       restaurant: parsed.restaurant ?? null,
       cart: Array.isArray(parsed.cart) ? parsed.cart : [],
       trackedOrderIds: Array.isArray(parsed.trackedOrderIds) ? parsed.trackedOrderIds : [],
+      sessionOrders: Array.isArray(parsed.sessionOrders) ? parsed.sessionOrders : undefined,
+      bookedTable: parsed.bookedTable ?? null,
       waiterCalledAt: typeof parsed.waiterCalledAt === 'number' ? parsed.waiterCalledAt : null,
       billRequestedAt: typeof parsed.billRequestedAt === 'number' ? parsed.billRequestedAt : null,
       dietFilter: parsed.dietFilter,
@@ -256,25 +336,66 @@ async function getCurrentCoordinates(forceFresh = false): Promise<CoordinatesRes
 export default function App() {
   const { api, user, loading, accessToken, logout } = useAuth();
   const { pushToast } = useToast();
-  const { theme, toggleTheme } = useCustomerTheme();
+  useCustomerTheme();
   const [section, setSection] = usePanelRoute(ROUTES, 'home');
   const [menuInitialTab, setMenuInitialTab] = useState<MenuTab>('all');
-  const [dietFilter, setDietFilter] = useState<DietFilter>('VEG');
 
-  const [selectedRestaurant, setSelectedRestaurant] = useState<PublicRestaurantDto | null>(null);
-  const [sections, setSections] = useState<FloorSectionDto[]>([]);
-  const [publicTables, setPublicTables] = useState<PublicTableAvailabilityDto[]>([]);
-  const [categories, setCategories] = useState<MenuCategoryDto[]>([]);
-  const [menuItems, setMenuItems] = useState<MenuItemDto[]>([]);
+  const initialCacheRef = useRef<{
+    website: PublicWebsiteDto | null;
+    dining: StoredDiningSession | null;
+    tables: { sections: FloorSectionDto[]; tables: PublicTableAvailabilityDto[] } | null;
+  } | null>(null);
+  if (initialCacheRef.current === null) {
+    const dining = readStoredDiningSession();
+    const website = readCachedWebsite(getRequestedWebsiteSlug() || dining?.restaurant?.slug);
+    const slug = website?.slug || dining?.restaurant?.slug;
+    const branchId = website?.branchId || dining?.restaurant?.branchId;
+    const tables = readCachedTables(slug, branchId);
+    if (website?.website) {
+      applyWebsiteTheme(website.website);
+    } else if (dining?.restaurant?.website) {
+      applyWebsiteTheme(dining.restaurant.website);
+    }
+    initialCacheRef.current = { website, dining, tables };
+  }
+  const bootWebsite = initialCacheRef.current.website;
+  const bootDining = initialCacheRef.current.dining;
+  const bootTables = initialCacheRef.current.tables;
+
+  const [dietFilter, setDietFilter] = useState<DietFilter>(() => bootDining?.dietFilter ?? 'VEG');
+
+  const [selectedRestaurant, setSelectedRestaurant] = useState<PublicRestaurantDto | null>(() => {
+    if (bootDining?.restaurant) return bootDining.restaurant;
+    if (!bootWebsite) return null;
+    return {
+      tenantId: bootWebsite.tenantId,
+      tenantName: bootWebsite.tenantName,
+      slug: bootWebsite.slug,
+      branchId: bootWebsite.branchId,
+      branchName: bootWebsite.branchName,
+      address: bootWebsite.address,
+      businessHours: bootWebsite.businessHours,
+      phone: bootWebsite.phone,
+      currency: bootWebsite.currency,
+      deliveryEnabled: bootWebsite.deliveryEnabled,
+      pickupEnabled: bootWebsite.pickupEnabled,
+      website: bootWebsite.website,
+    };
+  });
+  const [sections, setSections] = useState<FloorSectionDto[]>(() => bootTables?.sections ?? []);
+  const [publicTables, setPublicTables] = useState<PublicTableAvailabilityDto[]>(() => bootTables?.tables ?? []);
+  const [categories, setCategories] = useState<MenuCategoryDto[]>(() => bootWebsite?.categories ?? []);
+  const [menuItems, setMenuItems] = useState<MenuItemDto[]>(() => bootWebsite?.items ?? []);
   const [menuLoading, setMenuLoading] = useState(false);
 
-  const [cart, setCart] = useState<CartEntry[]>([]);
-  const [orderType, setOrderType] = useState<OrderType>('DINE_IN');
+  const [cart, setCart] = useState<CartEntry[]>(() => bootDining?.cart ?? []);
+  const [orderType, setOrderType] = useState<OrderType>(() =>
+    bootDining?.mode === 'TAKEAWAY' ? 'TAKEAWAY' : 'DINE_IN'
+  );
   const [selectedTableId, setSelectedTableId] = useState('');
   const [selectedChairNumbers, setSelectedChairNumbers] = useState<number[]>([]);
   const [qrTableNumber, setQrTableNumber] = useState('');
   const [qrSectionName, setQrSectionName] = useState('');
-  const [qrCapacity, setQrCapacity] = useState<number | undefined>(undefined);
   const [qrBound, setQrBound] = useState(false);
   const [qrExpiresAt, setQrExpiresAt] = useState<number | null>(null);
   const [qrExpired, setQrExpired] = useState(false);
@@ -284,24 +405,26 @@ export default function App() {
     if (readQrTableIdFromLocation()) return true;
     return Boolean(readStoredQrSession().session);
   });
-  const [bookedTable, setBookedTable] = useState<{ tableNumber: string; reservationTime: string; guestCount: number } | null>(null);
+  const [bookedTable, setBookedTable] = useState<{ tableNumber: string; reservationTime: string; guestCount: number } | null>(
+    () => bootDining?.bookedTable ?? null
+  );
   const [reservePrefillDate, setReservePrefillDate] = useState<string | undefined>(undefined);
   const [reservePrefillGuests, setReservePrefillGuests] = useState<number | undefined>(undefined);
   const [couponCode, setCouponCode] = useState('');
   const [redeemPoints, setRedeemPoints] = useState(0);
   const [quote, setQuote] = useState<CartQuoteResponse | null>(null);
 
-  const [sessionOrders, setSessionOrders] = useState<OrderDto[]>([]);
+  const [sessionOrders, setSessionOrders] = useState<OrderDto[]>(() => bootDining?.sessionOrders ?? []);
   const [activeWaiterCall, setActiveWaiterCall] = useState<WaiterCallDto | null>(null);
   const [activeBillRequest, setActiveBillRequest] = useState<WaiterCallDto | null>(null);
-  const [waiterCalledAt, setWaiterCalledAt] = useState<number | null>(null);
-  const [billRequestedAt, setBillRequestedAt] = useState<number | null>(null);
+  const [waiterCalledAt, setWaiterCalledAt] = useState<number | null>(() => bootDining?.waiterCalledAt ?? null);
+  const [billRequestedAt, setBillRequestedAt] = useState<number | null>(() => bootDining?.billRequestedAt ?? null);
   const [trackedKitchenStatus, setTrackedKitchenStatus] = useState<string | null>(null);
   const [modalItem, setModalItem] = useState<MenuItemDto | null>(null);
-  const [takeAwayMode, setTakeAwayMode] = useState(false);
+  const [takeAwayMode, setTakeAwayMode] = useState(() => bootDining?.mode === 'TAKEAWAY');
   const [takeAwayLoading, setTakeAwayLoading] = useState(false);
   const [takeAwayBranches, setTakeAwayBranches] = useState<PublicRestaurantDto[]>([]);
-  const [websiteData, setWebsiteData] = useState<PublicWebsiteDto | null>(null);
+  const [websiteData, setWebsiteData] = useState<PublicWebsiteDto | null>(() => bootWebsite);
   const [websiteLoading, setWebsiteLoading] = useState(false);
   const [websiteError, setWebsiteError] = useState<string | null>(null);
   const [qrScannerPromptOpen, setQrScannerPromptOpen] = useState(false);
@@ -333,7 +456,6 @@ export default function App() {
     setSelectedChairNumbers([]);
     setQrTableNumber('');
     setQrSectionName('');
-    setQrCapacity(undefined);
     setBookedTable(null);
     setCouponCode('');
     setRedeemPoints(0);
@@ -418,13 +540,13 @@ export default function App() {
     }
   }, [api, pushToast]);
 
-  const loadPublicWebsite = useCallback(async (silent = false) => {
+  const loadPublicWebsite = useCallback(async (silent = false, explicitSlug?: string) => {
     if (!silent) {
       setWebsiteLoading(true);
       setWebsiteError(null);
     }
     try {
-      const slug = new URLSearchParams(window.location.search).get('slug')?.trim();
+      const slug = explicitSlug?.trim() || getRequestedWebsiteSlug();
       const query = slug ? `?slug=${encodeURIComponent(slug)}` : '';
       const data = await api.get<PublicWebsiteDto>(`/api/v1/public/website${query}`);
       const apiBase = api.getBaseUrl().replace(/\/+$/, '');
@@ -432,7 +554,9 @@ export default function App() {
         ...m,
         imageUrl: m.imageUrl && m.imageUrl.startsWith('/') ? `${apiBase}${m.imageUrl}` : m.imageUrl,
       }));
-      setWebsiteData({ ...data, items: normalizedItems });
+      const nextWebsiteData = { ...data, items: normalizedItems };
+      setWebsiteData(nextWebsiteData);
+      writeCachedWebsite(slug, nextWebsiteData);
       const nextRestaurant: PublicRestaurantDto = {
         tenantId: data.tenantId,
         tenantName: data.tenantName,
@@ -518,7 +642,6 @@ export default function App() {
       setSelectedChairNumbers([]);
       setQrTableNumber(resolved.tableNumber);
       setQrSectionName(resolved.sectionName || '');
-      setQrCapacity(resolved.capacity);
       setTakeAwayMode(false);
       setTakeAwayBranches([]);
       setOrderType('DINE_IN');
@@ -530,6 +653,7 @@ export default function App() {
       sessionStorage.setItem(QR_TABLE_STORAGE_KEY, qrPayload);
 
       await syncTableSession(resolved.tableId, sameTableDining?.trackedOrderIds);
+      void loadPublicWebsite(true, resolved.slug);
 
       const currentSlug = typeof window !== 'undefined'
         ? window.location.pathname.replace(/^\/+|\/+$/g, '').split('/')[0]
@@ -557,7 +681,6 @@ export default function App() {
       setSelectedTableId('');
       setQrTableNumber('');
       setQrSectionName('');
-      setQrCapacity(undefined);
       localStorage.removeItem(QR_TABLE_STORAGE_KEY);
       sessionStorage.removeItem(QR_TABLE_STORAGE_KEY);
       if (typeof window !== 'undefined') {
@@ -603,6 +726,8 @@ export default function App() {
       setTakeAwayMode(true);
       setCart(storedDining.cart);
       if (storedDining.dietFilter) setDietFilter(storedDining.dietFilter);
+      void loadRestaurantMenu(storedDining.restaurant);
+      void loadPublicWebsite(true);
       if (storedDining.trackedOrderIds.length > 0) {
         void Promise.all(
           storedDining.trackedOrderIds.map((id) =>
@@ -629,8 +754,9 @@ export default function App() {
     if (storedDining?.mode === 'WEBSITE') {
       if (storedDining.cart.length > 0) setCart(storedDining.cart);
       if (storedDining.dietFilter) setDietFilter(storedDining.dietFilter);
+      if (storedDining.bookedTable) setBookedTable(storedDining.bookedTable);
     }
-    void loadPublicWebsite();
+    void loadPublicWebsite(Boolean(bootWebsite));
     setQrResolving(false);
     setSessionHydrated(true);
     // Only auto-bind once from URL/storage when landing; scanner calls bind directly.
@@ -660,12 +786,21 @@ export default function App() {
         sections: FloorSectionDto[];
         tables: PublicTableAvailabilityDto[];
       }>(`/api/v1/public/restaurants/${rest.slug}/tables?branchId=${rest.branchId}`);
-      setSections(tblData.sections ?? []);
-      setPublicTables(tblData.tables ?? []);
+      const secs = tblData.sections ?? [];
+      const tbls = tblData.tables ?? [];
+      setSections(secs);
+      setPublicTables(tbls);
+      writeCachedTables(rest.slug, rest.branchId, secs, tbls);
     } catch {
       // keep existing tables view silent on transient poll
     }
   }, [api]);
+
+  useEffect(() => {
+    if (section === 'tables' && selectedRestaurant) {
+      void loadRestaurantTables(selectedRestaurant);
+    }
+  }, [section, selectedRestaurant, loadRestaurantTables]);
 
   const loadRestaurantMenu = useCallback(async (rest: PublicRestaurantDto) => {
     setMenuLoading(true);
@@ -704,7 +839,6 @@ export default function App() {
     setSelectedChairNumbers([]);
     setQrTableNumber('');
     setQrSectionName('');
-    setQrCapacity(undefined);
     setCart([]);
     setQuote(null);
     setSessionOrders([]);
@@ -753,6 +887,8 @@ export default function App() {
         restaurant: selectedRestaurant,
         cart,
         trackedOrderIds: sessionOrders.map((o) => o.id),
+        sessionOrders,
+        bookedTable,
         waiterCalledAt,
         billRequestedAt,
         dietFilter,
@@ -763,6 +899,8 @@ export default function App() {
         restaurant: selectedRestaurant,
         cart,
         trackedOrderIds: sessionOrders.map((o) => o.id),
+        sessionOrders,
+        bookedTable,
         dietFilter,
       });
     } else if (selectedRestaurant) {
@@ -771,11 +909,14 @@ export default function App() {
         restaurant: selectedRestaurant,
         cart,
         trackedOrderIds: sessionOrders.map((o) => o.id),
+        sessionOrders,
+        bookedTable,
         dietFilter,
       });
     }
   }, [
     billRequestedAt,
+    bookedTable,
     cart,
     dietFilter,
     qrBound,
@@ -1114,11 +1255,15 @@ export default function App() {
   const selectedTableObj = publicTables.find((t) => t.id === selectedTableId) ?? null;
   const tableNumberLabel = selectedTableObj?.tableNumber || qrTableNumber;
   const tableSectionLabel = selectedTableObj?.sectionName || qrSectionName;
-  const tableCapacityValue = selectedTableObj?.capacity ?? qrCapacity;
-  const selectedSeatLabel = selectedTableId && tableNumberLabel
+  const formattedTableLabel = tableNumberLabel
+    ? /^table\b/i.test(tableNumberLabel.trim())
+      ? tableNumberLabel.trim()
+      : `Table ${tableNumberLabel.trim()}`
+    : '';
+  const selectedSeatLabel = selectedTableId && formattedTableLabel
     ? selectedChairNumbers.length > 0
-      ? `Table ${tableNumberLabel} (${selectedChairNumbers.map((c) => `C${c}`).join(', ')})`
-      : `Table ${tableNumberLabel}`
+      ? `${formattedTableLabel} (${selectedChairNumbers.map((c) => `C${c}`).join(', ')})`
+      : formattedTableLabel
     : '';
 
   if (loading || qrResolving) return <PanelLoader title="Kalas Dining" subtitle="Loading restaurant experience..." />;
@@ -1159,7 +1304,7 @@ export default function App() {
   const cartCount = cart.reduce((a, b) => a + b.quantity, 0);
   const cartSubtotalMinor = cart.reduce((a, b) => a + b.unitPriceMinor * b.quantity, 0);
 
-  if (!qrBound && !takeAwayMode && section === 'home') {
+  if (section === 'home') {
     return (
       <>
         <HotelWebsitePage
@@ -1172,11 +1317,50 @@ export default function App() {
           cartSubtotalMinor={cartSubtotalMinor}
           dietFilter={dietFilter}
           onChangeDietFilter={setDietFilter}
+          qrBound={qrBound}
+          seatLabel={selectedSeatLabel || undefined}
+          tableSectionName={tableSectionLabel || undefined}
+          activeWaiterCall={activeWaiterCall}
+          waiterCalledAt={waiterCalledAt}
           onOpenFullMenu={() => {
             setMenuInitialTab('all');
             setSection('menu');
           }}
+          onOpenSpecials={() => {
+            setMenuInitialTab('specials');
+            setSection('menu');
+          }}
           onOpenPlate={() => setSection('cart')}
+          onCallWaiter={async () => {
+            if (!selectedRestaurant) {
+              pushToast('Select a restaurant before calling a waiter.', 'error');
+              return;
+            }
+            if (!selectedTableId) {
+              setQrScannerPromptOpen(true);
+              pushToast('Scan your table QR code so the waiter knows your table.', 'info');
+              return;
+            }
+            try {
+              const endpoint = user ? '/api/v1/customer/waiter-calls' : '/api/v1/customer/waiter-calls/guest';
+              const callLabel = tableNumberLabel ? `Table ${tableNumberLabel}` : selectedSeatLabel || 'A table';
+              const call = await api.post<WaiterCallDto>(endpoint, {
+                tenantId: selectedRestaurant.tenantId,
+                branchId: selectedRestaurant.branchId,
+                tableId: selectedTableId,
+                chairNumbers: selectedChairNumbers,
+                customerName: user?.fullName ?? 'Guest',
+                reason: 'ASSISTANCE',
+                note: `${callLabel} is calling you`,
+              });
+              setActiveWaiterCall(call);
+              setWaiterCalledAt(Date.now());
+              pushToast(`Waiter notified: ${callLabel} is calling you.`, 'success');
+            } catch (err) {
+              pushToast(err instanceof Error ? err.message : 'Could not call waiter', 'error');
+              throw err;
+            }
+          }}
           onOpenTables={(initialDate, initialGuests) => {
             setBookedTable(null);
             setReservePrefillDate(initialDate);
@@ -1189,6 +1373,9 @@ export default function App() {
           onDecrementItem={decrementCartItem}
           onScanTableQr={() => setQrScannerPromptOpen(true)}
           onChooseTakeAway={() => void startTakeAwayFlow()}
+          sessionOrders={sessionOrders}
+          trackedKitchenStatus={trackedKitchenStatus}
+          onOpenTracking={() => setSection('tracking')}
           onRetry={() => void loadPublicWebsite()}
         />
         <VariationAddonModal
@@ -1253,90 +1440,7 @@ export default function App() {
     }
   };
 
-  if (section === 'home' && qrBound && !takeAwayMode) {
-    const availableItems = menuItems.filter((m) => m.available);
-    const activeCatCount = categories.filter(
-      (c) => c.active !== false && menuItems.some((m) => m.categoryId === c.id)
-    ).length;
-    const popularItems = availableItems.filter((m) => m.favorite);
-    const sessionTotalMinor = sessionOrders.reduce((s, o) => s + Number(o.totals?.totalMinor ?? 0), 0);
-    const rawHero = selectedRestaurant?.website?.heroImageUrl?.trim() || '';
-    const heroImageUrl = rawHero.startsWith('/') ? `${api.getBaseUrl().replace(/\/+$/, '')}${rawHero}` : rawHero || undefined;
-
-    return (
-      <HomePage
-        restaurantName={selectedRestaurant?.tenantName}
-        branchName={selectedRestaurant?.branchName}
-        address={selectedRestaurant?.address}
-        businessHours={selectedRestaurant?.businessHours}
-        seatLabel={selectedSeatLabel || undefined}
-        sectionName={tableSectionLabel || undefined}
-        tableCapacity={tableCapacityValue}
-        heroImageUrl={heroImageUrl}
-        popularItems={popularItems.slice(0, 3)}
-        totalDishCount={availableItems.length}
-        categoryCount={activeCatCount}
-        specialsCount={popularItems.length}
-        cartCount={cartCount}
-        hasTrackedOrder={sessionOrders.length > 0}
-        sessionOrders={sessionOrders}
-        sessionOrdersCount={sessionOrders.length}
-        sessionTotalMinor={sessionTotalMinor}
-        currency={selectedRestaurant?.currency || 'INR'}
-        activeWaiterCall={activeWaiterCall}
-        waiterCalledAt={waiterCalledAt}
-        dietFilter={dietFilter}
-        onChangeDietFilter={setDietFilter}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        onOpenMenu={() => {
-          setMenuInitialTab('all');
-          setSection('menu');
-        }}
-        onOpenSpecials={() => {
-          setMenuInitialTab('specials');
-          setSection('menu');
-        }}
-        onOpenCart={() => setSection('cart')}
-        onOpenTracking={() => setSection('tracking')}
-        onOpenItem={(item) => {
-          setSection('menu');
-          addToCart(item);
-        }}
-        onCallWaiter={async () => {
-          if (!selectedRestaurant) {
-            pushToast('Select a restaurant before calling a waiter.', 'error');
-            return;
-          }
-          if (!selectedTableId) {
-            pushToast('Scan the QR code on your table first.', 'error');
-            return;
-          }
-          try {
-            const endpoint = user ? '/api/v1/customer/waiter-calls' : '/api/v1/customer/waiter-calls/guest';
-            const callLabel = tableNumberLabel ? `Table ${tableNumberLabel}` : selectedSeatLabel || 'A table';
-            const call = await api.post<WaiterCallDto>(endpoint, {
-              tenantId: selectedRestaurant.tenantId,
-              branchId: selectedRestaurant.branchId,
-              tableId: selectedTableId,
-              chairNumbers: selectedChairNumbers,
-              customerName: user?.fullName ?? 'Guest',
-              reason: 'ASSISTANCE',
-              note: `${callLabel} is calling you`,
-            });
-            setActiveWaiterCall(call);
-            setWaiterCalledAt(Date.now());
-            pushToast(`Waiter notified: ${callLabel} is calling you.`, 'success');
-          } catch (err) {
-            pushToast(err instanceof Error ? err.message : 'Could not call waiter', 'error');
-            throw err;
-          }
-        }}
-      />
-    );
-  }
-
-  if (section === 'menu' || (section === 'home' && takeAwayMode)) {
+  if (section === 'menu') {
     return (
       <>
         <MenuPage

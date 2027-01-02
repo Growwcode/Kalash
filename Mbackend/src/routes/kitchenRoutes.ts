@@ -85,17 +85,17 @@ kitchenRouter.patch(
 async function syncOrderStatusFromTickets(tenantId: string, orderId?: string | null) {
   if (!orderId) return;
   const order = await col(COLLECTIONS.orders).findOne({ _id: orderId, tenantId });
-  if (!order || ['PAID', 'BILLED', 'CANCELLED'].includes(order.status)) return;
+  if (!order || ['PAID', 'BILLED', 'CANCELLED', 'BILL_REQUESTED'].includes(order.status)) return;
   const tickets = await col(COLLECTIONS.kitchenTickets).find({ tenantId, orderId }).toArray();
   const active = tickets.filter((t) => t.status !== 'CANCELLED');
   if (active.length === 0) return;
 
   let nextStatus = order.status;
-  if (active.every((t) => t.status === 'COMPLETED')) {
+  if (active.every((t) => t.status === 'COMPLETED' || t.status === 'SERVED')) {
     nextStatus = 'SERVED';
-  } else if (active.every((t) => t.status === 'READY' || t.status === 'COMPLETED')) {
+  } else if (active.every((t) => ['READY', 'COMPLETED', 'SERVED'].includes(t.status))) {
     nextStatus = 'READY';
-  } else if (active.some((t) => t.status === 'IN_PROGRESS' || t.status === 'READY' || t.status === 'COMPLETED')) {
+  } else if (active.some((t) => ['IN_PROGRESS', 'READY', 'COMPLETED', 'SERVED'].includes(t.status))) {
     nextStatus = 'IN_KITCHEN';
   }
   if (nextStatus !== order.status) {
@@ -103,12 +103,19 @@ async function syncOrderStatusFromTickets(tenantId: string, orderId?: string | n
       { _id: order._id },
       { $set: { status: nextStatus, updatedAt: nowIso() }, $inc: { version: 1 } }
     );
-    await recordAndBroadcast(tenantId, order.branchId, 'Order', String(order._id), Number(order.version ?? 1) + 1, 'OrderUpdated', 'orders', {
-      id: String(order._id),
-      orderNumber: order.orderNumber,
-      tableId: order.tableId ?? null,
-      status: nextStatus,
-    });
+    const updatedOrder = await col(COLLECTIONS.orders).findOne({ _id: order._id });
+    if (updatedOrder) {
+      await recordAndBroadcast(
+        tenantId,
+        updatedOrder.branchId,
+        'Order',
+        String(updatedOrder._id),
+        Number(updatedOrder.version ?? 1),
+        'OrderStatusUpdated',
+        'orders',
+        toDto(updatedOrder)!
+      );
+    }
   }
 }
 

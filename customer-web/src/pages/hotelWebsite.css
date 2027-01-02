@@ -451,6 +451,89 @@
   text-decoration: underline;
 }
 
+/* ── 4-Option Quick Action Dock Directly Under Hero ──────────────────────── */
+.vw-quick-dock-wrap {
+  background: var(--vw-cream);
+  padding: 22px 0 6px;
+}
+
+.vw-quick-dock {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  background: var(--vw-card);
+  border: 1px solid var(--vw-line);
+  border-radius: 18px;
+  box-shadow: 0 10px 28px rgba(25, 39, 27, 0.08);
+  overflow: hidden;
+}
+
+.vw-dock-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px 8px;
+  border: 0;
+  border-right: 1px solid var(--vw-line);
+  background: transparent;
+  color: var(--vw-ink);
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.vw-dock-btn:last-child {
+  border-right: 0;
+}
+
+.vw-dock-btn:hover {
+  background: var(--vw-cream-soft);
+}
+
+.vw-dock-btn:active {
+  transform: scale(0.97);
+}
+
+.vw-dock-circle {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--vw-accent) 12%, transparent);
+  color: var(--vw-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vw-dock-badge {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--vw-accent);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vw-dock-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: center;
+  line-height: 1.2;
+}
+
 /* ── Chef's Picks / Signature Selections (Cream Band) ────────────────────── */
 .vw-signature-band {
   background: var(--vw-cream);
@@ -1269,6 +1352,25 @@
 @media (max-width: 680px) {
   .vw-container {
     width: calc(100% - 28px);
+  }
+
+  .vw-quick-dock-wrap {
+    padding: 14px 0 4px;
+  }
+
+  .vw-dock-btn {
+    padding: 12px 4px;
+    gap: 6px;
+  }
+
+  .vw-dock-circle {
+    width: 38px;
+    height: 38px;
+  }
+
+  .vw-dock-label {
+    font-size: 10px;
+    letter-spacing: 0.04em;
   }
 
   .vw-nav-inner {
