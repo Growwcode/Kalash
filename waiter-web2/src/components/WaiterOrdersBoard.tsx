@@ -202,21 +202,6 @@ export function WaiterOrdersBoard({
                             + Items
                           </button>
                         )}
-                        {o.status === 'READY' && (
-                          <button
-                            type="button"
-                            className="k-btn k-btn-sm k-btn-success"
-                            onClick={async () => {
-                              await api.patch(`/api/v1/orders/${o.id}/status`, {
-                                status: 'SERVED',
-                                reason: 'Served by waiter',
-                              });
-                              await onReload();
-                            }}
-                          >
-                            Served
-                          </button>
-                        )}
                         {o.orderType === 'DINE_IN' && !['PAID', 'CANCELLED'].includes(o.status) && (
                           <button
                             type="button"

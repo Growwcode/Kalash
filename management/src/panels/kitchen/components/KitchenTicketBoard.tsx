@@ -330,11 +330,11 @@ export function KitchenTicketBoard({
                           onClick={() =>
                             void runAction(`bump-ord-${selectedGroup.orderKey}`, async () => {
                               await Promise.all(activeTickets.map((kt) => api.post(`/api/v1/kitchen/tickets/${kt.id}/complete`)));
-                              pushToast(`Completed Order #${selectedGroup.orderNumber}`, 'success');
+                              pushToast(`Completed & marked Served: Order #${selectedGroup.orderNumber}`, 'success');
                             })
                           }
                         >
-                          {busyKey === `bump-ord-${selectedGroup.orderKey}` ? 'Completing...' : 'Complete Order'}
+                          {busyKey === `bump-ord-${selectedGroup.orderKey}` ? 'Completing...' : 'Complete Order (Served)'}
                         </button>
                       )}
                       {activeTickets.length === 0 && completedTickets.length > 0 && (

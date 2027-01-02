@@ -287,14 +287,6 @@ class WaiterOrdersBoard extends StatelessWidget {
                 onPressed: () => onAddItems(o),
                 child: const Text('+ Items'),
               ),
-            if (o.status == 'READY')
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.success,
-                ),
-                onPressed: () => onMarkServed(o),
-                child: const Text('Served'),
-              ),
             if (o.orderType == 'DINE_IN' &&
                 !['PAID', 'CANCELLED'].contains(o.status))
               OutlinedButton.icon(

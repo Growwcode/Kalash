@@ -61,14 +61,23 @@ async function syncOrderStatusFromTickets(tenantId, orderId) {
     if (active.length === 0)
         return;
     let nextStatus = order.status;
-    if (active.every((t) => t.status === 'READY' || t.status === 'COMPLETED')) {
+    if (active.every((t) => t.status === 'COMPLETED')) {
+        nextStatus = 'SERVED';
+    }
+    else if (active.every((t) => t.status === 'READY' || t.status === 'COMPLETED')) {
         nextStatus = 'READY';
     }
-    else if (active.some((t) => t.status === 'IN_PROGRESS' || t.status === 'READY')) {
+    else if (active.some((t) => t.status === 'IN_PROGRESS' || t.status === 'READY' || t.status === 'COMPLETED')) {
         nextStatus = 'IN_KITCHEN';
     }
     if (nextStatus !== order.status) {
         await col(COLLECTIONS.orders).updateOne({ _id: order._id }, { $set: { status: nextStatus, updatedAt: nowIso() }, $inc: { version: 1 } });
+        await recordAndBroadcast(tenantId, order.branchId, 'Order', String(order._id), Number(order.version ?? 1) + 1, 'OrderUpdated', 'orders', {
+            id: String(order._id),
+            orderNumber: order.orderNumber,
+            tableId: order.tableId ?? null,
+            status: nextStatus,
+        });
     }
 }
 function getTicketItems(ticket) {
@@ -164,6 +173,7 @@ kitchenRouter.post('/tickets/:ticketId/recall', asyncHandler(async (req, res) =>
     const now = nowIso();
     const items = getTicketItems(ticket).map((l) => l.status === 'CANCELLED' ? l : { ...l, status: 'IN_PROGRESS' });
     await col(COLLECTIONS.kitchenTickets).updateOne({ _id: ticket._id }, { $set: { status: 'IN_PROGRESS', completedAt: null, items, updatedAt: now } });
+    await syncOrderStatusFromTickets(actor.tenantId, ticket.orderId);
     const updated = await col(COLLECTIONS.kitchenTickets).findOne({ _id: ticket._id });
     await recordAndBroadcast(actor.tenantId, ticket.branchId, 'KITCHEN_TICKET', String(ticket._id), 1, 'KitchenTicketRecalled', 'kitchen', {
         ticketNumber: ticket.ticketNumber,
